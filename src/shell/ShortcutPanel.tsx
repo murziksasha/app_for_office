@@ -31,6 +31,7 @@ const SHORTCUT_LIST: ShortcutItem[] = [
   { keys: ['Ctrl', 'Z'], descriptionKey: 'ribbon.undo', category: 'navigation' },
   { keys: ['Ctrl', 'Y'], descriptionKey: 'ribbon.redo', category: 'navigation' },
   { keys: ['Ctrl', 'F'], descriptionKey: 'find.action', category: 'navigation' },
+  { keys: ['Ctrl', 'Shift', 'F'], descriptionKey: 'tabSearch.title', category: 'navigation' },
   { keys: ['Ctrl', 'H'], descriptionKey: 'find.replace', category: 'navigation', kinds: ['document'] },
   { keys: ['F5'], descriptionKey: 'slides.startShow', category: 'navigation', kinds: ['presentation'] },
   { keys: ['Shift', 'F5'], descriptionKey: 'slides.startCurrent', category: 'navigation', kinds: ['presentation'] },

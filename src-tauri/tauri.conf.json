@@ -110,6 +110,42 @@
         "name": "PDF Document",
         "description": "Portable Document Format",
         "role": "Viewer"
+      },
+      {
+        "ext": ["png"],
+        "name": "PNG picture",
+        "description": "PNG picture",
+        "role": "Editor"
+      },
+      {
+        "ext": ["jpg", "jpeg"],
+        "name": "JPEG picture",
+        "description": "JPEG picture",
+        "role": "Editor"
+      },
+      {
+        "ext": ["gif"],
+        "name": "GIF picture",
+        "description": "GIF picture",
+        "role": "Editor"
+      },
+      {
+        "ext": ["webp"],
+        "name": "WEBP picture",
+        "description": "WEBP picture",
+        "role": "Editor"
+      },
+      {
+        "ext": ["svg"],
+        "name": "SVG picture",
+        "description": "SVG picture",
+        "role": "Editor"
+      },
+      {
+        "ext": ["bmp"],
+        "name": "BMP picture",
+        "description": "BMP picture",
+        "role": "Editor"
       }
     ]
   }

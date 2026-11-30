@@ -2,8 +2,14 @@ import { DocumentKind, DraftItem, EditorState, SupportedFormat } from '../types'
 import { defaultDocumentModel } from '../document/model';
 import { createEmptySheet } from '../spreadsheet/adapters';
 import { createEmptySlide } from '../slides/pptxAdapter';
-import { contentHash, nextFileName } from './session';
+import { bytesHash, contentHash, nextFileName } from './session';
+import { tinyPngBytes } from '../image/bytes';
 export { nextFileName };
+
+function binaryHash(kind: 'pdf' | 'image', data?: Uint8Array): string {
+  if (!data || data.byteLength === 0) return kind === 'pdf' ? 'pdf-empty' : 'image-empty';
+  return bytesHash(data);
+}
 
 export function editorPayload(
   state: Pick<EditorState, 'kind' | 'documentContent' | 'spreadsheetData' | 'presentationData'>
@@ -20,8 +26,9 @@ export function newTabId(): string {
 }
 
 export function stampClean(state: EditorState, id = state.id || newTabId()): EditorState {
-  if (state.kind === 'pdf') {
-    return { ...state, id, cleanHash: 'pdf', contentHash: 'pdf', isDirty: false };
+  if (state.kind === 'pdf' || state.kind === 'image') {
+    const hash = binaryHash(state.kind, state.kind === 'pdf' ? state.pdfData : state.imageData);
+    return { ...state, id, cleanHash: hash, contentHash: hash, isDirty: false };
   }
   const hash = contentHash(editorPayload(state));
   return { ...state, id, cleanHash: hash, contentHash: hash, isDirty: false };
@@ -29,12 +36,61 @@ export function stampClean(state: EditorState, id = state.id || newTabId()): Edi
 
 export function applyEdit(state: EditorState, partial: Partial<EditorState>): EditorState {
   const next = { ...state, ...partial };
-  if (next.kind === 'pdf') return { ...next, isDirty: false };
+  if (next.kind === 'pdf' || next.kind === 'image') {
+    const hash = binaryHash(next.kind, next.kind === 'pdf' ? next.pdfData : next.imageData);
+    return { ...next, contentHash: hash, isDirty: hash !== (next.cleanHash || '') };
+  }
   const hash = contentHash(editorPayload(next));
   return { ...next, contentHash: hash, isDirty: hash !== (next.cleanHash || '') };
 }
 
+/** A PDF result with no save path. Closing it asks before the bytes are dropped. */
+export function dirtyPdfTab(fileName: string, pdfData: Uint8Array): EditorState {
+  const bytes = new Uint8Array(pdfData);
+  return {
+    id: newTabId(),
+    kind: 'pdf',
+    fileName,
+    format: 'pdf',
+    pdfData: bytes,
+    isDirty: true,
+    cleanHash: '',
+    contentHash: binaryHash('pdf', bytes),
+  };
+}
+
+export function dirtyImageTab(fileName: string, imageData: Uint8Array, format: SupportedFormat): EditorState {
+  const bytes = new Uint8Array(imageData);
+  return {
+    id: newTabId(),
+    kind: 'image',
+    fileName,
+    format,
+    imageData: bytes,
+    isDirty: true,
+    cleanHash: '',
+    contentHash: binaryHash('image', bytes),
+  };
+}
+
+function nextPictureName(openNames: string[]): string {
+  const used = new Set(openNames.map((name) => name.toLowerCase()));
+  let n = 1;
+  while (used.has(`picture${n}.png`)) n += 1;
+  return `Picture${n}.png`;
+}
+
 export function blankTab(kind: DocumentKind, openNames: string[]): EditorState {
+  if (kind === 'image') {
+    const imageData = tinyPngBytes();
+    return stampClean({
+      kind: 'image',
+      fileName: nextPictureName(openNames),
+      format: 'png',
+      isDirty: false,
+      imageData,
+    });
+  }
   const fileName = nextFileName(kind === 'pdf' ? 'document' : kind, openNames);
   const format: SupportedFormat = kind === 'spreadsheet' ? 'xlsx' : kind === 'presentation' ? 'pptx' : 'docx';
   const base: EditorState = {
@@ -68,7 +124,10 @@ export function tabFromDraft(draft: DraftItem): EditorState {
     spreadsheetData: draft.kind === 'spreadsheet' ? draft.content : undefined,
     presentationData: draft.kind === 'presentation' ? draft.content : undefined,
   };
-  const hash = base.kind === 'pdf' ? 'pdf' : contentHash(editorPayload(base));
+  const hash =
+    base.kind === 'pdf' || base.kind === 'image'
+      ? binaryHash(base.kind, base.kind === 'pdf' ? base.pdfData : base.imageData)
+      : contentHash(editorPayload(base));
   const dirty = !draft.cleanHash || hash !== draft.cleanHash;
   return { ...base, contentHash: hash, isDirty: dirty };
 }

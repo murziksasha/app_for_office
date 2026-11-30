@@ -10,12 +10,17 @@ import type { Sheet } from '@fortune-sheet/core';
 import type { PresentationModel } from '../src/types';
 
 describe('Local templates', () => {
-  it('ships 2 templates per kind (6 total)', () => {
-    expect(TEMPLATES).toHaveLength(6);
+  it('ships 8 templates, with four documents and two of each other kind', () => {
+    expect(TEMPLATES).toHaveLength(8);
 
     const docTemplates = getTemplatesByKind('document');
-    expect(docTemplates).toHaveLength(2);
-    expect(docTemplates.map((t) => t.id)).toEqual(['doc-report', 'doc-resume']);
+    expect(docTemplates).toHaveLength(4);
+    expect(docTemplates.map((t) => t.id)).toEqual([
+      'doc-report',
+      'doc-resume',
+      'doc-cover-letter',
+      'doc-contract',
+    ]);
 
     const sheetTemplates = getTemplatesByKind('spreadsheet');
     expect(sheetTemplates).toHaveLength(2);
@@ -74,6 +79,44 @@ describe('Local templates', () => {
     expect(bulletList?.content?.length).toBeGreaterThanOrEqual(2);
   });
 
+  it('generates a cover letter with recipient, body, and closing', () => {
+    const tmpl = getTemplateById('doc-cover-letter');
+    expect(tmpl).toBeDefined();
+
+    const content = tmpl?.getContent() as JSONContent;
+    const nodes = content.content || [];
+    expect(nodes[0]).toMatchObject({
+      type: 'heading',
+      attrs: { level: 1 },
+      content: [{ type: 'text', text: 'Cover Letter' }],
+    });
+    const texts = nodes
+      .filter((node) => node.type === 'paragraph')
+      .map((node) => node.content?.[0]?.text);
+    expect(texts).toContain('Dear Hiring Manager,');
+    expect(texts).toContain('Sincerely,');
+    expect(texts).toContain('Alex Johnson');
+  });
+
+  it('generates a service agreement with scope and a signature table', () => {
+    const tmpl = getTemplateById('doc-contract');
+    expect(tmpl).toBeDefined();
+
+    const content = tmpl?.getContent() as JSONContent;
+    const nodes = content.content || [];
+    expect(nodes[0]).toMatchObject({
+      type: 'heading',
+      attrs: { level: 1 },
+      content: [{ type: 'text', text: 'Service Agreement' }],
+    });
+    const headings = nodes
+      .filter((node) => node.type === 'heading')
+      .map((node) => node.content?.[0]?.text);
+    expect(headings).toEqual(['Service Agreement', 'Scope', 'Term', 'Payment', 'Signatures']);
+    const tableNode = nodes.find((node) => node.type === 'table');
+    expect(tableNode?.content?.length).toBe(3);
+  });
+
   it('generates budget spreadsheet template with formulas', () => {
     const tmpl = getTemplateById('sheet-budget');
     expect(tmpl).toBeDefined();
@@ -121,7 +164,7 @@ describe('Local templates', () => {
 
   it('returns localized templates with non-empty titles and descriptions', () => {
     const list = getLocalizedTemplates();
-    expect(list).toHaveLength(6);
+    expect(list).toHaveLength(8);
     for (const item of list) {
       expect(item.id).toBeTruthy();
       expect(item.title).toBeTruthy();

@@ -1,6 +1,6 @@
 import type { JSONContent } from '@tiptap/core';
 
-export type DocumentKind = 'document' | 'spreadsheet' | 'presentation' | 'pdf';
+export type DocumentKind = 'document' | 'spreadsheet' | 'presentation' | 'pdf' | 'image';
 export type SupportedDocumentKind = 'document' | 'spreadsheet' | 'presentation';
 export type RecentFileRecord = RecentItem;
 export type RecoveredDraft = DraftItem;
@@ -19,7 +19,13 @@ export type SupportedFormat =
   | 'tmdx'
   | 'pmdx'
   | 'prdx'
-  | 'pdf';
+  | 'pdf'
+  | 'png'
+  | 'jpg'
+  | 'gif'
+  | 'webp'
+  | 'svg'
+  | 'bmp';
 
 export interface ImportWarning {
   item: string;
@@ -118,9 +124,10 @@ export interface EditorState {
   importReport?: ImportReport | null;
   requiresSaveCopy?: boolean;
   historyEpoch?: number;
-  // Payload for document, spreadsheet, presentation, or pdf
+  // Payload for document, spreadsheet, presentation, pdf, or image
   documentContent?: JSONContent; // Tiptap JSON
   spreadsheetData?: any[]; // FortuneSheet sheets
   presentationData?: PresentationModel;
   pdfData?: Uint8Array;
+  imageData?: Uint8Array;
 }

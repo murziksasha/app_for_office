@@ -149,6 +149,11 @@ export async function loadFileToEditor(
       editorState.pdfData = new Uint8Array(buffer);
       break;
     }
+
+    case 'image': {
+      editorState.imageData = new Uint8Array(buffer);
+      break;
+    }
   }
 
   if (detection.isMacroFile) {

@@ -53,9 +53,11 @@ import { htmlToDocument } from './document/model';
 import { applyPageSetup, clampPageSetup } from './document/pageSetup';
 import { markdownToHtml, plainTextToHtml } from './document/textMdHtml';
 import { importCsvTsv } from './spreadsheet/adapters';
-import { applyEdit, blankTab, draftContent, newTabId, stampClean, tabFromDraft } from './files/tabs';
+import { applyEdit, blankTab, dirtyImageTab, dirtyPdfTab, draftContent, newTabId, stampClean, tabFromDraft } from './files/tabs';
 import { getTemplateById } from './templates';
 import { exportPdf } from './pdf/exportPdf';
+import { PdfToolsDialog } from './pdf/PdfToolsDialog';
+import { uniquePdfName, type PdfToolMode } from './pdf/pdfTools';
 import { extractTextFromPdf } from './pdf/extractText';
 import { StartScreen } from './shell/StartScreen';
 import { SettingsDialog } from './shell/SettingsDialog';
@@ -66,15 +68,19 @@ import type { SheetSelectionStats } from './spreadsheet/sheetCommands';
 import { ImportReportDialog } from './shell/ImportReportDialog';
 import { SaveAsDialog } from './shell/SaveAsDialog';
 import { ChoiceDialog } from './shell/ChoiceDialog';
+import { TabSearchDialog } from './shell/TabSearchDialog';
+import type { EditorFindRequest, TabSearchHit } from './shell/tabSearch';
 import { TabStrip } from './shell/TabStrip';
 import { PrintView } from './shell/PrintView';
 import type { SlideCommandState, SlideEditorHandle } from './slides/SlideEditor';
+import type { ImageEditorHandle } from './image/ImageViewer';
 import type { WorkbookInstance } from '@fortune-sheet/react';
 const DocumentEditor = React.lazy(() => import('./document/DocumentEditor').then((module) => ({ default: module.DocumentEditor })));
 const SpreadsheetEditor = React.lazy(() => import('./spreadsheet/SpreadsheetEditor').then((module) => ({ default: module.SpreadsheetEditor })));
 const SlideEditor = React.lazy(() => import('./slides/SlideEditor').then((module) => ({ default: module.SlideEditor })));
 const Slideshow = React.lazy(() => import('./slides/Slideshow').then((module) => ({ default: module.Slideshow })));
 const PdfViewer = React.lazy(() => import('./pdf/PdfViewer').then((module) => ({ default: module.PdfViewer })));
+const ImageViewer = React.lazy(() => import('./image/ImageViewer').then((module) => ({ default: module.ImageViewer })));
 const emptySlideCommandState: SlideCommandState = { canUndo: false, slideCount: 0, slideIndex: 0, element: null, slideSize: '16:9' };
 import { applyStoredTheme, readThemePreference, watchSystemTheme } from './shell/theme';
 import { familiesInState, defaultFontFor, missingFontNames } from './fonts/collect';
@@ -112,8 +118,13 @@ export const App: React.FC = () => {
   const [slideIndex, setSlideIndex] = useState(0);
   const [pdfPage, setPdfPage] = useState(1);
   const [pdfCount, setPdfCount] = useState(1);
+  const [pdfTool, setPdfTool] = useState<PdfToolMode | null>(null);
   const [printJob, setPrintJob] = useState<{ tab: EditorState; scope: 'current' | 'all' } | null>(null);
   const [findSignal, setFindSignal] = useState(0);
+  const [tabSearchOpen, setTabSearchOpen] = useState(false);
+  const [pendingFind, setPendingFind] = useState<(EditorFindRequest & { tabId: string }) | null>(null);
+  const [pdfFocus, setPdfFocus] = useState<{ tabId: string; page: number; query: string; token: number } | null>(null);
+  const findTokenRef = useRef(0);
   const [slideState, setSlideState] = useState<SlideCommandState>(emptySlideCommandState);
   const [docPageInfo, setDocPageInfo] = useState<{ page: number; totalPages: number } | undefined>();
   const [sheetStats, setSheetStats] = useState<SheetSelectionStats | null>(null);
@@ -125,6 +136,7 @@ export const App: React.FC = () => {
   const [fontPack, setFontPack] = useState(getFontPackState);
   const [fontRevision, setFontRevision] = useState(0);
   const slideCommands = useRef<SlideEditorHandle>(null);
+  const imageCommands = useRef<ImageEditorHandle>(null);
   const sheetApi = useRef<WorkbookInstance | null>(null);
   const handleWorkbookReady = useCallback((api: WorkbookInstance | null) => {
     sheetApi.current = api;
@@ -268,7 +280,9 @@ export const App: React.FC = () => {
   }, [choice]);
 
   useEffect(() => {
-    const dirtyTabs = tabs.filter((tab) => tab.isDirty && tab.kind !== 'pdf' && tab.id);
+    const dirtyTabs = tabs.filter(
+      (tab) => tab.isDirty && tab.id && (tab.kind === 'document' || tab.kind === 'spreadsheet' || tab.kind === 'presentation')
+    );
     if (dirtyTabs.length === 0) return;
     const timers = dirtyTabs.map((tab) =>
       window.setTimeout(() => {
@@ -912,13 +926,18 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      const isPromptOpen = Boolean(choice) || showSaveAs || showImportReport || busyRef.current;
+      const blocked = Boolean(choice) || showSaveAs || showImportReport || busyRef.current;
       const hasActiveTab = Boolean(activeRef.current);
-
       const isF12 = event.key === 'F12';
       const isF5 = event.key === 'F5';
       const mod = event.ctrlKey || event.metaKey;
       const isCtrlShiftS = Boolean(mod && event.shiftKey && event.key.toLowerCase() === 's');
+      if (mod && event.shiftKey && !event.altKey && event.key.toLowerCase() === 'f') {
+        event.preventDefault();
+        if (!blocked) setTabSearchOpen((open) => !open);
+        return;
+      }
+      const isPromptOpen = blocked || tabSearchOpen;
 
       if (event.key === '?' && !mod && !event.altKey) {
         const target = event.target as HTMLElement | null;
@@ -957,7 +976,7 @@ export const App: React.FC = () => {
       const handled = key === 's' || key === 'w' || key === 'o' || key === 'p' || key === 'n' || key === 'tab';
       if (!handled) return;
       event.preventDefault();
-      if (busyRef.current) return;
+      if (busyRef.current || isPromptOpen) return;
       if (key === 's') {
         if (!event.shiftKey) void actionsRef.current.saveActive();
       } else if (key === 'w') {
@@ -974,7 +993,7 @@ export const App: React.FC = () => {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [choice, showSaveAs, showImportReport]);
+  }, [choice, showSaveAs, showImportReport, tabSearchOpen]);
 
   const createNew = (kind: DocumentKind, templateId?: string) => {
     let tab: EditorState;
@@ -1025,7 +1044,7 @@ export const App: React.FC = () => {
       if (!tab) return;
       const count = tab.kind === 'spreadsheet' ? tab.spreadsheetData?.length || 1 : tab.kind === 'presentation' ? tab.presentationData?.slides.length || 1 : tab.kind === 'pdf' ? pdfCount : 1;
       let scope: 'current' | 'all' = tab.kind === 'spreadsheet' ? 'current' : 'all';
-      if (tab.kind !== 'document' && printScopeNeeded(tab.kind, count)) {
+      if (tab.kind !== 'document' && tab.kind !== 'image' && printScopeNeeded(tab.kind, count)) {
         const selected = printScopeFromChoice(await ask(t('dialog.print'), t('dialog.printBody', { name: tab.fileName }), printButtons(tab.kind)));
         if (selected === 'cancel') return;
         scope = selected;
@@ -1045,7 +1064,7 @@ export const App: React.FC = () => {
     busyRef.current = true;
     try {
       const tab = tabsRef.current.find((item) => item.id === activeRef.current);
-      if (!tab || tab.kind === 'pdf') return;
+      if (!tab || tab.kind === 'pdf' || tab.kind === 'image') return;
 
       const count =
         tab.kind === 'spreadsheet'
@@ -1311,6 +1330,7 @@ export const App: React.FC = () => {
             onSaveAs={() => void actionsRef.current.saveAsActive()}
             onSavePdf={() => void actionsRef.current.savePdfActive()}
             onEditAsDocument={() => void actionsRef.current.editAsDocumentActive()}
+            onOpenPdfTools={setPdfTool}
             onPrint={() => void printActive()}
             onCloseFile={() => activeTab.id && void closeTab(activeTab.id)}
             onNew={createNew}
@@ -1322,8 +1342,10 @@ export const App: React.FC = () => {
             onRestoreDraft={(draft) => void runOpen([{ key: draft.id, name: draft.name, path: draft.path, intent: 'draft', draft }])}
             onDismissDraft={(draft) => void clearDraft(draft.id).then(() => refreshLists())}
             onFind={() => setFindSignal((n) => n + 1)}
+            onOpenTabSearch={() => setTabSearchOpen(true)}
             onOpenSettings={() => setSettingsOpen(true)}
             slideCommands={slideCommands}
+            imageCommands={imageCommands}
             slideState={slideState}
             sheetApi={sheetApi}
             showOutline={showOutline}
@@ -1342,6 +1364,8 @@ export const App: React.FC = () => {
                 onEditorReady={setDocumentEditorInstance}
                 onSaveShortcut={() => void actionsRef.current.saveActive()}
                 findSignal={findSignal}
+                findRequest={pendingFind && pendingFind.tabId === activeTab.id ? pendingFind : null}
+                onFindRequestHandled={() => setPendingFind(null)}
                 onPageInfoChange={setDocPageInfo}
                 showOutline={showOutline}
                 onToggleOutline={() => setShowOutline((prev) => !prev)}
@@ -1355,6 +1379,8 @@ export const App: React.FC = () => {
                 onSaveShortcut={() => void actionsRef.current.saveActive()}
                 onWorkbookReady={handleWorkbookReady}
                 findSignal={findSignal}
+                findRequest={pendingFind && pendingFind.tabId === activeTab.id ? pendingFind : null}
+                onFindRequestHandled={() => setPendingFind(null)}
                 onSelectionChange={setSheetStats}
               />
             )}
@@ -1368,6 +1394,29 @@ export const App: React.FC = () => {
                 onActiveSlideChange={setSlideIndex}
                 onSelectionChange={setSlideState}
                 findSignal={findSignal}
+                findRequest={pendingFind && pendingFind.tabId === activeTab.id ? pendingFind : null}
+                onFindRequestHandled={() => setPendingFind(null)}
+              />
+            )}
+            {activeTab.kind === 'image' && activeTab.imageData && (
+              <ImageViewer
+                key={activeTab.id}
+                ref={imageCommands}
+                imageData={activeTab.imageData}
+                format={activeTab.format}
+                fileName={activeTab.fileName}
+                zoom={zoom}
+                onZoomChange={setZoom}
+                onCommit={(partial) => updateActive(partial)}
+                onSave={() => void actionsRef.current.saveActive()}
+                onPasteImage={(bytes, format) => {
+                  const ext = format === 'jpg' ? 'jpg' : format;
+                  const names = tabsRef.current.map((tab) => tab.fileName);
+                  let n = 1;
+                  while (names.some((name) => name.toLowerCase() === `picture${n}.${ext}`)) n += 1;
+                  const tab = dirtyImageTab(`Picture${n}.${ext}`, bytes, format);
+                  commit([...tabsRef.current, tab], tab.id || null);
+                }}
               />
             )}
             {activeTab.kind === 'pdf' && activeTab.pdfData && (
@@ -1379,6 +1428,9 @@ export const App: React.FC = () => {
                   setPdfCount(pages);
                 }}
                 onEditAsDocument={() => void actionsRef.current.editAsDocumentActive()}
+                onOpenTools={() => setPdfTool('merge')}
+                focusRequest={pdfFocus && pdfFocus.tabId === activeTab.id ? pdfFocus : null}
+                onFocusHandled={() => setPdfFocus(null)}
               />
             )}
             </React.Suspense>
@@ -1413,12 +1465,59 @@ export const App: React.FC = () => {
           onClose={() => setShowSaveAs(false)}
         />
       )}
+      {pdfTool && activeTab?.kind === 'pdf' && activeTab.pdfData && activeTab.id && (
+        <PdfToolsDialog
+          mode={pdfTool}
+          fileName={activeTab.fileName}
+          pdfData={activeTab.pdfData}
+          currentPage={pdfPage}
+          onClose={() => setPdfTool(null)}
+          onReplace={(bytes) => {
+            const id = activeTab.id!;
+            commit(
+              tabsRef.current.map((tab) => (tab.id === id ? applyEdit(tab, { pdfData: bytes }) : tab)),
+              id
+            );
+            setPdfTool(null);
+          }}
+          onCreate={(name, bytes) => {
+            const fileName = uniquePdfName(name, tabsRef.current.map((tab) => tab.fileName));
+            const tab = dirtyPdfTab(fileName, bytes);
+            commit([...tabsRef.current, tab], tab.id || null);
+            setPdfTool(null);
+          }}
+        />
+      )}
       {choice && <ChoiceDialog title={choice.title} message={choice.message} buttons={choice.buttons} onChoose={resolveChoice} />}
       {settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} />}
       <ShortcutPanel
         open={showShortcuts}
         onClose={() => setShowShortcuts(false)}
         activeKind={activeTab?.kind}
+      />
+      <TabSearchDialog
+        open={tabSearchOpen}
+        tabs={tabs}
+        onClose={() => setTabSearchOpen(false)}
+        onSelect={(hit: TabSearchHit, query, matchCase) => {
+          const token = ++findTokenRef.current;
+          commit(tabsRef.current, hit.tabId);
+          setTabSearchOpen(false);
+          if (hit.kind === 'pdf') {
+            setPendingFind(null);
+            setPdfFocus({ tabId: hit.tabId, page: hit.pdfPage || 1, query, token });
+            return;
+          }
+          setPdfFocus(null);
+          setPendingFind({
+            tabId: hit.tabId,
+            token,
+            query,
+            matchCase,
+            sheetId: hit.sheetId,
+            slideIndex: hit.slideIndex,
+          });
+        }}
       />
       {printJob && (
         <PrintView

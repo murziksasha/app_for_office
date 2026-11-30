@@ -8,6 +8,7 @@ import { ZoomPopover } from './ZoomPopover';
 import type { FontPackState } from '../fonts/load';
 import { WordCountDialog } from '../document/WordCountDialog';
 import { getEditorStats } from '../document/wordCount';
+import { rasterPixelSize } from '../media/clipboardRaster';
 
 export interface PageInfo {
   page: number;
@@ -139,6 +140,19 @@ export const StatusBar: React.FC<StatusBarProps> = ({
 
         {editorState.kind === 'presentation' && (
           <span>{t('status.presentation', { count: editorState.presentationData?.slides?.length || 1 })}</span>
+        )}
+
+        {editorState.kind === 'image' && (
+          <span data-testid="status-image-size">
+            {editorState.format === 'svg'
+              ? t('status.imageSvg')
+              : (() => {
+                  const size = editorState.imageData ? rasterPixelSize(editorState.imageData) : null;
+                  return size
+                    ? t('status.imageSize', { width: size.width, height: size.height })
+                    : editorState.format.toUpperCase();
+                })()}
+          </span>
         )}
 
         {missingFonts.length > 0 && (

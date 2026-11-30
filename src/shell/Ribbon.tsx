@@ -37,7 +37,11 @@ import {
 import { RibbonGroup } from './ribbon/RibbonGroup';
 import { tabsFor, type RibbonTab } from './ribbon/tabs';
 import { commandRow } from './ribbon/shared';
+import { PdfToolsPane } from './ribbon/pdfRibbon';
+import type { PdfToolMode } from '../pdf/pdfTools';
 import { DocumentHome, DocumentInsert, DocumentReferences, DocumentLayout, DocumentView, TableTab, PictureTab } from './ribbon/documentRibbon';
+import { ImagePictureTab, ImageViewTab } from './ribbon/imageRibbon';
+import type { ImageEditorHandle } from '../image/ImageViewer';
 import { SheetHome, SheetInsert, SheetLayout, SheetData, SheetView } from './ribbon/sheetRibbon';
 import { SlideHome, SlideInsert, SlideDesign, SlideShowTab, SlideView } from './ribbon/slideRibbon';
 import { RibbonButton, ribbonFieldStyle } from './ribbon/RibbonButton';
@@ -141,14 +145,17 @@ interface RibbonProps {
   onOpen: () => void;
   onSavePdf?: () => void;
   onEditAsDocument?: () => void;
+  onOpenPdfTools?: (mode: PdfToolMode) => void;
   onOpenReport?: () => void;
   onFind?: () => void;
+  onOpenTabSearch?: () => void;
   recentFiles?: RecentItem[];
   drafts?: DraftItem[];
   onOpenRecent?: (item: RecentItem) => void;
   onRestoreDraft?: (draft: DraftItem) => void;
   onDismissDraft?: (draft: DraftItem) => void;
   slideCommands?: React.RefObject<SlideEditorHandle | null>;
+  imageCommands?: React.RefObject<ImageEditorHandle | null>;
   slideState?: SlideCommandState;
   sheetApi?: React.RefObject<WorkbookInstance | null>;
   onStartSlideshow?: (mode: 'beginning' | 'current') => void;
@@ -170,7 +177,8 @@ const RIBBON_COLLAPSED_KEY = 'folio_ribbon_collapsed';
 
 export const Ribbon: React.FC<RibbonProps> = (props) => {
   const { editorState } = props;
-  const [activeTab, setActiveTab] = useState<RibbonTab>(editorState.kind === 'pdf' ? 'file' : 'home');
+  const homeTab: RibbonTab = editorState.kind === 'pdf' ? 'file' : editorState.kind === 'image' ? 'view' : 'home';
+  const [activeTab, setActiveTab] = useState<RibbonTab>(homeTab);
   const [keyTipMode, setKeyTipMode] = useState<KeyTipMode>('none');
   const [collapsed, setCollapsed] = useState(() => {
     try {
@@ -183,7 +191,7 @@ export const Ribbon: React.FC<RibbonProps> = (props) => {
   const expandTimer = useRef<number | null>(null);
 
   useEffect(() => {
-    setActiveTab(editorState.kind === 'pdf' ? 'file' : 'home');
+    setActiveTab(editorState.kind === 'pdf' ? 'file' : editorState.kind === 'image' ? 'view' : 'home');
   }, [editorState.kind, editorState.id]);
 
   useEffect(() => {
@@ -201,11 +209,11 @@ export const Ribbon: React.FC<RibbonProps> = (props) => {
 
   useEffect(() => {
     if (activeTab === 'table' && !isTableActive) {
-      setActiveTab('home');
-    } else if (activeTab === 'picture' && !isImageActive) {
+      setActiveTab(editorState.kind === 'image' ? 'view' : 'home');
+    } else if (activeTab === 'picture' && editorState.kind !== 'image' && !isImageActive) {
       setActiveTab('home');
     }
-  }, [activeTab, isTableActive, isImageActive]);
+  }, [activeTab, isTableActive, isImageActive, editorState.kind]);
 
   const clearExpandTimer = () => {
     if (expandTimer.current !== null) {
@@ -345,7 +353,7 @@ export const Ribbon: React.FC<RibbonProps> = (props) => {
         <Backstage
           editorState={editorState}
           docPageInfo={props.docPageInfo}
-          onClose={() => setActiveTab('home')}
+          onClose={() => setActiveTab(editorState.kind === 'image' ? 'view' : 'home')}
           onNew={props.onNew}
           onOpen={props.onOpen}
           onSave={props.onSave}
@@ -374,6 +382,7 @@ export const Ribbon: React.FC<RibbonProps> = (props) => {
         }}
       >
         {activeTab === 'file' && editorState.kind === 'pdf' && <FilePane {...props} />}
+        {activeTab === 'tools' && editorState.kind === 'pdf' && <PdfToolsPane onOpen={props.onOpenPdfTools} />}
         {activeTab === 'home' && editorState.kind === 'document' && (
           <DocumentHome editor={props.documentEditor} onFind={props.onFind} keyTipMode={keyTipMode} />
         )}
@@ -405,6 +414,12 @@ export const Ribbon: React.FC<RibbonProps> = (props) => {
         )}
         {activeTab === 'picture' && editorState.kind === 'document' && (
           <PictureTab editor={props.documentEditor} />
+        )}
+        {activeTab === 'picture' && editorState.kind === 'image' && (
+          <ImagePictureTab commands={props.imageCommands} />
+        )}
+        {activeTab === 'view' && editorState.kind === 'image' && (
+          <ImageViewTab zoom={props.zoom} onZoomChange={props.onZoomChange} />
         )}
         {activeTab === 'home' && editorState.kind === 'spreadsheet' && (
           <SheetHome api={props.sheetApi} onFind={props.onFind} />
@@ -466,6 +481,7 @@ function tabLabel(tab: RibbonTab): string {
   if (tab === 'view') return t('ribbon.view');
   if (tab === 'table') return t('ribbon.table');
   if (tab === 'picture') return t('ribbon.picture');
+  if (tab === 'tools') return t('ribbon.tools');
   return tab;
 }
 
@@ -624,6 +640,8 @@ function TitleBar(props: RibbonProps & { onInsertLink: () => void }) {
           applyPalette: props.slideCommands?.current?.applyPalette,
           toggleViewMode: props.slideCommands?.current?.toggleViewMode,
           toggleOutline: props.onToggleOutline,
+          openPdfTools: props.onOpenPdfTools,
+          openTabSearch: props.onOpenTabSearch,
         }}
       />
       <LanguageButton />

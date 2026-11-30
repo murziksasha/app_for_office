@@ -80,6 +80,36 @@ describe('Slides / PPTX Importer and Exporter', () => {
     expect(presentation.slides[0].elements[0].fontFamily).toBe('Manrope');
   });
 
+  it('round-trips a pasted picture on a slide', async () => {
+    const png =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    const testPres: PresentationModel = {
+      title: 'Picture Deck',
+      slides: [
+        {
+          id: 'slide_1',
+          elements: [
+            {
+              id: 'pic_1',
+              type: 'image',
+              x: 15,
+              y: 20,
+              width: 70,
+              height: 40,
+              src: png,
+            },
+          ],
+        },
+      ],
+    };
+
+    const blob = await exportPptx(testPres);
+    const { presentation } = await importPptx(await blob.arrayBuffer(), 'picture.pptx');
+    const image = presentation.slides[0].elements.find((element) => element.type === 'image');
+    expect(image?.src).toContain('data:image/png;base64,');
+    expect(image?.src).toContain('iVBORw0KGgo');
+  });
+
   it('moves and resizes a box without leaving the slide', () => {
     const start = { x: 10, y: 10, width: 30, height: 20 };
     expect(moveBox(start, 5, -3, 8, 8)).toEqual({ x: 15, y: 7, width: 30, height: 20 });

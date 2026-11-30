@@ -21,8 +21,14 @@ import { t } from '../i18n/instance';
 import { FindPanel } from '../shell/FindPanel';
 import { ContextMenu, getContextMenuItems } from '../shell/ContextMenu';
 import { findInPresentation, findNextIndex, findPreviousIndex, type SlideMatch } from './findSlides';
+import type { EditorFindRequest } from '../shell/tabSearch';
 import { applyPalette } from './palettes';
 import { cssFamily } from '../fonts/names';
+import {
+  centeredSlideImageBox,
+  clipboardRasterFile,
+  clipboardRasterFromFile,
+} from '../media/clipboardRaster';
 
 export interface SlideEditorHandle {
   addSlide: (layout?: SlideLayoutType) => void;
@@ -102,6 +108,8 @@ interface SlideEditorProps {
   onActiveSlideChange?: (index: number) => void;
   onSelectionChange?: (state: SlideCommandState) => void;
   findSignal?: number;
+  findRequest?: EditorFindRequest | null;
+  onFindRequestHandled?: () => void;
 }
 
 interface UndoSlot {
@@ -182,7 +190,7 @@ function boxOf(elem: SlideElement): Box {
 }
 
 export const SlideEditor = React.forwardRef<SlideEditorHandle, SlideEditorProps>(function SlideEditor(
-  { presentation, onChange, onSaveShortcut, onActiveSlideChange, onSelectionChange, findSignal = 0 },
+  { presentation, onChange, onSaveShortcut, onActiveSlideChange, onSelectionChange, findSignal = 0, findRequest = null, onFindRequestHandled },
   ref,
 ) {
   const [activeSlideIndex, setActiveSlideIndex] = useState(0);
@@ -206,6 +214,9 @@ export const SlideEditor = React.forwardRef<SlideEditorHandle, SlideEditorProps>
   const [currentIndex, setCurrentIndex] = useState(-1);
   const matchesRef = useRef<SlideMatch[]>([]);
   const seenFindSignal = useRef(findSignal);
+  const seenFindRequest = useRef(0);
+  const onFindRequestHandledRef = useRef(onFindRequestHandled);
+  onFindRequestHandledRef.current = onFindRequestHandled;
 
   useEffect(() => {
     if (findSignal !== seenFindSignal.current) {
@@ -394,34 +405,58 @@ export const SlideEditor = React.forwardRef<SlideEditorHandle, SlideEditorProps>
     setEditingId(null);
   };
 
+  const placeImage = (src: string, box: { x: number; y: number; width: number; height: number }) => {
+    clearUndo();
+    const newEl: SlideElement = {
+      id: `pic_${Date.now()}`,
+      type: 'image',
+      ...box,
+      src,
+    };
+    mapActive((elements) => [...elements, newEl]);
+    setSelectedElementId(newEl.id);
+    setEditingId(null);
+  };
+
   const handleAddImage = () => {
     const input = document.createElement('input');
     input.type = 'file';
-    input.accept = 'image/*';
+    input.accept = 'image/png,image/jpeg,image/gif,image/webp,image/bmp';
     input.onchange = (e) => {
       const file = (e.target as HTMLInputElement).files?.[0];
       const slide = (presentationRef.current.slides || [])[indexRef.current];
       if (!file || !slide) return;
-      const reader = new FileReader();
-      reader.onload = (re) => {
-        clearUndo();
-        const src = re.target?.result as string;
-        const newEl: SlideElement = {
-          id: `pic_${Date.now()}`,
-          type: 'image',
-          x: 25,
-          y: 20,
-          width: 50,
-          height: 50,
-          src,
-        };
-        mapActive((elements) => [...elements, newEl]);
-        setSelectedElementId(newEl.id);
-        setEditingId(null);
-      };
-      reader.readAsDataURL(file);
+      void clipboardRasterFromFile(file).then((image) => {
+        if (!image) {
+          setNotice(t('ribbon.pastePictureRejected'));
+          return;
+        }
+        placeImage(image.src, { x: 25, y: 20, width: 50, height: 50 });
+      });
     };
     input.click();
+  };
+
+  const handlePasteImage = (event: React.ClipboardEvent<HTMLDivElement>) => {
+    const target = event.target as HTMLElement;
+    if (target.closest('textarea, input, select')) return;
+    const pick = clipboardRasterFile(event.clipboardData);
+    if (!pick.ok) {
+      if (pick.reason === 'rejected') {
+        event.preventDefault();
+        setNotice(t('ribbon.pastePictureRejected'));
+      }
+      return;
+    }
+    event.preventDefault();
+    const slideAspect = slideSize === '4:3' ? 4 / 3 : slideSize === '16:10' ? 16 / 10 : 16 / 9;
+    void clipboardRasterFromFile(pick.file).then((image) => {
+      if (!image) {
+        setNotice(t('ribbon.pastePictureRejected'));
+        return;
+      }
+      placeImage(image.src, centeredSlideImageBox(image.width, image.height, slideAspect));
+    });
   };
 
   const handleAddVideo = () => {
@@ -894,6 +929,29 @@ export const SlideEditor = React.forwardRef<SlideEditorHandle, SlideEditorProps>
     }
   };
 
+  useEffect(() => {
+    if (!findRequest) return;
+    if (seenFindRequest.current === findRequest.token) return;
+    seenFindRequest.current = findRequest.token;
+    setFindText(findRequest.query);
+    setMatchCase(findRequest.matchCase);
+    setShowFind(true);
+    const matches = findInPresentation(presentation, findRequest.query, { matchCase: findRequest.matchCase });
+    matchesRef.current = matches;
+    setMatchCount(matches.length);
+    if (matches.length > 0) {
+      const preferred = findRequest.slideIndex == null
+        ? 0
+        : matches.findIndex((match) => match.slideIndex === findRequest.slideIndex);
+      const index = preferred >= 0 ? preferred : 0;
+      setCurrentIndex(index);
+      selectMatch(index, matches);
+    } else {
+      setCurrentIndex(-1);
+    }
+    onFindRequestHandledRef.current?.();
+  }, [findRequest, presentation]);
+
   const handleFind = () => {
     if (!findText) {
       setMatchCount(0);
@@ -958,6 +1016,7 @@ export const SlideEditor = React.forwardRef<SlideEditorHandle, SlideEditorProps>
         if (target.closest('textarea, input, select, button')) return;
         focusShell();
       }}
+      onPaste={handlePasteImage}
       onKeyDown={(e) => {
         const target = e.target as HTMLElement;
         const typing = target.closest('textarea, input, select');
@@ -974,7 +1033,7 @@ export const SlideEditor = React.forwardRef<SlideEditorHandle, SlideEditorProps>
           e.preventDefault();
           handleDeleteSelectedElement();
         }
-        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+        if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'f') {
           e.preventDefault();
           setShowFind(true);
         }
