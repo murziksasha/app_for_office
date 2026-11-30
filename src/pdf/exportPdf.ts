@@ -181,6 +181,27 @@ async function exportDocument(
 
   const nodes = state.documentContent?.content || [];
 
+  const drawBlockImage = async (src: string) => {
+    const embedded = await embedBase64Image(doc, src);
+    if (embedded.error) {
+      recordOmission(embedded.error);
+      return;
+    }
+    if (!embedded.image) return;
+    const img = embedded.image;
+    const scale = Math.min(1, CONTENT_WIDTH / img.width);
+    const drawWidth = img.width * scale;
+    const drawHeight = img.height * scale;
+    ensureSpace(drawHeight + 10);
+    currentPage.drawImage(img, {
+      x: marginLeft,
+      y: cursorY - drawHeight,
+      width: drawWidth,
+      height: drawHeight,
+    });
+    cursorY -= drawHeight + 10;
+  };
+
   for (const node of nodes) {
     if (node.type === 'pageBreak') {
       currentPage = doc.addPage([PAGE_WIDTH, PAGE_HEIGHT]);
@@ -217,23 +238,27 @@ async function exportDocument(
       const gapAfter = 6;
 
       const tokens = extractTokens(node, false);
-      if (tokens.length === 0) {
+      const images = collectImageSrcs(node);
+      if (tokens.length === 0 && images.length === 0) {
         cursorY -= lineHeight;
         continue;
       }
-      cursorY = renderParagraph(
-        currentPage,
-        ensureSpace,
-        tokens,
-        marginLeft,
-        cursorY,
-        CONTENT_WIDTH,
-        fontSize,
-        lineHeight,
-        gapAfter,
-        fonts,
-        recordOmission
-      );
+      if (tokens.length > 0) {
+        cursorY = renderParagraph(
+          currentPage,
+          ensureSpace,
+          tokens,
+          marginLeft,
+          cursorY,
+          CONTENT_WIDTH,
+          fontSize,
+          lineHeight,
+          gapAfter,
+          fonts,
+          recordOmission
+        );
+      }
+      for (const src of images) await drawBlockImage(src);
       continue;
     }
 
@@ -276,27 +301,7 @@ async function exportDocument(
 
     if (node.type === 'image') {
       const src = node.attrs?.src;
-      if (!src) continue;
-      const embedded = await embedBase64Image(doc, src);
-      if (embedded.error) {
-        recordOmission(embedded.error);
-        continue;
-      }
-      if (!embedded.image) continue;
-
-      const img = embedded.image;
-      const scale = Math.min(1, CONTENT_WIDTH / img.width);
-      const drawWidth = img.width * scale;
-      const drawHeight = img.height * scale;
-
-      ensureSpace(drawHeight + 10);
-      currentPage.drawImage(img, {
-        x: marginLeft,
-        y: cursorY - drawHeight,
-        width: drawWidth,
-        height: drawHeight,
-      });
-      cursorY -= drawHeight + 10;
+      if (src) await drawBlockImage(src);
       continue;
     }
 
@@ -578,6 +583,21 @@ async function renderPdfStory(
     await renderZone(line, line.align || 'left', baseY);
     baseY -= lineHeight;
   }
+}
+
+function collectImageSrcs(node: any): string[] {
+  const srcs: string[] = [];
+  const walk = (current: any) => {
+    if (!current) return;
+    if (current.type === 'image' && typeof current.attrs?.src === 'string' && current.attrs.src) {
+      srcs.push(current.attrs.src);
+    }
+    if (Array.isArray(current.content)) {
+      for (const child of current.content) walk(child);
+    }
+  };
+  walk(node);
+  return srcs;
 }
 
 function extractTokens(node: any, forceBold = false): TextToken[] {

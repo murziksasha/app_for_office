@@ -50,6 +50,7 @@ import {
   type TabRef,
 } from './files/session';
 import { htmlToDocument } from './document/model';
+import { applyPageSetup, clampPageSetup } from './document/pageSetup';
 import { markdownToHtml, plainTextToHtml } from './document/textMdHtml';
 import { importCsvTsv } from './spreadsheet/adapters';
 import { applyEdit, blankTab, draftContent, newTabId, stampClean, tabFromDraft } from './files/tabs';
@@ -1128,39 +1129,62 @@ export const App: React.FC = () => {
         return;
       }
 
-      if (result.paragraphsCount === 0) {
+      if (result.blockCount === 0) {
         await ask(t('dialog.nothing'), t('dialog.nothingBody'), ['OK']);
         return;
       }
 
       const openNames = tabsRef.current.map((t) => t.fileName);
       const docTitle = nextFileName('document', openNames, tab.fileName);
-      const docModel = htmlToDocument(result.html);
+      let docModel = htmlToDocument(result.html);
+      if (result.pageSetup) docModel = applyPageSetup(docModel, clampPageSetup(result.pageSetup));
+
+      const warnings: ImportReport['warnings'] = [
+        {
+          item: t('dialog.layoutItem'),
+          reason: t('dialog.layoutDiscarded'),
+        },
+      ];
+      if (result.skippedPages.length > 0) {
+        warnings.push({
+          item: t('dialog.skippedEmpty'),
+          reason: t('dialog.skippedPages', { pages: result.skippedPages.join(', ') }),
+        });
+      }
+      if (result.columnPages.length > 0) {
+        warnings.push({
+          item: t('dialog.columnsItem'),
+          reason: t('dialog.columnsKept', { pages: result.columnPages.join(', ') }),
+        });
+      }
+      if (result.droppedChromeCount > 0) {
+        warnings.push({
+          item: t('dialog.chromeItem'),
+          reason: t('dialog.chromeDropped', { count: result.droppedChromeCount }),
+        });
+      }
+      if (result.skippedImageCount > 0) {
+        warnings.push({
+          item: t('dialog.imagesItem'),
+          reason: t('dialog.imagesSkipped', { count: result.skippedImageCount }),
+        });
+      }
+      if (!result.pageSetup) {
+        warnings.push({
+          item: t('dialog.pageSizeItem'),
+          reason: t('dialog.pageSizeDefault'),
+        });
+      }
 
       const report: ImportReport = {
         fileName: docTitle,
         format: 'docx',
         importedAt: new Date().toISOString(),
-        warnings: [
-          {
-            item: t('dialog.layoutItem'),
-            reason: t('dialog.layoutDiscarded'),
-          },
-          ...(result.skippedPages.length > 0
-            ? [
-                {
-                  item: t('dialog.skippedEmpty'),
-                  reason: t('dialog.skippedPages', { pages: result.skippedPages.join(', ') }),
-                },
-              ]
-            : []),
-        ],
+        warnings,
         skippedFeatures: [
           t('dialog.skipLayout'),
           t('dialog.skipColumns'),
           t('dialog.skipTables'),
-          t('dialog.skipImages'),
-          t('dialog.skipHeaders'),
         ],
       };
 
