@@ -394,10 +394,12 @@ Centralizing document lifecycle commands, properties, statistics, templates, and
 ## 22. Local Offline Templates
 
 ### The Rule
-- The application ships 2 built-in local offline templates per document kind (6 total, located in `src/templates/index.ts`):
-  - **Document**:
+- The application ships 8 built-in local offline templates in `src/templates/index.ts`:
+  - **Document** (4):
     - *Project Report* (`doc-report`): Executive summary, deliverables progress, and action items table.
     - *Professional Resume* (`doc-resume`): Candidate header, experience details, bullet points, and education.
+    - *Cover Letter* (`doc-cover-letter`): Date, recipient, body, and closing.
+    - *Service Agreement* (`doc-contract`): Parties, scope, term, payment, and a signature table.
   - **Spreadsheet**:
     - *Monthly Budget* (`sheet-budget`): Expense categories, planned vs actual columns, and difference formulas (`=B2-C2`).
     - *Commercial Invoice* (`sheet-invoice`): Header details, itemized table with quantities, unit prices, and row multiplication formulas (`=B5*C5`).

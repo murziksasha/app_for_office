@@ -2,12 +2,14 @@ import React, { useEffect, useState } from 'react';
 import * as pdfjsLib from 'pdfjs-dist';
 import { EditorState, PresentationModel, Slide } from '../types';
 import { FortuneSheetData } from '../spreadsheet/adapters';
-import { defaultPrintSetup } from '../spreadsheet/sheetPrint';
+import { formatSheetPrintDate, normalizePrintSetup } from '../spreadsheet/sheetPrint';
+import { i18n, t } from '../i18n/instance';
 import { mmToPx, PAGE_MM, pageSetupFromDoc, type PageSetup } from '../document/pageSetup';
 import { documentToHtml } from '../document/model';
 import { cssFamily } from '../fonts/names';
 import { ensureFamilies } from '../fonts/load';
 import { familiesInState, defaultFontFor } from '../fonts/collect';
+import { blobFromBytes, imageMime } from '../image/bytes';
 import {
   chromeFromDoc,
   formatFieldRun,
@@ -440,6 +442,22 @@ function DocumentPrintStack({ tab }: { tab: EditorState }) {
   );
 }
 
+function ImagePrint({ tab }: { tab: EditorState }) {
+  const [url, setUrl] = useState('');
+  useEffect(() => {
+    if (!tab.imageData) return;
+    const next = URL.createObjectURL(blobFromBytes(tab.imageData, imageMime(tab.format)));
+    setUrl(next);
+    return () => URL.revokeObjectURL(next);
+  }, [tab.imageData, tab.format]);
+  if (!url) return null;
+  return (
+    <div className="folio-print-root">
+      <img src={url} alt="" style={{ maxWidth: '100%', height: 'auto' }} />
+    </div>
+  );
+}
+
 export const PrintView: React.FC<PrintViewProps> = ({ tab, scope, slideIndex, pdfPage, onDone }) => {
   const [pdfUrls, setPdfUrls] = useState<string[]>([]);
 
@@ -510,10 +528,24 @@ export const PrintView: React.FC<PrintViewProps> = ({ tab, scope, slideIndex, pd
     return (
       <div className="folio-print-root">
         {chosen.map((sheet) => {
-          const setup = sheet.printSetup || defaultPrintSetup;
+          const setup = normalizePrintSetup(sheet.printSetup);
           const rows = sheetCells(sheet);
           const header = rows[0] || [];
           const dataRows = setup.repeatHeaderRow ? rows.slice(1) : rows;
+          let colCount = header.length;
+          for (const row of rows) if (row.length > colCount) colCount = row.length;
+          colCount = Math.max(1, colCount);
+          const fitPage = !setup.lockColumnWidths && (setup.fitWidth || setup.fitPagesWide > 0);
+          const showChrome = Boolean(setup.headerText || setup.footerText || setup.pageFooter);
+          const pageLine = setup.pageFooter
+            ? t('ribbon.pageFooter', {
+                page: '@@PAGE@@',
+                total: '@@TOTAL@@',
+                date: formatSheetPrintDate(new Date(), i18n.language || 'en'),
+              })
+            : '';
+          const pageSplit = pageLine.split('@@PAGE@@');
+          const totalSplit = (pageSplit[1] || '').split('@@TOTAL@@');
           return (
             <table
               key={sheet.id || sheet.name}
@@ -521,29 +553,41 @@ export const PrintView: React.FC<PrintViewProps> = ({ tab, scope, slideIndex, pd
               style={{
                 breakAfter: 'page',
                 borderCollapse: 'collapse',
-                width: setup.fitWidth ? '100%' : 'auto',
-                tableLayout: setup.fitWidth ? 'fixed' : 'auto',
+                width: fitPage ? '100%' : 'auto',
+                tableLayout: fitPage ? 'fixed' : 'auto',
               }}
             >
               <caption style={{ textAlign: 'left', fontWeight: 700, marginBottom: '8px' }}>{sheet.name}</caption>
-              {setup.repeatHeaderRow && (
+              {(setup.headerText || setup.repeatHeaderRow) && (
                 <thead style={{ display: 'table-header-group' }}>
-                  <tr>
-                    {header.map((cell, c) => (
+                  {setup.headerText && (
+                    <tr>
                       <th
-                        key={c}
-                        style={{
-                          border: setup.gridlines ? '1px solid #ccc' : 'none',
-                          padding: '4px 6px',
-                          fontSize: '12px',
-                          fontWeight: 700,
-                          textAlign: 'left',
-                        }}
+                        colSpan={colCount}
+                        style={{ border: 'none', textAlign: 'left', fontWeight: 600, padding: '0 6px 8px', fontSize: '12px' }}
                       >
-                        {cell}
+                        {setup.headerText}
                       </th>
-                    ))}
-                  </tr>
+                    </tr>
+                  )}
+                  {setup.repeatHeaderRow && (
+                    <tr>
+                      {header.map((cell, c) => (
+                        <th
+                          key={c}
+                          style={{
+                            border: setup.gridlines ? '1px solid #ccc' : 'none',
+                            padding: '4px 6px',
+                            fontSize: '12px',
+                            fontWeight: 700,
+                            textAlign: 'left',
+                          }}
+                        >
+                          {cell}
+                        </th>
+                      ))}
+                    </tr>
+                  )}
                 </thead>
               )}
               <tbody>
@@ -564,11 +608,35 @@ export const PrintView: React.FC<PrintViewProps> = ({ tab, scope, slideIndex, pd
                   </tr>
                 ))}
               </tbody>
+              {showChrome && (setup.footerText || setup.pageFooter) && (
+                <tfoot style={{ display: 'table-footer-group' }}>
+                  <tr>
+                    <td colSpan={colCount} style={{ border: 'none', padding: '8px 6px 0', fontSize: '11px' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
+                        <span>{setup.footerText}</span>
+                        {setup.pageFooter && (
+                          <span>
+                            {pageSplit[0]}
+                            <span className="folio-print-page-current" />
+                            {totalSplit[0]}
+                            <span className="folio-print-page-total" />
+                            {totalSplit[1] || ''}
+                          </span>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                </tfoot>
+              )}
             </table>
           );
         })}
       </div>
     );
+  }
+
+  if (tab.kind === 'image' && tab.imageData) {
+    return <ImagePrint tab={tab} />;
   }
 
   if (tab.kind === 'presentation') {

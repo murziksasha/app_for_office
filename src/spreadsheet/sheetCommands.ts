@@ -1,6 +1,6 @@
 import type { WorkbookInstance } from '@fortune-sheet/react';
 import type { CellStyle } from '@fortune-sheet/core';
-import { SheetPrintSetup, defaultPrintSetup } from './sheetPrint';
+import { SheetPrintSetup, normalizePrintSetup } from './sheetPrint';
 
 type StyleAttr = keyof CellStyle;
 
@@ -268,8 +268,8 @@ export function unfreezeSheet(api: WorkbookInstance) {
 export function setSheetPrintSetup(api: WorkbookInstance, setup: Partial<SheetPrintSetup>) {
   const sheet = api.getSheet();
   if (!sheet) return;
-  const current = (sheet as any).printSetup || defaultPrintSetup;
-  const next = { ...current, ...setup };
+  const current = normalizePrintSetup((sheet as any).printSetup);
+  const next = normalizePrintSetup({ ...current, ...setup });
   commitSheet(api, {
     ...sheet,
     printSetup: next,

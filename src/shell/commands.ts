@@ -369,12 +369,45 @@ export const commands: FolioCommand[] = [
     },
   },
   {
+    id: 'pdfMerge',
+    labelKey: 'ribbon.mergePdfs',
+    kinds: ['pdf'],
+    run: (ctx) => {
+      ctx?.openPdfTools?.('merge');
+    },
+  },
+  {
+    id: 'pdfExtract',
+    labelKey: 'ribbon.extractPages',
+    kinds: ['pdf'],
+    run: (ctx) => {
+      ctx?.openPdfTools?.('split');
+    },
+  },
+  {
+    id: 'pdfRotate',
+    labelKey: 'ribbon.rotatePage',
+    kinds: ['pdf'],
+    run: (ctx) => {
+      ctx?.openPdfTools?.('rotate');
+    },
+  },
+  {
     id: 'shortcuts',
     labelKey: 'shortcuts.title',
     kinds: ['any'],
     shortcut: '?',
     run: (ctx) => {
       ctx?.openShortcuts?.();
+    },
+  },
+  {
+    id: 'searchTabs',
+    labelKey: 'tabSearch.title',
+    kinds: ['any'],
+    shortcut: 'Ctrl+Shift+F',
+    run: (ctx) => {
+      ctx?.openTabSearch?.();
     },
   },
 ];

@@ -6,19 +6,19 @@ Local-first office app. Windows desktop is Tauri 2 (`src-tauri`). The browser bu
 
 ## Rules
 
-- Sanitize HTML in `src/document/sanitize.ts` (DOMPurify) before parse or render. `EditorState` holds Tiptap `JSONContent`, FortuneSheet sheets, or `PresentationModel`. HTML stays inside adapters.
+- Sanitize HTML in `src/document/sanitize.ts` (DOMPurify) before parse or render. `EditorState` holds Tiptap `JSONContent`, FortuneSheet sheets, `PresentationModel`, or picture bytes. HTML stays inside adapters. SVG pictures are shown as images and are not parsed as HTML.
 - Reject `.doc`, `.xls`, `.ppt`, and OLE headers (`D0 CF 11 E0`) in `src/files/detect.ts`. Do not add a binary parser. Keep the messages already in that file.
 - `.docm`, `.xlsm`, `.pptm`: import the body, strip macros, set `isMacroFile`, and warn on `ImportReport`. Never execute macros.
 - Do not send document bytes, analytics, or identifiers over the network. Do not add remote script or font hosts. The PDF.js worker stays bundled.
 - New UI copy says Document, Spreadsheet, or Presentation. Do not add Word, Excel, PowerPoint, or Microsoft. A few dialog filters and MIME strings already use those names; do not copy them into new UI.
-- No Electron. Editors (`src/document`, `src/spreadsheet`, `src/slides`, `src/pdf`) must not import `@tauri-apps/*` or `src/platform/desktop.ts`. Host and OS I/O go through `src/platform`.
+- No Electron. Editors (`src/document`, `src/spreadsheet`, `src/slides`, `src/pdf`, `src/image`) must not import `@tauri-apps/*` or `src/platform/desktop.ts`. Host and OS I/O go through `src/platform`.
 - Desktop disk I/O goes through the Rust commands in `src-tauri/src/lib.rs`. `folio_read` and `folio_write` allow only paths added this session: open dialog, save dialog, an existing CLI file arg, a window drop, or `folio_allow_path`.
 
 ## Where to change things
 
 - Shell and file flow: `src/App.tsx`, `src/shell/`, `src/files/open.ts`, `src/files/save.ts`.
 - Platform: `src/platform/types.ts` (`PlatformAdapter`), `desktop.ts`, `browser.ts`, `index.ts`. `__TAURI_INTERNALS__` selects the desktop adapter.
-- Formats: `src/files/detect.ts`, then `src/document/`, `src/spreadsheet/adapters.ts`, `src/slides/pptxAdapter.ts`, `src/pdf/PdfViewer.tsx`.
+- Formats: `src/files/detect.ts`, then `src/document/`, `src/spreadsheet/adapters.ts`, `src/slides/pptxAdapter.ts`, `src/pdf/PdfViewer.tsx`, `src/image/`.
 - Drafts and recents use IndexedDB (`idb-keyval`). Drafts use `folio_draft_*` and save 1.5s after a dirty edit. Recents use `folio_recent_files` (browser handle or desktop path).
 - Rust commands live in `src-tauri/src/lib.rs` (crate `folio_lib`). `src-tauri/src/main.rs` only calls `folio_lib::run()`.
 
@@ -26,7 +26,7 @@ Local-first office app. Windows desktop is Tauri 2 (`src-tauri`). The browser bu
 
 Window is `1280×800`, minimum `960×640`. The installer is NSIS. WebView2 uses `downloadBootstrapper`. App id is `app.folio.local`. A second launch focuses `main` and emits `folio://open-file` with the path. Startup CLI file args are allow-listed. A window drop is allow-listed in Rust. `DesktopPlatformAdapter` reads and opens it only when the drop lands on the visible Home surface. The cursor may be reported in logical or physical pixels; either reading that hits Home counts. Save writes the existing path with `folio_write` and calls `folio_pick_save` only when there is no path. The title is `Folio - {name}`, with ` *` when dirty. Closing with unsaved edits asks, then destroys the window.
 
-Shell associations, and no others: `docx odt rtf txt md html htm xlsx csv tsv pptx pdf`.
+Shell associations, and no others: `docx odt rtf txt md html htm xlsx csv tsv pptx pdf png jpg jpeg gif webp svg bmp`.
 
 IPC: `folio_pick_open`, `folio_pick_save`, `folio_read`, `folio_write`, `folio_allow_path`, `folio_user_region`.
 
@@ -52,6 +52,7 @@ IPC: `folio_pick_open`, `folio_pick_save`, `folio_read`, `folio_write`, `folio_a
 | pmdx, pmd | yes | yes (as pmdx) | same pipeline as xlsx; `.pmd` opens as a dirty `.pmdx` with no save path |
 | prdx, prd | yes | yes (as prdx) | same pipeline as pptx; `.prd` opens as a dirty `.prdx` with no save path |
 | pdf | yes | no | pdfjs-dist (viewer in, original bytes out; Edit as Document extracts to new docx; Save as PDF writes from editors) |
+| png, jpg, jpeg, gif, webp, bmp, svg | yes | yes | picture bytes in; canvas writes PNG, JPEG, and WEBP. GIF, BMP, and SVG keep their bytes until an edit, which stores one PNG frame. SVG is not parsed as HTML |
 
 To add a format: sniff it in `detect.ts`, import into the in-app model, export from that model, add a fixture under `fixtures/`, and add a Vitest file under `tests/`. Open and save go through `src/files/open.ts` and `save.ts` only.
 

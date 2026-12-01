@@ -39,6 +39,7 @@ import { tabsFor, type RibbonTab } from './tabs';
 import { RibbonButton, ribbonFieldStyle } from './RibbonButton';
 import { LanguageButton } from '../LanguageButton';
 import { i18n, t } from '../../i18n/instance';
+import { clipboardRasterFromFile } from '../../media/clipboardRaster';
 import { Backstage } from '../Backstage';
 import { LinkDialog } from '../LinkDialog';
 import { CommandSearch } from '../CommandSearch';
@@ -366,16 +367,14 @@ export function DocumentInsert({ editor, onInsertLink }: { editor: any; onInsert
   const insertImage = () => {
     const input = document.createElement('input');
     input.type = 'file';
-    input.accept = 'image/*';
+    input.accept = 'image/png,image/jpeg,image/gif,image/webp,image/bmp';
     input.onchange = (e) => {
       const file = (e.target as HTMLInputElement).files?.[0];
       if (!file || !editor) return;
-      const reader = new FileReader();
-      reader.onload = (re) => {
-        const src = re.target?.result as string;
-        editor.chain().focus().setImage({ src }).run();
-      };
-      reader.readAsDataURL(file);
+      void clipboardRasterFromFile(file).then((image) => {
+        if (!image || !editor) return;
+        editor.chain().focus().setImage({ src: image.src, alt: t('ribbon.pastedPicture') }).run();
+      });
     };
     input.click();
   };

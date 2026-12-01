@@ -101,6 +101,13 @@ export const StartScreen: React.FC<StartScreenProps> = ({
         return { bg: 'var(--folio-badge-slides-bg, #ffedd5)', color: 'var(--folio-badge-slides-color, #c2410c)' };
       case 'pdf':
         return { bg: 'var(--folio-badge-pdf-bg, #fee2e2)', color: 'var(--folio-badge-pdf-color, #b91c1c)' };
+      case 'png':
+      case 'jpg':
+      case 'gif':
+      case 'webp':
+      case 'svg':
+      case 'bmp':
+        return { bg: 'rgba(15, 118, 110, 0.12)', color: 'var(--folio-teal)' };
       default:
         return { bg: 'var(--folio-bg-alt)', color: 'var(--folio-ink)' };
     }

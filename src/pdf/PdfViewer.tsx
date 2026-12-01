@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState, useCallback } from 'react';
 import * as pdfjsLib from 'pdfjs-dist';
 // @ts-ignore
 import workerSrc from 'pdfjs-dist/build/pdf.worker.mjs?url';
-import { ChevronLeft, ChevronRight, ZoomIn, ZoomOut, Search, X, FileText } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ZoomIn, ZoomOut, Search, X, FileText, Wrench } from 'lucide-react';
 import { t } from '../i18n/instance';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerSrc;
@@ -14,13 +14,29 @@ function searchLabel(status: string): string {
   return status;
 }
 
+export interface PdfFocusRequest {
+  page: number;
+  query: string;
+  token: number;
+}
+
 interface PdfViewerProps {
   pdfData: Uint8Array;
   onPageInfo?: (info: { page: number; pages: number }) => void;
   onEditAsDocument?: () => void;
+  onOpenTools?: () => void;
+  focusRequest?: PdfFocusRequest | null;
+  onFocusHandled?: () => void;
 }
 
-export const PdfViewer: React.FC<PdfViewerProps> = ({ pdfData, onPageInfo, onEditAsDocument }) => {
+export const PdfViewer: React.FC<PdfViewerProps> = ({
+  pdfData,
+  onPageInfo,
+  onEditAsDocument,
+  onOpenTools,
+  focusRequest = null,
+  onFocusHandled,
+}) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [pdfDoc, setPdfDoc] = useState<any>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -31,6 +47,9 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({ pdfData, onPageInfo, onEdi
   const [searchMatches, setSearchMatches] = useState<number[]>([]);
   const [searchStatus, setSearchStatus] = useState<string>('');
   const renderTaskRef = useRef<any>(null);
+  const seenFocus = useRef(0);
+  const onFocusHandledRef = useRef(onFocusHandled);
+  onFocusHandledRef.current = onFocusHandled;
 
   // Load PDF document
   useEffect(() => {
@@ -100,6 +119,16 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({ pdfData, onPageInfo, onEdi
   useEffect(() => {
     renderPage();
   }, [renderPage]);
+
+  useEffect(() => {
+    if (!focusRequest || !pdfDoc) return;
+    if (seenFocus.current === focusRequest.token) return;
+    seenFocus.current = focusRequest.token;
+    setSearchText(focusRequest.query);
+    const page = Math.min(Math.max(1, focusRequest.page), pdfDoc.numPages || focusRequest.page);
+    setCurrentPage(page);
+    onFocusHandledRef.current?.();
+  }, [focusRequest, pdfDoc]);
 
   // Search through all pages
   const handleSearch = async () => {
@@ -244,6 +273,28 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({ pdfData, onPageInfo, onEdi
         </div>
 
         {/* Edit as Document button on toolbar */}
+        {onOpenTools && (
+          <button
+            type="button"
+            onClick={onOpenTools}
+            disabled={Boolean(loadError) || !pdfDoc}
+            title={t('pdf.tools')}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '6px',
+              padding: '4px 10px',
+              borderRadius: '4px',
+              backgroundColor: 'var(--folio-bg)',
+              color: 'var(--folio-ink)',
+              fontSize: '12px',
+              cursor: Boolean(loadError) || !pdfDoc ? 'not-allowed' : 'pointer',
+              opacity: Boolean(loadError) || !pdfDoc ? 0.4 : 1,
+            }}
+          >
+            <Wrench size={14} /> {t('pdf.tools')}
+          </button>
+        )}
         {onEditAsDocument && (
           <button
             onClick={onEditAsDocument}

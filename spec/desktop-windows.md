@@ -42,9 +42,9 @@ A desktop office app overwrites the open file and asks with real button names. A
 ## 3. File Associations
 
 ### The Rule
-The NSIS installer registers Folio for `.docx`, `.odt`, `.rtf`, `.txt`, `.md`, `.html`, `.htm`, `.xlsx`, `.csv`, `.tsv`, `.pptx`, and `.pdf`.
+The NSIS installer registers Folio for `.docx`, `.odt`, `.rtf`, `.txt`, `.md`, `.html`, `.htm`, `.xlsx`, `.csv`, `.tsv`, `.pptx`, `.pdf`, `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.svg`, and `.bmp`.
 
-- Association display names are Document, Spreadsheet, Presentation, and PDF, plus the format's own name where that name is not a Microsoft product (OpenDocument Text, Rich Text, CSV, Markdown, HTML).
+- Association display names are Document, Spreadsheet, Presentation, PDF, and Picture, plus the format's own name where that name is not a Microsoft product (OpenDocument Text, Rich Text, CSV, Markdown, HTML, PNG, JPEG, GIF, WEBP, SVG, BMP).
 - Folio does not associate with `.doc`, `.xls`, `.ppt`, `.docm`, `.xlsm`, or `.pptm`.
 - Double-clicking an associated file launches or focuses Folio and opens that file.
 

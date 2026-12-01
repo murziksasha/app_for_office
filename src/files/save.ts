@@ -10,6 +10,8 @@ import { htmlToMarkdown, htmlToPlainText, wrapInHtmlDocument } from '../document
 import { exportXlsx, exportCsvTsv } from '../spreadsheet/adapters';
 import { exportPptx } from '../slides/pptxAdapter';
 import { getActiveSheet } from './session';
+import { blobFromBytes, imageMime } from '../image/bytes';
+import { editImageBytes } from '../image/raster';
 
 export async function saveEditorContent(
   state: EditorState,
@@ -25,7 +27,8 @@ export async function saveEditorContent(
   // Ensure file name has matching extension
   const currentExt = targetName.split('.').pop()?.toLowerCase();
   const isHtmlHtm = format === 'html' && (currentExt === 'html' || currentExt === 'htm');
-  if (currentExt !== format && !isHtmlHtm) {
+  const isJpeg = format === 'jpg' && (currentExt === 'jpg' || currentExt === 'jpeg');
+  if (currentExt !== format && !isHtmlHtm && !isJpeg) {
     targetName = `${targetName.replace(/\.[^/.]+$/, '')}.${format}`;
   }
 
@@ -104,6 +107,21 @@ export async function saveEditorContent(
           throw new Error('No PDF data to save');
         }
         blob = new Blob([state.pdfData as any], { type: 'application/pdf' });
+        break;
+      }
+
+      case 'image': {
+        if (!state.imageData || state.imageData.length === 0) {
+          throw new Error('No image data to save');
+        }
+        const target = format === 'jpg' || format === 'png' || format === 'webp' ? format : state.format;
+        let bytes = state.imageData;
+        if (target === 'png' || target === 'jpg' || target === 'webp') {
+          if (target !== state.format) {
+            bytes = (await editImageBytes(state.imageData, state.format, target, {})).bytes;
+          }
+        }
+        blob = blobFromBytes(bytes, imageMime(target));
         break;
       }
 

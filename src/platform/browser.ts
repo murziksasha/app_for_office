@@ -57,6 +57,36 @@ export const FORMAT_MIME_TYPES: Record<string, { description: string; mime: stri
     mime: 'application/pdf',
     extensions: ['.pdf'],
   },
+  png: {
+    description: 'PNG picture (.png)',
+    mime: 'image/png',
+    extensions: ['.png'],
+  },
+  jpg: {
+    description: 'JPEG picture (.jpg)',
+    mime: 'image/jpeg',
+    extensions: ['.jpg', '.jpeg'],
+  },
+  gif: {
+    description: 'GIF picture (.gif)',
+    mime: 'image/gif',
+    extensions: ['.gif'],
+  },
+  webp: {
+    description: 'WEBP picture (.webp)',
+    mime: 'image/webp',
+    extensions: ['.webp'],
+  },
+  svg: {
+    description: 'SVG picture (.svg)',
+    mime: 'image/svg+xml',
+    extensions: ['.svg'],
+  },
+  bmp: {
+    description: 'BMP picture (.bmp)',
+    mime: 'image/bmp',
+    extensions: ['.bmp'],
+  },
   tmdx: {
     description: 'Document (.tmdx)',
     mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -144,6 +174,7 @@ export class BrowserPlatformAdapter implements PlatformAdapter {
               accept: {
                 'application/*': ['.docx', '.odt', '.xlsx', '.pptx', '.pdf', '.tmdx', '.pmdx', '.prdx', '.tmd', '.pmd', '.prd'],
                 'text/*': ['.rtf', '.txt', '.md', '.html', '.htm', '.csv', '.tsv'],
+                'image/*': ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.bmp'],
               },
             },
           ],
@@ -169,7 +200,7 @@ export class BrowserPlatformAdapter implements PlatformAdapter {
       input.type = 'file';
       input.multiple = true;
       input.accept =
-        '.docx,.odt,.rtf,.txt,.md,.html,.htm,.xlsx,.csv,.tsv,.pptx,.pdf,.tmdx,.pmdx,.prdx,.tmd,.pmd,.prd,.doc,.xls,.ppt,.docm,.xlsm,.pptm';
+        '.docx,.odt,.rtf,.txt,.md,.html,.htm,.xlsx,.csv,.tsv,.pptx,.pdf,.png,.jpg,.jpeg,.gif,.webp,.svg,.bmp,.tmdx,.pmdx,.prdx,.tmd,.pmd,.prd,.doc,.xls,.ppt,.docm,.xlsm,.pptm';
       input.onchange = () => {
         const files = input.files ? Array.from(input.files) : [];
         resolve(files.map((file) => ({ file, name: file.name })));

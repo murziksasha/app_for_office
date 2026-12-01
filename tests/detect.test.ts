@@ -15,6 +15,12 @@ describe('File Type Detection', () => {
     expect((await detectFileType('data.csv')).format).toBe('csv');
     expect((await detectFileType('data.tsv')).format).toBe('tsv');
     expect((await detectFileType('paper.pdf')).format).toBe('pdf');
+    expect((await detectFileType('photo.png')).format).toBe('png');
+    expect((await detectFileType('photo.jpeg')).format).toBe('jpg');
+    expect((await detectFileType('anim.gif')).format).toBe('gif');
+    expect((await detectFileType('shot.webp')).format).toBe('webp');
+    expect((await detectFileType('draw.svg')).format).toBe('svg');
+    expect((await detectFileType('scan.bmp')).format).toBe('bmp');
   });
 
   it('rejects legacy binary formats (.doc, .xls, .ppt) with friendly explanation', async () => {

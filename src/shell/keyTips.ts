@@ -17,6 +17,7 @@ export const TAB_KEY_TIPS: Record<string, string> = {
   view: 'V',
   table: 'T',
   picture: 'P',
+  tools: 'O',
 };
 
 export const QUICK_ACCESS_KEY_TIPS: Record<string, string> = {

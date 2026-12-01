@@ -4,7 +4,14 @@ import { createFontBook, type PdfFontBook } from './fontBook';
 import { familiesInState, defaultFontFor } from '../fonts/collect';
 import { loadCustomFonts } from '../fonts/registry';
 import { getActiveSheet } from '../files/session';
-import { defaultPrintSetup, calculateFitWidthScale } from '../spreadsheet/sheetPrint';
+import { i18n, t } from '../i18n/instance';
+import {
+  formatSheetPrintDate,
+  normalizePrintSetup,
+  planSheetPages,
+  sheetContentInsets,
+  type ColumnGroup,
+} from '../spreadsheet/sheetPrint';
 import { mmToPt, PAGE_MM, pageSetupFromDoc } from '../document/pageSetup';
 import {
   chromeFromDoc,
@@ -17,6 +24,8 @@ import {
 export interface ExportPdfOptions {
   scope?: 'current' | 'all';
   slideIndex?: number;
+  /** Clock injected by tests. The sheet footer formats this date in UTC. */
+  printedAt?: Date;
 }
 
 export interface ExportPdfResult {
@@ -131,7 +140,14 @@ export async function exportPdf(
   if (state.kind === 'document') {
     await exportDocument(doc, state, fonts, recordOmission);
   } else if (state.kind === 'spreadsheet') {
-    await exportSpreadsheet(doc, state, fonts, options.scope || 'current', recordOmission);
+    await exportSpreadsheet(
+      doc,
+      state,
+      fonts,
+      options.scope || 'current',
+      recordOmission,
+      options.printedAt ?? new Date(),
+    );
   } else if (state.kind === 'presentation') {
     await exportPresentation(
       doc,
@@ -181,6 +197,27 @@ async function exportDocument(
 
   const nodes = state.documentContent?.content || [];
 
+  const drawBlockImage = async (src: string) => {
+    const embedded = await embedBase64Image(doc, src);
+    if (embedded.error) {
+      recordOmission(embedded.error);
+      return;
+    }
+    if (!embedded.image) return;
+    const img = embedded.image;
+    const scale = Math.min(1, CONTENT_WIDTH / img.width);
+    const drawWidth = img.width * scale;
+    const drawHeight = img.height * scale;
+    ensureSpace(drawHeight + 10);
+    currentPage.drawImage(img, {
+      x: marginLeft,
+      y: cursorY - drawHeight,
+      width: drawWidth,
+      height: drawHeight,
+    });
+    cursorY -= drawHeight + 10;
+  };
+
   for (const node of nodes) {
     if (node.type === 'pageBreak') {
       currentPage = doc.addPage([PAGE_WIDTH, PAGE_HEIGHT]);
@@ -217,23 +254,27 @@ async function exportDocument(
       const gapAfter = 6;
 
       const tokens = extractTokens(node, false);
-      if (tokens.length === 0) {
+      const images = collectImageSrcs(node);
+      if (tokens.length === 0 && images.length === 0) {
         cursorY -= lineHeight;
         continue;
       }
-      cursorY = renderParagraph(
-        currentPage,
-        ensureSpace,
-        tokens,
-        marginLeft,
-        cursorY,
-        CONTENT_WIDTH,
-        fontSize,
-        lineHeight,
-        gapAfter,
-        fonts,
-        recordOmission
-      );
+      if (tokens.length > 0) {
+        cursorY = renderParagraph(
+          currentPage,
+          ensureSpace,
+          tokens,
+          marginLeft,
+          cursorY,
+          CONTENT_WIDTH,
+          fontSize,
+          lineHeight,
+          gapAfter,
+          fonts,
+          recordOmission
+        );
+      }
+      for (const src of images) await drawBlockImage(src);
       continue;
     }
 
@@ -276,27 +317,7 @@ async function exportDocument(
 
     if (node.type === 'image') {
       const src = node.attrs?.src;
-      if (!src) continue;
-      const embedded = await embedBase64Image(doc, src);
-      if (embedded.error) {
-        recordOmission(embedded.error);
-        continue;
-      }
-      if (!embedded.image) continue;
-
-      const img = embedded.image;
-      const scale = Math.min(1, CONTENT_WIDTH / img.width);
-      const drawWidth = img.width * scale;
-      const drawHeight = img.height * scale;
-
-      ensureSpace(drawHeight + 10);
-      currentPage.drawImage(img, {
-        x: marginLeft,
-        y: cursorY - drawHeight,
-        width: drawWidth,
-        height: drawHeight,
-      });
-      cursorY -= drawHeight + 10;
+      if (src) await drawBlockImage(src);
       continue;
     }
 
@@ -580,6 +601,21 @@ async function renderPdfStory(
   }
 }
 
+function collectImageSrcs(node: any): string[] {
+  const srcs: string[] = [];
+  const walk = (current: any) => {
+    if (!current) return;
+    if (current.type === 'image' && typeof current.attrs?.src === 'string' && current.attrs.src) {
+      srcs.push(current.attrs.src);
+    }
+    if (Array.isArray(current.content)) {
+      for (const child of current.content) walk(child);
+    }
+  };
+  walk(node);
+  return srcs;
+}
+
 function extractTokens(node: any, forceBold = false): TextToken[] {
   const tokens: TextToken[] = [];
   const walk = (n: any) => {
@@ -718,7 +754,8 @@ async function exportSpreadsheet(
   state: EditorState,
   fonts: PdfFontBook,
   scope: 'current' | 'all',
-  recordOmission: (msg: string) => void
+  recordOmission: (msg: string) => void,
+  printedAt: Date,
 ) {
   const PAGE_WIDTH = 612; // US Letter portrait
   const PAGE_HEIGHT = 792;
@@ -760,92 +797,48 @@ async function exportSpreadsheet(
       continue;
     }
 
-    const colCount = maxC - minC + 1;
     const colWidths: number[] = [];
-    let totalColsWidth = 0;
 
     for (let c = minC; c <= maxC; c++) {
       const customLen = sheet.config?.columnlen?.[String(c)];
       const w = customLen ? Number(customLen) * 0.75 : 64;
       colWidths.push(w);
-      totalColsWidth += w;
     }
 
-    // Shrink wide sheet uniformly to page width
-    const setup = (sheet as any).printSetup || defaultPrintSetup;
-    const scale = calculateFitWidthScale(totalColsWidth, AVAILABLE_WIDTH, setup.fitWidth);
-    const scaledColWidths = colWidths.map((w) => w * scale);
-    const fontSize = Math.max(4, 9 * scale);
-    const rowHeight = Math.max(8, 16 * scale);
+    const setup = normalizePrintSetup((sheet as any).printSetup);
+    const insets = sheetContentInsets(setup, MARGIN, PAGE_HEIGHT);
+    const plan = planSheetPages({
+      colWidths,
+      rowCount: maxR - minR + 1,
+      contentWidth: AVAILABLE_WIDTH,
+      contentHeight: insets.height,
+      setup,
+    });
+    const groups: ColumnGroup[] = plan.columnGroups.length
+      ? plan.columnGroups
+      : [{ startCol: 0, endCol: Math.max(0, colWidths.length - 1) }];
+    const totalPages = Math.max(1, plan.slices.length * groups.length);
+    const dateLabel = formatSheetPrintDate(printedAt, i18n.language || 'en');
+    const { scale, fontSize, rowHeight } = plan;
 
-    let page = doc.addPage([PAGE_WIDTH, PAGE_HEIGHT]);
-    let cursorY = PAGE_HEIGHT - MARGIN;
-
-    for (let r = minR; r <= maxR; r++) {
-      if (cursorY - rowHeight < MARGIN) {
-        page = doc.addPage([PAGE_WIDTH, PAGE_HEIGHT]);
-        cursorY = PAGE_HEIGHT - MARGIN;
-        if (setup.repeatHeaderRow && r > minR) {
-          const headerRow = grid[minR] || [];
-          let hX = MARGIN;
-          for (let hc = minC; hc <= maxC; hc++) {
-            const hw = scaledColWidths[hc - minC];
-            const hcell = headerRow[hc];
-            if (setup.gridlines || hcell?.bd) {
-              page.drawRectangle({
-                x: hX,
-                y: cursorY - rowHeight,
-                width: hw,
-                height: rowHeight,
-                borderColor: rgb(0.85, 0.85, 0.85),
-                borderWidth: 0.5,
-              });
-            }
-            const htext = hcell?.m != null ? String(hcell.m) : hcell?.v != null ? String(hcell.v) : '';
-            if (htext.length > 0) {
-              fonts.draw(
-                page,
-                htext,
-                {
-                  x: hX + 2 * scale,
-                  y: cursorY - rowHeight + 3.5 * scale,
-                  size: fontSize,
-                  bold: Boolean(hcell?.bl === 1),
-                  italic: Boolean(hcell?.it === 1),
-                  family: typeof hcell?.ff === 'string' ? hcell.ff : undefined,
-                  color: rgb(0, 0, 0),
-                },
-                recordOmission
-              );
-            }
-            hX += hw;
-          }
-          cursorY -= rowHeight;
-        }
-      }
-
-      const row = grid[r] || [];
+    const drawRow = (page: PDFPage, absoluteRow: number, group: ColumnGroup, cursorY: number) => {
+      const row = grid[absoluteRow] || [];
       let cellX = MARGIN;
-
-      for (let c = minC; c <= maxC; c++) {
-        const w = scaledColWidths[c - minC];
-        const cell = row[c];
-
+      for (let i = group.startCol; i <= group.endCol; i++) {
+        const w = colWidths[i] * scale;
+        const cell = row[minC + i];
         if (setup.gridlines || cell?.bd) {
-        page.drawRectangle({
-          x: cellX,
-          y: cursorY - rowHeight,
-          width: w,
-          height: rowHeight,
-          borderColor: rgb(0.85, 0.85, 0.85),
-          borderWidth: 0.5,
-        });
-
+          page.drawRectangle({
+            x: cellX,
+            y: cursorY - rowHeight,
+            width: w,
+            height: rowHeight,
+            borderColor: rgb(0.85, 0.85, 0.85),
+            borderWidth: 0.5,
+          });
         }
-
         // Displayed text (m, otherwise v; formula strings f are NOT written)
         const rawText = cell?.m != null ? String(cell.m) : cell?.v != null ? String(cell.v) : '';
-
         if (rawText.length > 0) {
           fonts.draw(
             page,
@@ -859,14 +852,78 @@ async function exportSpreadsheet(
               family: typeof cell?.ff === 'string' ? cell.ff : undefined,
               color: rgb(0, 0, 0),
             },
-            recordOmission
+            recordOmission,
           );
         }
-
         cellX += w;
       }
+      return cursorY - rowHeight;
+    };
 
-      cursorY -= rowHeight;
+    const drawChrome = (page: PDFPage, pageNumber: number, pageTotal: number) => {
+      if (setup.headerText) {
+        fonts.draw(
+          page,
+          setup.headerText,
+          {
+            x: MARGIN,
+            y: PAGE_HEIGHT - MARGIN - 12,
+            size: 9,
+            bold: false,
+            italic: false,
+            color: rgb(0, 0, 0),
+          },
+          recordOmission,
+        );
+      }
+      if (!setup.footerText && !setup.pageFooter) return;
+      const footerY = MARGIN + 5;
+      if (setup.footerText) {
+        fonts.draw(
+          page,
+          setup.footerText,
+          {
+            x: MARGIN,
+            y: footerY,
+            size: 9,
+            bold: false,
+            italic: false,
+            color: rgb(0, 0, 0),
+          },
+          recordOmission,
+        );
+      }
+      if (setup.pageFooter) {
+        const line = t('ribbon.pageFooter', { page: pageNumber, total: pageTotal, date: dateLabel });
+        const lineWidth = fonts.measure(line, 9, false, false, undefined, recordOmission);
+        fonts.draw(
+          page,
+          line,
+          {
+            x: Math.max(MARGIN, PAGE_WIDTH - MARGIN - lineWidth),
+            y: footerY,
+            size: 9,
+            bold: false,
+            italic: false,
+            color: rgb(0, 0, 0),
+          },
+          recordOmission,
+        );
+      }
+    };
+
+    let pageNumber = 0;
+    for (const slice of plan.slices) {
+      for (const group of groups) {
+        pageNumber += 1;
+        const page = doc.addPage([PAGE_WIDTH, PAGE_HEIGHT]);
+        drawChrome(page, pageNumber, totalPages);
+        let cursorY = insets.top;
+        if (slice.repeatHeader) cursorY = drawRow(page, minR, group, cursorY);
+        for (let index = slice.start; index <= slice.end; index++) {
+          cursorY = drawRow(page, minR + index, group, cursorY);
+        }
+      }
     }
   }
 }

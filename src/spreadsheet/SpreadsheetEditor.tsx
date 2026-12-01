@@ -7,6 +7,7 @@ import { FindPanel } from '../shell/FindPanel';
 import { ContextMenu, getContextMenuItems } from '../shell/ContextMenu';
 import { formatPainter, applySheetFormat } from '../shell/formatPainter';
 import { findInSheetData, findNextIndex, findPreviousIndex, type SheetMatch } from './findSheet';
+import type { EditorFindRequest } from '../shell/tabSearch';
 import { selectionStats, type SheetSelectionStats } from './sheetCommands';
 import { SheetTabBar } from './SheetTabBar';
 import { findValidationForCell, isValidationValueValid } from './dataValidation';
@@ -32,6 +33,8 @@ interface SpreadsheetEditorProps {
   onSaveShortcut?: () => void;
   onWorkbookReady?: (api: WorkbookInstance | null) => void;
   findSignal?: number;
+  findRequest?: EditorFindRequest | null;
+  onFindRequestHandled?: () => void;
   onSelectionChange?: (stats: SheetSelectionStats | null) => void;
 }
 
@@ -41,6 +44,8 @@ export const SpreadsheetEditor: React.FC<SpreadsheetEditorProps> = memo(({
   onSaveShortcut,
   onWorkbookReady,
   findSignal = 0,
+  findRequest = null,
+  onFindRequestHandled,
   onSelectionChange,
 }) => {
   const workbookRef = useRef<WorkbookInstance>(null);
@@ -60,6 +65,11 @@ export const SpreadsheetEditor: React.FC<SpreadsheetEditorProps> = memo(({
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
   const matchesRef = useRef<SheetMatch[]>([]);
   const seenFindSignal = useRef(findSignal);
+  const seenFindRequest = useRef(0);
+  const sheetsRef = useRef(sheets);
+  sheetsRef.current = sheets;
+  const onFindRequestHandledRef = useRef(onFindRequestHandled);
+  onFindRequestHandledRef.current = onFindRequestHandled;
   const [focusedCell, setFocusedCell] = useState<{ row: number; col: number } | null>(null);
   const { t } = useTranslation();
 
@@ -237,6 +247,30 @@ export const SpreadsheetEditor: React.FC<SpreadsheetEditorProps> = memo(({
     }
   };
 
+  useEffect(() => {
+    if (!findRequest) return;
+    if (seenFindRequest.current === findRequest.token) return;
+    seenFindRequest.current = findRequest.token;
+    setFindText(findRequest.query);
+    setMatchCase(findRequest.matchCase);
+    setShowFind(true);
+    const all = sheetsRef.current;
+    const sheet = (findRequest.sheetId && all.find((item) => item.id === findRequest.sheetId))
+      || all.find((item) => item.status === 1)
+      || all[0];
+    if (findRequest.sheetId && sheet?.id) handleSelectSheet(sheet.id);
+    const matches = findInSheetData(sheet?.data || [], findRequest.query, { matchCase: findRequest.matchCase });
+    matchesRef.current = matches;
+    setMatchCount(matches.length);
+    if (matches.length > 0) {
+      setCurrentIndex(0);
+      window.setTimeout(() => selectMatch(0, matches), 40);
+    } else {
+      setCurrentIndex(-1);
+    }
+    onFindRequestHandledRef.current?.();
+  }, [findRequest]);
+
   const handleFind = () => {
     if (!findText) {
       setMatchCount(0);
@@ -323,7 +357,7 @@ export const SpreadsheetEditor: React.FC<SpreadsheetEditorProps> = memo(({
           e.preventDefault();
           onSaveShortcut?.();
         }
-        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+        if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'f') {
           e.preventDefault();
           setShowFind(true);
         }

@@ -1,5 +1,6 @@
 import JSZip from 'jszip';
 import { DocumentKind, SupportedFormat } from '../types';
+import { sniffRasterKind } from '../media/clipboardRaster';
 
 export interface FileDetectionResult {
   kind: DocumentKind;
@@ -49,6 +50,40 @@ const EXTENSION_MAP: Record<string, { kind: DocumentKind; format: SupportedForma
   // PDF
   pdf: { kind: 'pdf', format: 'pdf' },
 };
+
+const IMAGE_EXTENSIONS: Record<string, SupportedFormat> = {
+  png: 'png',
+  jpg: 'jpg',
+  jpeg: 'jpg',
+  gif: 'gif',
+  webp: 'webp',
+  bmp: 'bmp',
+  svg: 'svg',
+};
+
+function imageFromMagic(buffer: ArrayBuffer): SupportedFormat | null {
+  const bytes = new Uint8Array(buffer);
+  const kind = sniffRasterKind(bytes);
+  if (!kind) return null;
+  if (kind === 'jpeg') return 'jpg';
+  if (kind === 'bmp') {
+    if (bytes.length < 18) return null;
+    const header = bytes[14] | (bytes[15] << 8) | (bytes[16] << 16) | (bytes[17] << 24);
+    if (header !== 12 && header !== 40 && header !== 108 && header !== 124) return null;
+  }
+  return kind;
+}
+
+function looksLikeSvg(buffer: ArrayBuffer): boolean {
+  const head = new TextDecoder('utf-8', { fatal: false })
+    .decode(new Uint8Array(buffer, 0, Math.min(buffer.byteLength, 512)))
+    .replace(/^\uFEFF/, '')
+    .trimStart()
+    .toLowerCase();
+  if (head.startsWith('<svg')) return true;
+  if (head.startsWith('<?xml') && head.includes('<svg')) return true;
+  return head.startsWith('<!doctype svg');
+}
 
 /**
  * Checks for Microsoft Office 97-2003 OLE Compound Binary signature: D0 CF 11 E0 A1 B1 1A E1
@@ -167,6 +202,21 @@ export async function detectFileType(
         return { kind: 'pdf', format: 'pdf' };
       }
     }
+
+    const sniffed = imageFromMagic(buffer);
+    if (sniffed) return { kind: 'image', format: sniffed };
+  }
+
+  if (IMAGE_EXTENSIONS[ext]) {
+    if (ext === 'svg' && (!buffer || looksLikeSvg(buffer))) {
+      return { kind: 'image', format: 'svg' };
+    }
+    if (!buffer) return { kind: 'image', format: IMAGE_EXTENSIONS[ext] };
+    return {
+      kind: 'image',
+      format: IMAGE_EXTENSIONS[ext],
+      errorMessage: `Folio cannot open this .${ext} file. It is not a picture Folio can read.`,
+    };
   }
 
   // 5. Fallback to extension mapping

@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import * as pdfjsLib from 'pdfjs-dist';
 import { exportPdf } from '../src/pdf/exportPdf';
+import { defaultPrintSetup, formatSheetPrintDate } from '../src/spreadsheet/sheetPrint';
 import { EditorState } from '../src/types';
 
 async function extractTextWordsFromBytes(pdfBytes: Uint8Array): Promise<string> {
   const loadingTask = pdfjsLib.getDocument({
-    data: pdfBytes,
+    data: pdfBytes.slice(0),
     useSystemFonts: true,
   });
   const doc = await loadingTask.promise;
@@ -123,6 +124,127 @@ describe('PDF Export', () => {
     // Formula strings are NOT written
     expect(extracted).not.toContain('=SUM');
     expect(extracted).not.toContain('=A1*');
+  });
+
+  it('repeats a sheet header and writes page N of M with the injected date', async () => {
+    const printedAt = new Date('2026-11-30T00:00:00Z');
+    const dateLabel = formatSheetPrintDate(printedAt, 'en');
+    const sheetState: EditorState = {
+      kind: 'spreadsheet',
+      fileName: 'budget.xlsx',
+      format: 'xlsx',
+      isDirty: false,
+      spreadsheetData: [
+        {
+          name: 'Sheet1',
+          id: '1',
+          status: 1,
+          order: 0,
+          row: 1,
+          column: 1,
+          data: [[{ v: 'Rent', m: 'Rent' }]],
+          printSetup: {
+            ...defaultPrintSetup,
+            headerText: 'Budget Header',
+            footerText: 'Confidential',
+            pageFooter: true,
+          },
+        },
+      ],
+    };
+
+    const { bytes } = await exportPdf(sheetState, { printedAt });
+    const extracted = await extractTextWordsFromBytes(bytes);
+    expect(extracted).toContain('[Page 1]');
+    expect(extracted).not.toContain('[Page 2]');
+    expect(extracted).toContain('Budget Header');
+    expect(extracted).toContain('Confidential');
+    expect(extracted).toContain('Rent');
+    expect(extracted).toContain(`Page 1 of 1`);
+    expect(extracted).toContain(dateLabel);
+  });
+
+  it('fits wide columns onto the requested number of pages and repeats the header on each', async () => {
+    const width = 400 / 0.75;
+    const sheetState: EditorState = {
+      kind: 'spreadsheet',
+      fileName: 'wide.xlsx',
+      format: 'xlsx',
+      isDirty: false,
+      spreadsheetData: [
+        {
+          name: 'Sheet1',
+          id: '1',
+          status: 1,
+          order: 0,
+          row: 1,
+          column: 3,
+          config: { columnlen: { 0: width, 1: width, 2: width } },
+          data: [[
+            { v: 'KeepA', m: 'KeepA' },
+            { v: 'KeepB', m: 'KeepB' },
+            { v: 'KeepC', m: 'KeepC' },
+          ]],
+          printSetup: {
+            ...defaultPrintSetup,
+            headerText: 'Quarter',
+            fitPagesWide: 2,
+            pageFooter: true,
+          },
+        },
+      ],
+    };
+
+    const { bytes } = await exportPdf(sheetState, { printedAt: new Date('2026-11-30T00:00:00Z') });
+    const extracted = await extractTextWordsFromBytes(bytes);
+    expect(extracted).toContain('[Page 2]');
+    expect(extracted).not.toContain('[Page 3]');
+    expect(extracted.split('Quarter').length - 1).toBe(2);
+    expect(extracted).toContain('KeepA');
+    expect(extracted).toContain('KeepB');
+    expect(extracted).toContain('KeepC');
+    expect(extracted).toContain('Page 1 of 2');
+    expect(extracted).toContain('Page 2 of 2');
+  });
+
+  it('locks column widths and leaves out a column that starts past the page margin', async () => {
+    const width = 400 / 0.75;
+    const sheetState: EditorState = {
+      kind: 'spreadsheet',
+      fileName: 'locked.xlsx',
+      format: 'xlsx',
+      isDirty: false,
+      spreadsheetData: [
+        {
+          name: 'Sheet1',
+          id: '1',
+          status: 1,
+          order: 0,
+          row: 1,
+          column: 3,
+          config: { columnlen: { 0: width, 1: width, 2: width } },
+          data: [[
+            { v: 'KeepA', m: 'KeepA' },
+            { v: 'KeepB', m: 'KeepB' },
+            { v: 'DropC', m: 'DropC' },
+          ]],
+          printSetup: {
+            ...defaultPrintSetup,
+            lockColumnWidths: true,
+            fitWidth: true,
+            fitPagesWide: 2,
+          },
+        },
+      ],
+    };
+
+    const { bytes } = await exportPdf(sheetState);
+    const extracted = await extractTextWordsFromBytes(bytes);
+    expect(extracted).toContain('[Page 1]');
+    expect(extracted).not.toContain('[Page 2]');
+    expect(extracted).toContain('KeepA');
+    expect(extracted).toContain('KeepB');
+    expect(extracted).not.toContain('DropC');
   });
 
   it('exports a slide presentation placing text and rects', async () => {

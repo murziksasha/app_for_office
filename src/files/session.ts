@@ -88,6 +88,20 @@ export function contentHash(value: unknown): string {
   return `${(h1 >>> 0).toString(16)}-${(h2 >>> 0).toString(16)}-${text.length}`;
 }
 
+/** Hash raw file bytes. JSON would turn a PDF into one object key per byte. */
+export function bytesHash(bytes: Uint8Array): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x811c9dc5 ^ bytes.length;
+  for (let i = 0; i < bytes.length; i++) {
+    const c = bytes[i];
+    h1 ^= c;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= c;
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  return `${(h1 >>> 0).toString(16)}-${(h2 >>> 0).toString(16)}-${bytes.length}`;
+}
+
 export function isDirtyHash(contentHashValue: string, cleanHash: string): boolean {
   return contentHashValue !== cleanHash;
 }
@@ -172,8 +186,8 @@ export function decideSave(args: {
   return { kind: 'overwrite' };
 }
 
-export function printScopeNeeded(kind: 'document' | 'spreadsheet' | 'presentation' | 'pdf', unitCount: number): boolean {
-  if (kind === 'document') return false;
+export function printScopeNeeded(kind: DocumentKind, unitCount: number): boolean {
+  if (kind === 'document' || kind === 'image') return false;
   return unitCount > 1;
 }
 
@@ -340,6 +354,20 @@ const PDF_FILTERS: FormatFilter[] = [
   { format: 'pdf', label: 'PDF Document', extensions: ['pdf'] },
 ];
 
+const IMAGE_FILTERS: FormatFilter[] = [
+  { format: 'png', label: 'PNG', extensions: ['png'] },
+  { format: 'jpg', label: 'JPEG', extensions: ['jpg', 'jpeg'] },
+  { format: 'webp', label: 'WEBP', extensions: ['webp'] },
+];
+
+function imageFilters(currentFormat?: SupportedFormat): FormatFilter[] {
+  const keep: FormatFilter[] = [];
+  if (currentFormat === 'gif') keep.push({ format: 'gif', label: 'GIF', extensions: ['gif'] });
+  if (currentFormat === 'bmp') keep.push({ format: 'bmp', label: 'BMP', extensions: ['bmp'] });
+  if (currentFormat === 'svg') keep.push({ format: 'svg', label: 'SVG', extensions: ['svg'] });
+  return [...keep, ...IMAGE_FILTERS];
+}
+
 export function saveFiltersForKind(kind: DocumentKind, currentFormat?: SupportedFormat): FormatFilter[] {
   let base: FormatFilter[];
   switch (kind) {
@@ -351,6 +379,9 @@ export function saveFiltersForKind(kind: DocumentKind, currentFormat?: Supported
       break;
     case 'pdf':
       base = PDF_FILTERS;
+      break;
+    case 'image':
+      base = imageFilters(currentFormat);
       break;
     case 'document':
     default:

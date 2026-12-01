@@ -22,6 +22,7 @@ import {
   replaceOne,
   type TextRange,
 } from './findText';
+import type { EditorFindRequest } from '../shell/tabSearch';
 import { computeDocumentPagination, getPageAtPosition } from './pagination';
 import { getHeadings, type HeadingItem } from './outline';
 import { getSuggestions } from './spell/checker';
@@ -34,6 +35,8 @@ interface DocumentEditorProps {
   onEditorReady?: (editor: any) => void;
   onSaveShortcut?: () => void;
   findSignal?: number;
+  findRequest?: EditorFindRequest | null;
+  onFindRequestHandled?: () => void;
   onPageInfoChange?: (info: { page: number; totalPages: number }) => void;
   showOutline?: boolean;
   onToggleOutline?: () => void;
@@ -46,6 +49,8 @@ export const DocumentEditor: React.FC<DocumentEditorProps> = ({
   onEditorReady,
   onSaveShortcut,
   findSignal = 0,
+  findRequest = null,
+  onFindRequestHandled,
   onPageInfoChange,
   showOutline = false,
   onToggleOutline,
@@ -139,6 +144,7 @@ export const DocumentEditor: React.FC<DocumentEditorProps> = ({
   }, [content, editor]);
 
   const seenFindSignal = useRef(findSignal);
+  const seenFindRequest = useRef(0);
   useEffect(() => {
     if (findSignal !== seenFindSignal.current) {
       seenFindSignal.current = findSignal;
@@ -147,10 +153,34 @@ export const DocumentEditor: React.FC<DocumentEditorProps> = ({
     }
   }, [findSignal]);
 
+  useEffect(() => {
+    if (!findRequest || !editor) return;
+    if (seenFindRequest.current === findRequest.token) return;
+    seenFindRequest.current = findRequest.token;
+    setFindText(findRequest.query);
+    setMatchCase(findRequest.matchCase);
+    setShowFind(true);
+    setFindFocus('find');
+    const ranges = findTextRanges(editor.state.doc, findRequest.query, { matchCase: findRequest.matchCase });
+    matchesRef.current = ranges;
+    setMatchCount(ranges.length);
+    if (ranges.length > 0) {
+      setCurrentIndex(0);
+      const match = ranges[0];
+      editor.commands.setTextSelection({ from: match.from, to: match.to });
+      editor.commands.scrollIntoView();
+    } else {
+      setCurrentIndex(-1);
+    }
+    onFindRequestHandled?.();
+  }, [findRequest, editor, onFindRequestHandled]);
+
   // Keyboard shortcuts
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest?.('[data-testid="tab-search-dialog"]')) return;
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'f') {
         e.preventDefault();
         setShowFind(true);
         setFindFocus('find');

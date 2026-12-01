@@ -175,5 +175,18 @@ describe('DOCX Importer and Exporter', () => {
     expect(html).toContain('line-height: 1.5');
     expect(html).toContain('Paragraph with 1.5 line spacing.');
   });
+
+  it('round-trips a picture in the document body', async () => {
+    const png =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    const inputHtml = `<p>Before<img src="data:image/png;base64,${png}" alt="Pasted picture"/>After</p>`;
+    const blob = await exportDocx(inputHtml);
+    const { html } = await importDocx(await blob.arrayBuffer(), 'picture.docx');
+
+    expect(html).toContain('Before');
+    expect(html).toContain('After');
+    expect(html).toContain('data:image/png;base64,');
+    expect(html).toContain(png);
+  });
 });
 

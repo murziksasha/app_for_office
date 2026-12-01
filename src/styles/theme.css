@@ -267,6 +267,12 @@ input, select, textarea {
   body[data-folio-print='extra'] .folio-print-root {
     display: block !important;
   }
+  .folio-print-page-current::before {
+    content: counter(page);
+  }
+  .folio-print-page-total::before {
+    content: counter(pages);
+  }
 }
 
 .folio-titlebar {

@@ -274,7 +274,7 @@ describe('suggested save name', () => {
 
 describe('save filters for kind', () => {
   it('uses neutral labels without proprietary suite brand names', () => {
-    const kinds = ['document', 'spreadsheet', 'presentation', 'pdf'] as const;
+    const kinds = ['document', 'spreadsheet', 'presentation', 'pdf', 'image'] as const;
     for (const kind of kinds) {
       const filters = saveFiltersForKind(kind);
       expect(filters.length).toBeGreaterThan(0);

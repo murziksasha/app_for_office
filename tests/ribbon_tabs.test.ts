@@ -6,6 +6,7 @@ describe('Ribbon tabs', () => {
     expect(tabsFor('document')).toEqual(['file', 'home', 'insert', 'layout', 'references', 'view']);
     expect(tabsFor('spreadsheet')).toEqual(['file', 'home', 'insert', 'layout', 'data', 'view']);
     expect(tabsFor('presentation')).toEqual(['file', 'home', 'insert', 'design', 'slideshow', 'view']);
-    expect(tabsFor('pdf')).toEqual(['file']);
+    expect(tabsFor('pdf')).toEqual(['file', 'tools']);
+    expect(tabsFor('image')).toEqual(['file', 'view', 'picture']);
   });
 });

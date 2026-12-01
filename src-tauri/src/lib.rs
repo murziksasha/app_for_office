@@ -94,7 +94,8 @@ fn folio_pick_open(app: tauri::AppHandle, state: tauri::State<AppState>) -> Resu
             "Supported Office Files",
             &[
                 "docx", "odt", "rtf", "txt", "md", "html", "htm", "xlsx", "csv", "tsv", "pptx",
-                "pdf", "tmdx", "pmdx", "prdx", "tmd", "pmd", "prd",
+                "pdf", "png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "tmdx", "pmdx", "prdx",
+                "tmd", "pmd", "prd",
             ],
         )
         .add_filter("Document (*.tmdx)", &["tmdx"])
@@ -111,6 +112,10 @@ fn folio_pick_open(app: tauri::AppHandle, state: tauri::State<AppState>) -> Resu
         .add_filter("Delimited Text (*.csv, *.tsv)", &["csv", "tsv"])
         .add_filter("Presentations (*.pptx)", &["pptx"])
         .add_filter("PDF Documents (*.pdf)", &["pdf"])
+        .add_filter(
+            "Pictures (*.png, *.jpg, *.gif, *.webp, *.svg, *.bmp)",
+            &["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp"],
+        )
         .pick_files();
 
     let mut opened = Vec::new();
