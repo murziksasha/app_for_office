@@ -13,10 +13,20 @@ import {
   File,
   Table as TableIcon,
   Presentation as PresentationIcon,
+  History,
+  RotateCcw,
+  Trash2,
 } from 'lucide-react';
 import { t } from '../i18n/instance';
 import { getLocalizedTemplates } from '../templates';
-import type { EditorState, SupportedDocumentKind, RecentFileRecord, RecoveredDraft } from '../types';
+import { getLocalAuthorName } from './author';
+import {
+  deleteVersionSnapshot,
+  getVersionHistory,
+  historyKeyForTab,
+  saveVersionSnapshot,
+} from '../files/history';
+import type { EditorState, FileMetadata, SupportedDocumentKind, RecentFileRecord, RecoveredDraft, VersionSnapshot } from '../types';
 
 export interface BackstageProps {
   editorState: EditorState;
@@ -31,6 +41,8 @@ export interface BackstageProps {
   onPrint: () => void;
   onCloseFile: () => void;
   onOpenSettings?: () => void;
+  onUpdateMetadata?: (meta: Partial<FileMetadata>) => void;
+  onRestoreSnapshot?: (snapshot: VersionSnapshot) => void;
   recentFiles?: RecentFileRecord[];
   drafts?: RecoveredDraft[];
   onOpenRecent?: (item: RecentFileRecord) => void;
@@ -58,6 +70,8 @@ export const Backstage: React.FC<BackstageProps> = ({
   onPrint,
   onCloseFile,
   onOpenSettings,
+  onUpdateMetadata,
+  onRestoreSnapshot,
   recentFiles = [],
   drafts = [],
   onOpenRecent,
@@ -65,7 +79,14 @@ export const Backstage: React.FC<BackstageProps> = ({
   onDismissDraft,
   templates = getLocalizedTemplates(),
 }) => {
-  const [activeSection, setActiveSection] = useState<'info' | 'new' | 'open'>('info');
+  const [activeSection, setActiveSection] = useState<'info' | 'new' | 'open' | 'print' | 'history'>('info');
+  const [historyList, setHistoryList] = useState<VersionSnapshot[]>([]);
+  const fileKey = historyKeyForTab(editorState);
+
+  useEffect(() => {
+    if (activeSection !== 'history') return;
+    void getVersionHistory(fileKey).then(setHistoryList);
+  }, [activeSection, fileKey]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -260,6 +281,50 @@ export const Backstage: React.FC<BackstageProps> = ({
           >
             <FolderOpen size={18} />
             {t('backstage.open')}
+          </button>
+          <button
+            type="button"
+            data-testid="backstage-nav-print"
+            onClick={() => setActiveSection('print')}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 12,
+              padding: '10px 20px',
+              border: 'none',
+              backgroundColor: activeSection === 'print' ? 'rgba(255, 255, 255, 0.22)' : 'transparent',
+              color: '#ffffff',
+              fontWeight: activeSection === 'print' ? 650 : 500,
+              fontSize: 14,
+              textAlign: 'left',
+              cursor: 'pointer',
+              borderLeft: activeSection === 'print' ? '4px solid #ffffff' : '4px solid transparent',
+            }}
+          >
+            <Printer size={18} />
+            {t('backstage.printNav')}
+          </button>
+          <button
+            type="button"
+            data-testid="backstage-nav-history"
+            onClick={() => setActiveSection('history')}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 12,
+              padding: '10px 20px',
+              border: 'none',
+              backgroundColor: activeSection === 'history' ? 'rgba(255, 255, 255, 0.22)' : 'transparent',
+              color: '#ffffff',
+              fontWeight: activeSection === 'history' ? 650 : 500,
+              fontSize: 14,
+              textAlign: 'left',
+              cursor: 'pointer',
+              borderLeft: activeSection === 'history' ? '4px solid #ffffff' : '4px solid transparent',
+            }}
+          >
+            <History size={18} />
+            {t('backstage.historyNav')}
           </button>
         </div>
 
@@ -581,6 +646,48 @@ export const Backstage: React.FC<BackstageProps> = ({
                     </div>
                   ))}
                 </div>
+              </div>
+            </div>
+
+            {/* Editable Metadata Card */}
+            <div
+              style={{
+                marginTop: 24,
+                backgroundColor: 'var(--folio-panel)',
+                borderRadius: 8,
+                padding: 24,
+                border: '1px solid var(--folio-border)',
+                boxShadow: 'var(--folio-shadow-paper)',
+              }}
+            >
+              <h2 style={{ fontSize: 16, fontWeight: 650, margin: '0 0 16px', color: 'var(--folio-teal)' }}>
+                {t('backstage.metadata')}
+              </h2>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 14 }}>
+                {([
+                  ['title', t('backstage.metaTitle'), editorState.metadata?.title ?? editorState.fileName.replace(/\.[^.]+$/, '')],
+                  ['author', t('backstage.metaAuthor'), editorState.metadata?.author ?? getLocalAuthorName()],
+                  ['subject', t('backstage.metaSubject'), editorState.metadata?.subject ?? ''],
+                  ['keywords', t('backstage.metaKeywords'), editorState.metadata?.keywords ?? ''],
+                ] as const).map(([key, label, value]) => (
+                  <label key={key} style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, color: 'var(--folio-ink-muted)' }}>
+                    <span>{label}</span>
+                    <input
+                      type="text"
+                      data-testid={`backstage-meta-${key}`}
+                      value={value}
+                      onChange={(e) => onUpdateMetadata?.({ [key]: e.target.value })}
+                      style={{
+                        padding: '6px 10px',
+                        borderRadius: 4,
+                        border: '1px solid var(--folio-border)',
+                        background: 'var(--folio-bg)',
+                        color: 'var(--folio-ink)',
+                        fontSize: 13,
+                      }}
+                    />
+                  </label>
+                ))}
               </div>
             </div>
           </div>
@@ -917,6 +1024,213 @@ export const Backstage: React.FC<BackstageProps> = ({
                 </div>
               )}
             </div>
+          </div>
+        )}
+
+        {activeSection === 'print' && (
+          <div data-testid="backstage-section-print" style={{ maxWidth: 820 }}>
+            <h1 style={{ fontSize: 28, fontWeight: 600, margin: '0 0 24px', color: 'var(--folio-ink)' }}>
+              {t('backstage.printPreview')}
+            </h1>
+            <div
+              style={{
+                backgroundColor: 'var(--folio-panel)',
+                borderRadius: 8,
+                padding: 24,
+                border: '1px solid var(--folio-border)',
+                boxShadow: 'var(--folio-shadow-paper)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 18,
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+                <div>
+                  <div style={{ fontSize: 16, fontWeight: 650, color: 'var(--folio-ink)' }}>{editorState.fileName}</div>
+                  <div style={{ fontSize: 12, color: 'var(--folio-ink-muted)', marginTop: 4 }}>
+                    {getFormatName()} · {getStats().map((s) => `${s.label}: ${s.value}`).join(' · ')}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  data-testid="backstage-print-now"
+                  onClick={() => {
+                    onPrint();
+                    onClose();
+                  }}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    padding: '10px 20px',
+                    borderRadius: 6,
+                    border: 'none',
+                    background: 'var(--folio-teal)',
+                    color: 'var(--folio-accent-contrast, #ffffff)',
+                    fontSize: 14,
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  <Printer size={18} />
+                  {t('backstage.printNow')}
+                </button>
+              </div>
+              <div
+                style={{
+                  background: 'var(--folio-bg)',
+                  border: '1px solid var(--folio-border)',
+                  borderRadius: 6,
+                  padding: 24,
+                  minHeight: 280,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <div
+                  style={{
+                    width: 240,
+                    minHeight: 300,
+                    background: '#ffffff',
+                    color: '#1f2328',
+                    border: '1px solid #d1d5db',
+                    boxShadow: '0 6px 20px rgba(0,0,0,0.08)',
+                    padding: 20,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
+                    fontSize: 12,
+                  }}
+                >
+                  <div style={{ fontWeight: 700, fontSize: 14, borderBottom: '1px solid #e5e7eb', paddingBottom: 6 }}>
+                    {editorState.metadata?.title || editorState.fileName}
+                  </div>
+                  <div style={{ color: '#6b7280', fontSize: 11 }}>
+                    {getStats().map((s) => `${s.label}: ${s.value}`).join(' • ')}
+                  </div>
+                  <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 6, marginTop: 6 }}>
+                    <div style={{ height: 8, width: '90%', background: '#e5e7eb', borderRadius: 2 }} />
+                    <div style={{ height: 8, width: '78%', background: '#e5e7eb', borderRadius: 2 }} />
+                    <div style={{ height: 8, width: '85%', background: '#e5e7eb', borderRadius: 2 }} />
+                    <div style={{ height: 8, width: '64%', background: '#e5e7eb', borderRadius: 2 }} />
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {activeSection === 'history' && (
+          <div data-testid="backstage-section-history" style={{ maxWidth: 820 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
+              <h1 style={{ fontSize: 28, fontWeight: 600, margin: 0, color: 'var(--folio-ink)' }}>
+                {t('backstage.versionHistory')}
+              </h1>
+              {onRestoreSnapshot && (
+                <button
+                  type="button"
+                  data-testid="backstage-create-snapshot"
+                  onClick={async () => {
+                    await saveVersionSnapshot(editorState, 'Manual snapshot');
+                    setHistoryList(await getVersionHistory(fileKey));
+                  }}
+                  style={{
+                    padding: '8px 16px',
+                    borderRadius: 6,
+                    border: 'none',
+                    background: 'var(--folio-teal)',
+                    color: 'var(--folio-accent-contrast, #ffffff)',
+                    fontSize: 13,
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  {t('backstage.createSnapshot')}
+                </button>
+              )}
+            </div>
+            {historyList.length === 0 ? (
+              <div
+                style={{
+                  backgroundColor: 'var(--folio-panel)',
+                  borderRadius: 8,
+                  padding: 24,
+                  border: '1px solid var(--folio-border)',
+                  color: 'var(--folio-ink-muted)',
+                  fontSize: 13,
+                }}
+              >
+                {t('backstage.noSnapshots')}
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {historyList.map((snap) => (
+                  <div
+                    key={snap.id}
+                    data-testid={`history-item-${snap.id}`}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      padding: '12px 16px',
+                      backgroundColor: 'var(--folio-panel)',
+                      borderRadius: 6,
+                      border: '1px solid var(--folio-border)',
+                    }}
+                  >
+                    <div>
+                      <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--folio-ink)' }}>
+                        {new Date(snap.savedAt).toLocaleString()} · {snap.author}
+                      </div>
+                      <div style={{ fontSize: 12, color: 'var(--folio-ink-muted)' }}>{snap.summary}</div>
+                    </div>
+                    <div style={{ display: 'flex', gap: 8 }}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onRestoreSnapshot?.(snap);
+                          onClose();
+                        }}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 4,
+                          padding: '5px 10px',
+                          borderRadius: 4,
+                          border: '1px solid var(--folio-border)',
+                          background: 'var(--folio-bg)',
+                          color: 'var(--folio-teal)',
+                          fontSize: 12,
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <RotateCcw size={13} />
+                        {t('backstage.restoreSnapshot')}
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={t('backstage.deleteSnapshot')}
+                        onClick={async () => {
+                          setHistoryList(await deleteVersionSnapshot(fileKey, snap.id));
+                        }}
+                        style={{
+                          padding: '5px 8px',
+                          borderRadius: 4,
+                          border: '1px solid var(--folio-border)',
+                          background: 'transparent',
+                          color: 'var(--folio-ink-muted)',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
       </div>

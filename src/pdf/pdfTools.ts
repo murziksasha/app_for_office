@@ -1,4 +1,12 @@
-import { PDFDocument, degrees } from 'pdf-lib';
+import {
+  PDFCheckBox,
+  PDFDocument,
+  PDFDropdown,
+  PDFTextField,
+  StandardFonts,
+  degrees,
+  rgb,
+} from 'pdf-lib';
 
 export type PdfToolMode = 'merge' | 'split' | 'rotate';
 export type PdfTurn = 90 | 180 | 270;
@@ -116,4 +124,221 @@ function copyBytes(bytes: Uint8Array): Uint8Array {
 
 function validPage(page: number, pageCount: number): boolean {
   return Number.isInteger(page) && page >= 1 && page <= pageCount;
+}
+
+export type PdfUiAction =
+  | { type: 'mode'; tool: 'highlight' | 'note' | 'freetext' | 'signature' | 'browse' }
+  | { type: 'open-forms' }
+  | { type: 'run-ocr' };
+
+const pdfUiListeners = new Set<(action: PdfUiAction) => void>();
+
+export function emitPdfUiAction(action: PdfUiAction): void {
+  for (const fn of pdfUiListeners) {
+    try {
+      fn(action);
+    } catch {
+      // ignore
+    }
+  }
+}
+
+export function onPdfUiAction(listener: (action: PdfUiAction) => void): () => void {
+  pdfUiListeners.add(listener);
+  return () => {
+    pdfUiListeners.delete(listener);
+  };
+}
+
+function hexToRgb01(hex?: string): { r: number; g: number; b: number } {
+  const clean = (hex || '#fde047').replace('#', '');
+  if (clean.length === 6) {
+    return {
+      r: (parseInt(clean.slice(0, 2), 16) || 0) / 255,
+      g: (parseInt(clean.slice(2, 4), 16) || 0) / 255,
+      b: (parseInt(clean.slice(4, 6), 16) || 0) / 255,
+    };
+  }
+  return { r: 0.99, g: 0.88, b: 0.28 };
+}
+
+function dataUrlToUint8Array(dataUrl: string): Uint8Array {
+  const comma = dataUrl.indexOf(',');
+  const b64 = comma >= 0 ? dataUrl.slice(comma + 1) : dataUrl;
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+function isWinAnsiSafe(text: string): boolean {
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code > 255) return false;
+  }
+  return true;
+}
+
+export async function addPdfHighlight(
+  bytes: Uint8Array,
+  input: { pageIndex: number; xPct: number; yPct: number; widthPct: number; heightPct: number; colorHex?: string }
+): Promise<Uint8Array> {
+  const doc = await loadPdf(bytes);
+  const page = doc.getPage(input.pageIndex);
+  if (!page) throw new PdfToolError('range');
+  const { width, height } = page.getSize();
+  const c = hexToRgb01(input.colorHex || '#fde047');
+
+  const w = Math.max(12, (input.widthPct / 100) * width);
+  const h = Math.max(8, (input.heightPct / 100) * height);
+  const x = Math.max(0, (input.xPct / 100) * width);
+  const y = Math.max(0, height - (input.yPct / 100) * height - h);
+
+  page.drawRectangle({
+    x,
+    y,
+    width: w,
+    height: h,
+    color: rgb(c.r, c.g, c.b),
+    opacity: 0.35,
+  });
+
+  return copyBytes(await doc.save());
+}
+
+export async function addPdfNoteOrText(
+  bytes: Uint8Array,
+  input: {
+    pageIndex: number;
+    xPct: number;
+    yPct: number;
+    text: string;
+    kind: 'note' | 'freetext';
+    colorHex?: string;
+  }
+): Promise<Uint8Array> {
+  const doc = await loadPdf(bytes);
+  const page = doc.getPage(input.pageIndex);
+  if (!page) throw new PdfToolError('range');
+  const { width, height } = page.getSize();
+  const c = hexToRgb01(input.colorHex || (input.kind === 'note' ? '#fef08a' : '#0f172a'));
+
+  const x = Math.max(8, (input.xPct / 100) * width);
+  const yTop = (input.yPct / 100) * height;
+  const cleanText = (input.text || '').trim() || 'Note';
+
+  if (input.kind === 'note') {
+    const boxW = Math.min(220, Math.max(110, cleanText.length * 6.5 + 16));
+    const boxH = 34;
+    const y = Math.max(8, height - yTop - boxH);
+    page.drawRectangle({
+      x,
+      y,
+      width: boxW,
+      height: boxH,
+      color: rgb(c.r, c.g, c.b),
+      borderColor: rgb(0.8, 0.65, 0.1),
+      borderWidth: 1,
+      opacity: 0.92,
+    });
+    const font = await doc.embedFont(StandardFonts.Helvetica);
+    const printable = isWinAnsiSafe(cleanText) ? cleanText : cleanText.replace(/[^\x00-\xff]/g, '?');
+    page.drawText(printable.slice(0, 48), {
+      x: x + 6,
+      y: y + 12,
+      size: 10,
+      font,
+      color: rgb(0.12, 0.14, 0.18),
+    });
+  } else {
+    const y = Math.max(12, height - yTop - 14);
+    const font = await doc.embedFont(StandardFonts.HelveticaBold);
+    const printable = isWinAnsiSafe(cleanText) ? cleanText : cleanText.replace(/[^\x00-\xff]/g, '?');
+    page.drawText(printable, {
+      x,
+      y,
+      size: 12,
+      font,
+      color: rgb(c.r, c.g, c.b),
+    });
+  }
+
+  return copyBytes(await doc.save());
+}
+
+export async function addPdfSignaturePng(
+  bytes: Uint8Array,
+  input: { pageIndex: number; xPct: number; yPct: number; widthPct: number; heightPct: number; pngDataUrl: string }
+): Promise<Uint8Array> {
+  const doc = await loadPdf(bytes);
+  const page = doc.getPage(input.pageIndex);
+  if (!page) throw new PdfToolError('range');
+  const { width, height } = page.getSize();
+
+  const imgBytes = dataUrlToUint8Array(input.pngDataUrl);
+  const embedded = await doc.embedPng(imgBytes);
+  const w = Math.max(40, (input.widthPct / 100) * width);
+  const h = Math.max(20, (input.heightPct / 100) * height);
+  const x = Math.max(0, (input.xPct / 100) * width);
+  const y = Math.max(0, height - (input.yPct / 100) * height - h);
+
+  page.drawImage(embedded, { x, y, width: w, height: h });
+  return copyBytes(await doc.save());
+}
+
+export interface PdfFormFieldInfo {
+  name: string;
+  kind: 'text' | 'checkbox' | 'dropdown';
+  value: string | boolean;
+  options?: string[];
+}
+
+export async function listPdfFormFields(bytes: Uint8Array): Promise<PdfFormFieldInfo[]> {
+  try {
+    const doc = await loadPdf(bytes);
+    const form = doc.getForm();
+    const fields = form.getFields();
+    const out: PdfFormFieldInfo[] = [];
+    for (const f of fields) {
+      if (f instanceof PDFTextField) {
+        out.push({ name: f.getName(), kind: 'text', value: f.getText() || '' });
+      } else if (f instanceof PDFCheckBox) {
+        out.push({ name: f.getName(), kind: 'checkbox', value: f.isChecked() });
+      } else if (f instanceof PDFDropdown) {
+        out.push({
+          name: f.getName(),
+          kind: 'dropdown',
+          value: f.getSelected()?.[0] || '',
+          options: f.getOptions(),
+        });
+      }
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+export async function fillPdfFormFields(
+  bytes: Uint8Array,
+  values: Record<string, string | boolean>
+): Promise<Uint8Array> {
+  const doc = await loadPdf(bytes);
+  const form = doc.getForm();
+  for (const [name, val] of Object.entries(values)) {
+    try {
+      const field = form.getField(name);
+      if (field instanceof PDFTextField) {
+        field.setText(String(val ?? ''));
+      } else if (field instanceof PDFCheckBox) {
+        if (val) field.check();
+        else field.uncheck();
+      } else if (field instanceof PDFDropdown && typeof val === 'string' && val) {
+        field.select(val);
+      }
+    } catch {
+      // ignore missing field
+    }
+  }
+  return copyBytes(await doc.save());
 }

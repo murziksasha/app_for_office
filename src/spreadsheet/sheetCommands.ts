@@ -1,6 +1,9 @@
 import type { WorkbookInstance } from '@fortune-sheet/react';
 import type { CellStyle } from '@fortune-sheet/core';
 import { SheetPrintSetup, normalizePrintSetup } from './sheetPrint';
+import { applyConditionalFormatting, clearConditionalFormatting, type ConditionalFormatKind } from './conditionalFormat';
+import { removeDuplicateRowsInData, splitColumnValues } from './sheetTools';
+import type { FortuneSheetData } from './adapters';
 
 type StyleAttr = keyof CellStyle;
 
@@ -156,21 +159,26 @@ export function unmergeSheetSelection(api: WorkbookInstance) {
   api.cancelMerge([normalizedRange(cell.range)]);
 }
 
-export function setSheetFill(api: WorkbookInstance, color: string) {
+export function setSheetFill(api: WorkbookInstance, color: string | null) {
   const cell = focusCell(api);
   if (!cell) return;
-  api.setCellFormatByRange('bg', color, normalizedRange(cell.range));
+  api.setCellFormatByRange('bg', color ?? '', normalizedRange(cell.range));
 }
 
-export function setSheetBorder(api: WorkbookInstance, borderType: 'border-all' | 'border-none') {
+export function setSheetBorder(
+  api: WorkbookInstance,
+  borderType: 'border-all' | 'border-none' | 'border-outside' | 'border-bottom' | 'border-top' | 'border-left' | 'border-right',
+  style = '1',
+  color = '#000000'
+) {
   const cell = focusCell(api);
   if (!cell) return;
   const { r0, r1, c0, c1 } = bounds(cell.range);
   (api.setCellFormat as (row: number, column: number, attr: string, value: unknown) => void)(r0, c0, 'bd', {
     rangeType: 'range',
     borderType,
-    color: '#000000',
-    style: '1',
+    color,
+    style,
     range: [{ row: [r0, r1], column: [c0, c1] }],
   });
 }
@@ -575,4 +583,202 @@ export function fillSheetSelection(api: WorkbookInstance, mode: 'copy' | 'series
       }
     }
   }
+}
+
+export type SheetUiAction =
+  | { type: 'open-function-wizard' }
+  | { type: 'open-cf' }
+  | { type: 'open-name-manager' }
+  | { type: 'open-comment' }
+  | { type: 'open-text-to-columns' }
+  | { type: 'open-insert-chart'; kind?: 'column' | 'bar' | 'line' | 'pie' | 'scatter' }
+  | { type: 'open-pivot' }
+  | { type: 'toggle-trace-precedents' }
+  | { type: 'toggle-show-formulas' }
+  | { type: 'toggle-protect-sheet' }
+  | { type: 'copy-rich-selection' };
+
+const sheetUiListeners = new Set<(action: SheetUiAction) => void>();
+
+export function emitSheetUiAction(action: SheetUiAction): void {
+  for (const fn of sheetUiListeners) {
+    try {
+      fn(action);
+    } catch {
+      // ignore listener errors
+    }
+  }
+}
+
+export function onSheetUiAction(listener: (action: SheetUiAction) => void): () => void {
+  sheetUiListeners.add(listener);
+  return () => {
+    sheetUiListeners.delete(listener);
+  };
+}
+
+export function getSelectedRangeRef(api: WorkbookInstance | null): string {
+  if (!api) return 'A1:C5';
+  try {
+    const sel = focusCell(api);
+    if (!sel) return 'A1:C5';
+    const b = bounds(sel.range);
+    const colLabel = (idx: number) => {
+      let n = idx;
+      let out = '';
+      while (n >= 0) {
+        out = String.fromCharCode((n % 26) + 65) + out;
+        n = Math.floor(n / 26) - 1;
+      }
+      return out || 'A';
+    };
+    const a = `${colLabel(b.c0)}${b.r0 + 1}`;
+    const c = `${colLabel(b.c1)}${b.r1 + 1}`;
+    return `${a}:${c}`;
+  } catch {
+    return 'A1:C5';
+  }
+}
+
+export function setCellComment(api: WorkbookInstance, text: string) {
+  const cell = focusCell(api);
+  const sheet = api.getSheet() as any;
+  if (!cell || !sheet?.data) return;
+  const { r0, c0 } = bounds(cell.range);
+  const data = (sheet.data as any[][]).map((row) => (row ? [...row] : []));
+  while (data.length <= r0) data.push([]);
+  while (data[r0].length <= c0) data[r0].push(null);
+  const existing = data[r0][c0] ? { ...data[r0][c0] } : { v: '', m: '' };
+  if (text.trim()) {
+    existing.ps = { left: null, top: null, width: null, height: null, value: text.trim(), isShow: false };
+  } else {
+    delete existing.ps;
+  }
+  data[r0][c0] = existing;
+  commitSheet(api, { ...sheet, data });
+}
+
+export function getActiveCellComment(api: WorkbookInstance | null): string {
+  if (!api) return '';
+  try {
+    const cell = focusCell(api);
+    const sheet = api.getSheet() as any;
+    if (!cell || !sheet?.data) return '';
+    const { r0, c0 } = bounds(cell.range);
+    return sheet.data[r0]?.[c0]?.ps?.value || '';
+  } catch {
+    return '';
+  }
+}
+
+export function insertFunctionCall(api: WorkbookInstance, fnName: string, argsRef?: string) {
+  const cell = focusCell(api);
+  if (!cell) return;
+  const formula = argsRef ? `=${fnName}(${argsRef})` : `=${fnName}()`;
+  api.setCellValue(cell.row, cell.column, formula);
+}
+
+export function formatSelectionAsTable(api: WorkbookInstance, preset: 'blue' | 'green' | 'slate' = 'blue') {
+  const cell = focusCell(api);
+  if (!cell) return;
+  const { r0, r1, c0, c1 } = bounds(cell.range);
+  const palettes = {
+    blue: { headerBg: '#0f6cbd', headerFg: '#ffffff', stripeBg: '#f0f6ff', border: '#93c5fd' },
+    green: { headerBg: '#107c41', headerFg: '#ffffff', stripeBg: '#f0fdf4', border: '#86efac' },
+    slate: { headerBg: '#334155', headerFg: '#ffffff', stripeBg: '#f8fafc', border: '#cbd5e1' },
+  };
+  const pal = palettes[preset];
+  // Header row styling
+  api.setCellFormatByRange('bg', pal.headerBg, { row: [r0, r0], column: [c0, c1] });
+  api.setCellFormatByRange('fc', pal.headerFg, { row: [r0, r0], column: [c0, c1] });
+  api.setCellFormatByRange('bl', 1, { row: [r0, r0], column: [c0, c1] });
+  // Alternating stripes
+  for (let r = r0 + 1; r <= r1; r++) {
+    if ((r - r0) % 2 === 1) {
+      api.setCellFormatByRange('bg', pal.stripeBg, { row: [r, r], column: [c0, c1] });
+    }
+  }
+  setSheetBorder(api, 'border-all', '1', pal.border);
+}
+
+export function setActiveSheetProtected(api: WorkbookInstance, nextProtected: boolean) {
+  const sheet = api.getSheet() as any;
+  if (!sheet) return;
+  commitSheet(api, { ...sheet, protected: nextProtected });
+}
+
+export function getSelectionBounds(api: WorkbookInstance | null): { r0: number; r1: number; c0: number; c1: number } {
+  if (!api) return { r0: 0, r1: 0, c0: 0, c1: 0 };
+  try {
+    const cell = focusCell(api);
+    if (!cell) return { r0: 0, r1: 0, c0: 0, c1: 0 };
+    return bounds(cell.range);
+  } catch {
+    return { r0: 0, r1: 0, c0: 0, c1: 0 };
+  }
+}
+
+export function applyConditionalRule(
+  api: WorkbookInstance,
+  kind: ConditionalFormatKind,
+  value: number,
+  color: string
+) {
+  const sheet = api.getSheet() as unknown as FortuneSheetData | undefined;
+  const cell = focusCell(api);
+  if (!sheet || !cell) return;
+  const b = bounds(cell.range);
+  const nextSheet: FortuneSheetData = {
+    ...sheet,
+    data: (sheet.data || []).map((r) => (r ? r.map((c) => (c ? { ...c } : null)) : [])),
+    conditionalFormats: [
+      ...(sheet.conditionalFormats || []),
+      {
+        id: `cf_${Date.now()}`,
+        range: { row: [b.r0, b.r1], column: [b.c0, b.c1] },
+        kind,
+        value,
+        colors: kind === 'scale' ? ['#f87171', '#facc15', '#4ade80'] : [color],
+      },
+    ],
+  };
+  applyConditionalFormatting(nextSheet);
+  commitSheet(api, nextSheet as any);
+}
+
+export function clearConditionalRules(api: WorkbookInstance) {
+  const sheet = api.getSheet() as unknown as FortuneSheetData | undefined;
+  if (!sheet) return;
+  const nextSheet: FortuneSheetData = {
+    ...sheet,
+    data: (sheet.data || []).map((r) => (r ? r.map((c) => (c ? { ...c } : null)) : [])),
+  };
+  clearConditionalFormatting(nextSheet);
+  commitSheet(api, nextSheet as any);
+}
+
+export function runTextToColumns(api: WorkbookInstance, delimiter: string): number {
+  const sheet = api.getSheet() as unknown as FortuneSheetData | undefined;
+  const cell = focusCell(api);
+  if (!sheet?.data || !cell) return 0;
+  const b = bounds(cell.range);
+  const cloned = sheet.data.map((r) => (r ? r.map((c) => (c ? { ...c } : null)) : []));
+  const res = splitColumnValues(cloned, b.r0, b.r1, b.c0, delimiter);
+  if (res.rowsUpdated > 0) {
+    commitSheet(api, { ...(sheet as any), data: cloned });
+  }
+  return res.rowsUpdated;
+}
+
+export function runRemoveDuplicates(api: WorkbookInstance): number {
+  const sheet = api.getSheet() as unknown as FortuneSheetData | undefined;
+  const cell = focusCell(api);
+  if (!sheet?.data || !cell) return 0;
+  const b = bounds(cell.range);
+  const cloned = sheet.data.map((r) => (r ? r.map((c) => (c ? { ...c } : null)) : []));
+  const removed = removeDuplicateRowsInData(cloned, b.r0, b.r1, b.c0, b.c1);
+  if (removed > 0) {
+    commitSheet(api, { ...(sheet as any), data: cloned });
+  }
+  return removed;
 }

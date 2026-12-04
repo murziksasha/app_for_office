@@ -108,14 +108,7 @@ export async function importPptx(
   const presXml = await presFile.async('text');
   const parsedPres = xmlParser.parse(presXml);
 
-  // Check skipped features
-  if (presXml.includes('anim') || presXml.includes('transition')) {
-    skippedFeatures.push('Animations & Transitions');
-    warnings.push({
-      item: 'Animations & Transitions',
-      reason: 'Slide animations and transitions are omitted in this version',
-    });
-  }
+  // Check non-supported diagrams (animations & transitions are now parsed per slide)
   if (presXml.includes('dgm') || Object.keys(zip.files).some((f) => f.includes('diagrams/'))) {
     skippedFeatures.push('SmartArt');
     warnings.push({ item: 'SmartArt', reason: 'SmartArt diagrams are simplified or omitted' });
@@ -259,29 +252,42 @@ export async function importPptx(
       const offY = parseInt(xfrm?.off?.['@_y'] || '0', 10);
       const extX = parseInt(xfrm?.ext?.['@_cx'] || '1000000', 10);
       const extY = parseInt(xfrm?.ext?.['@_cy'] || '500000', 10);
+      const rotRaw = xfrm?.['@_rot'] ? parseInt(xfrm['@_rot'], 10) : 0;
+      const rotation = rotRaw ? Math.round(rotRaw / 60000) : undefined;
 
       const x = Math.max(0, Math.min(100, Math.round((offX / slideWidthEmu) * 100)));
       const y = Math.max(0, Math.min(100, Math.round((offY / slideHeightEmu) * 100)));
       const width = Math.max(5, Math.min(100, Math.round((extX / slideWidthEmu) * 100)));
       const height = Math.max(2, Math.min(100, Math.round((extY / slideHeightEmu) * 100)));
 
-      return { x, y, width, height };
+      return { x, y, width, height, ...(rotation ? { rotation } : {}) };
     };
+
+    const spidToElemId = new Map<string, string>();
 
     // Parse shapes / text boxes
     const shapes = spTree?.sp ? (Array.isArray(spTree.sp) ? spTree.sp : [spTree.sp]) : [];
     for (let shIdx = 0; shIdx < shapes.length; shIdx++) {
       const sp = shapes[shIdx];
+      const spid = String(sp.nvSpPr?.cNvPr?.['@_id'] || '');
       const bounds = getPercentBounds(sp.spPr?.xfrm);
       const prst = sp.spPr?.prstGeom?.['@_prst'];
 
-      let shape: 'rect' | 'roundRect' | 'ellipse' | 'triangle' | 'line' | undefined;
+      let shape: SlideElement['shape'];
       if (prst === 'roundRect') {
         shape = 'roundRect';
       } else if (prst === 'ellipse') {
         shape = 'ellipse';
       } else if (prst === 'triangle') {
         shape = 'triangle';
+      } else if (prst === 'rightArrow') {
+        shape = 'arrow';
+      } else if (prst === 'star5') {
+        shape = 'star';
+      } else if (prst === 'wedgeRectCallout') {
+        shape = 'callout';
+      } else if (prst === 'diamond') {
+        shape = 'diamond';
       } else if (prst === 'line' || (typeof prst === 'string' && prst.startsWith('straightConnector'))) {
         shape = 'line';
       } else if (prst === 'rect') {
@@ -362,10 +368,12 @@ export async function importPptx(
       }
 
       const hasText = Boolean(fullText.trim());
+      let createdElemId: string;
 
       if (shape && shape !== 'rect') {
+        createdElemId = `elem_shp_${sIdx}_${shIdx}`;
         elements.push({
-          id: `elem_shp_${sIdx}_${shIdx}`,
+          id: createdElemId,
           type: 'rect',
           shape,
           ...bounds,
@@ -375,8 +383,9 @@ export async function importPptx(
           ...(hasText ? { text: fullText, fontSize, fontFamily, bold, italic, underline, color, align } : {}),
         });
       } else if (hasText && !fill && !borderColor) {
+        createdElemId = `elem_txt_${sIdx}_${shIdx}`;
         elements.push({
-          id: `elem_txt_${sIdx}_${shIdx}`,
+          id: createdElemId,
           type: 'text',
           ...bounds,
           text: fullText,
@@ -389,9 +398,10 @@ export async function importPptx(
           align,
         });
       } else {
+        createdElemId = `elem_shp_${sIdx}_${shIdx}`;
         // Rectangle shape (with or without fill, and optional text)
         elements.push({
-          id: `elem_shp_${sIdx}_${shIdx}`,
+          id: createdElemId,
           type: 'rect',
           shape: 'rect',
           ...bounds,
@@ -401,6 +411,7 @@ export async function importPptx(
           ...(hasText ? { text: fullText, fontSize, fontFamily, bold, italic, underline, color, align } : {}),
         });
       }
+      if (spid) spidToElemId.set(spid, createdElemId);
     }
 
     // Parse tables (graphicFrame / tbl)
@@ -551,12 +562,69 @@ export async function importPptx(
       }
     }
 
+    // Parse slide background
+    const bgHex = sParsed?.sld?.cSld?.bg?.bgPr?.solidFill?.srgbClr?.['@_val'];
+    const slideBackground = typeof bgHex === 'string' && bgHex ? `#${bgHex}` : '#ffffff';
+
+    // Parse slide transition (<p:transition>)
+    const tr = sParsed?.sld?.transition;
+    let parsedTransition: Slide['transition'] | undefined;
+    if (tr) {
+      let type: NonNullable<Slide['transition']>['type'] = 'fade';
+      if (tr.push) type = 'push';
+      else if (tr.wipe) type = 'wipe';
+      else if (tr.split) type = 'split';
+      else if (tr.fade) type = 'fade';
+      const durAttr = tr['@_dur'] ? parseInt(tr['@_dur'], 10) : 450;
+      parsedTransition = { type, durationMs: Number.isFinite(durAttr) ? durAttr : 450 };
+    }
+
+    // Parse slide timing animations (<p:timing>)
+    const parsedAnimations: Slide['animations'] = [];
+    const timingStrMatches = Array.from(
+      sXml.matchAll(/data-folio-anim="(appear|fadeIn|flyIn|zoom)"[^>]*data-spid="(\d+)"/g)
+    );
+    if (timingStrMatches.length > 0) {
+      timingStrMatches.forEach((m, idx) => {
+        const mappedId = spidToElemId.get(m[2]) || elements[idx]?.id;
+        if (mappedId) {
+          parsedAnimations.push({
+            id: `anim_${sIdx}_${idx}`,
+            elementId: mappedId,
+            effect: m[1] as 'appear' | 'fadeIn' | 'flyIn' | 'zoom',
+            order: idx + 1,
+            trigger: 'onClick',
+          });
+        }
+      });
+    } else if (sParsed?.sld?.timing) {
+      // Fallback: discover any spTgt spid in timing XML
+      const spTgtMatches = Array.from(sXml.matchAll(/<p:spTgt\s+spid="(\d+)"/g));
+      const seenSp = new Set<string>();
+      spTgtMatches.forEach((m) => {
+        if (seenSp.has(m[1])) return;
+        seenSp.add(m[1]);
+        const mappedId = spidToElemId.get(m[1]);
+        if (mappedId) {
+          parsedAnimations.push({
+            id: `anim_${sIdx}_${parsedAnimations.length}`,
+            elementId: mappedId,
+            effect: 'fadeIn',
+            order: parsedAnimations.length + 1,
+            trigger: 'onClick',
+          });
+        }
+      });
+    }
+
     slides.push({
       id: `slide_${sIdx + 1}`,
       title: elements.find((e) => e.type === 'text')?.text?.slice(0, 30) || `Slide ${sIdx + 1}`,
-      background: '#ffffff',
+      background: slideBackground,
       elements,
       ...(slideNotes ? { notes: slideNotes } : {}),
+      ...(parsedTransition ? { transition: parsedTransition } : {}),
+      ...(parsedAnimations.length > 0 ? { animations: parsedAnimations } : {}),
     });
   }
 
@@ -769,8 +837,34 @@ export async function exportPptx(presentation: PresentationModel): Promise<Blob>
   const slideWidthInches = 10;
   const slideHeightInches = slideSize === '4:3' ? 7.5 : slideSize === '16:10' ? 6.25 : 5.625;
 
+  if (presentation.masters?.length) {
+    for (const master of presentation.masters) {
+      pres.defineSlideMaster({
+        title: master.id,
+        background: master.background ? { color: master.background.replace('#', '') } : undefined,
+        objects: master.footerText
+          ? [
+              {
+                text: {
+                  text: master.footerText,
+                  options: {
+                    x: 0.4,
+                    y: slideHeightInches - 0.45,
+                    w: 6,
+                    h: 0.3,
+                    fontSize: 10,
+                    color: '64748B',
+                  },
+                },
+              },
+            ]
+          : undefined,
+      });
+    }
+  }
+
   presentation.slides.forEach((slide) => {
-    const s = pres.addSlide();
+    const s = pres.addSlide(slide.masterId ? { masterName: slide.masterId } : undefined);
     if (slide.background) {
       s.background = { color: slide.background.replace('#', '') };
     }
@@ -778,11 +872,24 @@ export async function exportPptx(presentation: PresentationModel): Promise<Blob>
       s.addNotes(slide.notes);
     }
 
+    const shapeNameMap: Record<string, string> = {
+      rect: 'rect',
+      roundRect: 'roundRect',
+      ellipse: 'ellipse',
+      triangle: 'triangle',
+      line: 'line',
+      arrow: 'rightArrow',
+      star: 'star5',
+      callout: 'wedgeRectCallout',
+      diamond: 'diamond',
+    };
+
     slide.elements.forEach((elem) => {
       const xInch = (elem.x / 100) * slideWidthInches;
       const yInch = (elem.y / 100) * slideHeightInches;
       const wInch = (elem.width / 100) * slideWidthInches;
       const hInch = (elem.height / 100) * slideHeightInches;
+      const rotateOpt = elem.rotation ? { rotate: elem.rotation } : {};
 
       if (elem.type === 'text') {
         s.addText(elem.text || '', {
@@ -798,6 +905,7 @@ export async function exportPptx(presentation: PresentationModel): Promise<Blob>
           underline: elem.underline ? { style: 'sng' } : undefined,
           align: elem.align || 'left',
           valign: 'top',
+          ...rotateOpt,
         });
       } else if (elem.type === 'image' && elem.src) {
         s.addImage({
@@ -806,6 +914,7 @@ export async function exportPptx(presentation: PresentationModel): Promise<Blob>
           y: yInch,
           w: wInch,
           h: hInch,
+          ...rotateOpt,
         });
       } else if (elem.type === 'video' && elem.src) {
         s.addMedia({
@@ -819,7 +928,8 @@ export async function exportPptx(presentation: PresentationModel): Promise<Blob>
         });
       } else if (elem.type === 'rect') {
         const shapeType = elem.shape || 'rect';
-        const pptxShape = (pres.ShapeType as any)[shapeType] || pres.ShapeType.rect;
+        const mapped = shapeNameMap[shapeType] || shapeType;
+        const pptxShape = (pres.ShapeType as any)[mapped] || pres.ShapeType.rect;
         if (shapeType === 'line') {
           s.addShape(pres.ShapeType.line, {
             x: xInch,
@@ -830,6 +940,7 @@ export async function exportPptx(presentation: PresentationModel): Promise<Blob>
               color: (elem.borderColor || '#0f766e').replace('#', ''),
               width: elem.borderWidth || 2,
             },
+            ...rotateOpt,
           });
         } else if (elem.text) {
           s.addText(elem.text, {
@@ -847,6 +958,7 @@ export async function exportPptx(presentation: PresentationModel): Promise<Blob>
             underline: elem.underline ? { style: 'sng' } : undefined,
             align: elem.align || 'center',
             valign: 'middle',
+            ...rotateOpt,
           });
         } else {
           s.addShape(pptxShape, {
@@ -856,11 +968,23 @@ export async function exportPptx(presentation: PresentationModel): Promise<Blob>
             h: hInch,
             fill: elem.fill ? { color: elem.fill.replace('#', '') } : undefined,
             line: elem.borderColor ? { color: elem.borderColor.replace('#', ''), width: elem.borderWidth || 1 } : undefined,
+            ...rotateOpt,
           });
         }
       } else if (elem.type === 'table' && elem.rows && elem.rows.length > 0) {
-        const tableRows = elem.rows.map((row) =>
-          row.map((cell) => ({ text: cell, options: { fontFace: elem.fontFamily || 'Noto Sans' } }))
+        const tableRows = elem.rows.map((row, rIdx) =>
+          row.map((cell, cIdx) => {
+            const styled = elem.tableCells?.[rIdx]?.[cIdx];
+            return {
+              text: styled?.text ?? cell,
+              options: {
+                fontFace: elem.fontFamily || 'Noto Sans',
+                ...(styled?.fill ? { fill: { color: styled.fill.replace('#', '') } } : {}),
+                ...(styled?.color ? { color: styled.color.replace('#', '') } : {}),
+                ...(styled?.bold ? { bold: true } : {}),
+              },
+            };
+          })
         );
         s.addTable(tableRows, {
           x: xInch,
@@ -874,6 +998,55 @@ export async function exportPptx(presentation: PresentationModel): Promise<Blob>
     });
   });
 
-  const blob = (await pres.write({ outputType: 'blob' })) as Blob;
-  return blob;
+  const needsPostPatch = presentation.slides.some(
+    (s) => (s.transition && s.transition.type !== 'none') || (s.animations && s.animations.length > 0)
+  );
+  const rawBlob = (await pres.write({ outputType: 'blob' })) as Blob;
+  if (!needsPostPatch) return rawBlob;
+
+  const zip = await JSZip.loadAsync(await rawBlob.arrayBuffer());
+  for (let i = 0; i < presentation.slides.length; i++) {
+    const slide = presentation.slides[i];
+    const hasTr = slide.transition && slide.transition.type !== 'none';
+    const hasAnim = slide.animations && slide.animations.length > 0;
+    if (!hasTr && !hasAnim) continue;
+
+    const path = `ppt/slides/slide${i + 1}.xml`;
+    const file = zip.file(path);
+    if (!file) continue;
+    let xml = await file.async('text');
+
+    // Collect cNvPr ids in slide element order
+    const spIds = Array.from(xml.matchAll(/<p:nvSpPr><p:cNvPr id="(\d+)"/g)).map((m) => m[1]);
+
+    let extraXml = '';
+    if (hasTr && slide.transition) {
+      const trTag =
+        slide.transition.type === 'push'
+          ? '<p:push dir="l"/>'
+          : slide.transition.type === 'wipe'
+          ? '<p:wipe dir="r"/>'
+          : slide.transition.type === 'split'
+          ? '<p:split/>'
+          : '<p:fade/>';
+      extraXml += `<p:transition spd="med">${trTag}</p:transition>`;
+    }
+
+    if (hasAnim && slide.animations?.length) {
+      const seqChildren = slide.animations
+        .map((anim, aIdx) => {
+          const elemPos = slide.elements.findIndex((e) => e.id === anim.elementId);
+          const spId = spIds[elemPos >= 0 ? elemPos : aIdx] || '2';
+          return `<p:par><p:cTn id="${10 + aIdx}" presetID="10" nodeType="clickEffect"><p:childTnLst><p:set data-folio-anim="${anim.effect}" data-spid="${spId}"><p:cBhvr><p:cTn id="${100 + aIdx}" dur="350" fill="hold"/><p:tgtEl><p:spTgt spid="${spId}"/></p:tgtEl></p:cBhvr></p:set></p:childTnLst></p:cTn></p:par>`;
+        })
+        .join('');
+      extraXml += `<p:timing><p:tnLst><p:par><p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot"><p:childTnLst><p:seq concurrent="1" nextAc="seek"><p:cTn id="2" dur="indefinite" nodeType="mainSeq"><p:childTnLst>${seqChildren}</p:childTnLst></p:cTn></p:seq></p:childTnLst></p:cTn></p:par></p:tnLst></p:timing>`;
+    }
+
+    if (extraXml) {
+      xml = xml.replace('</p:sld>', `${extraXml}</p:sld>`);
+      zip.file(path, xml);
+    }
+  }
+  return (await zip.generateAsync({ type: 'blob' })) as Blob;
 }

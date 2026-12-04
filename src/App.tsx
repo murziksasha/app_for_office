@@ -1,16 +1,21 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { DraftItem, DocumentKind, EditorState, ImportReport, RecentItem, SupportedFormat } from './types';
+import { DraftItem, DocumentKind, EditorState, FileMetadata, ImportReport, RecentItem, SupportedFormat, VersionSnapshot } from './types';
 import {
+  detachTab,
+  findPathOwner,
+  focusWindow,
   getPlatformAdapter,
   hasFileSystemAccess,
   hasSaveFilePicker,
   isDesktopPlatform,
   pickFilesToOpen,
   readFileFromPath,
+  registerOpenPaths,
   setWindowTitle,
   setupCloseGuard,
   setupFileDropHandler,
   setupOpenRequestHandler,
+  takeDetachedPayload,
   verifyPermission,
   type PlatformFileResult,
 } from './platform';
@@ -18,6 +23,7 @@ import { finishOpenedTab, loadFileToEditor } from './files/open';
 import { i18n, t } from './i18n/instance';
 import { saveEditorContent } from './files/save';
 import { clearDraft, getAllDrafts, saveDraft } from './files/drafts';
+import { saveVersionSnapshot } from './files/history';
 import { addRecentFile, getRecentFiles, removeRecentFile } from './files/recent';
 import {
   CONFLICT_BUTTONS,
@@ -79,6 +85,7 @@ const DocumentEditor = React.lazy(() => import('./document/DocumentEditor').then
 const SpreadsheetEditor = React.lazy(() => import('./spreadsheet/SpreadsheetEditor').then((module) => ({ default: module.SpreadsheetEditor })));
 const SlideEditor = React.lazy(() => import('./slides/SlideEditor').then((module) => ({ default: module.SlideEditor })));
 const Slideshow = React.lazy(() => import('./slides/Slideshow').then((module) => ({ default: module.Slideshow })));
+const PresenterView = React.lazy(() => import('./slides/PresenterView').then((module) => ({ default: module.PresenterView })));
 const PdfViewer = React.lazy(() => import('./pdf/PdfViewer').then((module) => ({ default: module.PdfViewer })));
 const ImageViewer = React.lazy(() => import('./image/ImageViewer').then((module) => ({ default: module.ImageViewer })));
 const emptySlideCommandState: SlideCommandState = { canUndo: false, slideCount: 0, slideIndex: 0, element: null, slideSize: '16:9' };
@@ -105,6 +112,7 @@ type SaveOutcome = 'ok' | 'cancelled' | 'failed';
 export const App: React.FC = () => {
   const [tabs, setTabs] = useState<EditorState[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
+  const [splitTabId, setSplitTabId] = useState<string | null>(null);
   const [homeOpen, setHomeOpen] = useState(false);
   const [documentEditorInstance, setDocumentEditorInstance] = useState<any>(null);
   const [zoom, setZoom] = useState<number>(100);
@@ -128,7 +136,10 @@ export const App: React.FC = () => {
   const [slideState, setSlideState] = useState<SlideCommandState>(emptySlideCommandState);
   const [docPageInfo, setDocPageInfo] = useState<{ page: number; totalPages: number } | undefined>();
   const [sheetStats, setSheetStats] = useState<SheetSelectionStats | null>(null);
-  const [slideshowState, setSlideshowState] = useState<{ active: boolean; mode: 'beginning' | 'current' } | null>(null);
+  const [slideshowState, setSlideshowState] = useState<{ active: boolean; mode: 'beginning' | 'current'; channelId?: string } | null>(null);
+  const [presenterOpen, setPresenterOpen] = useState<{ channelId: string; slides: any[]; masters?: any[]; slideSize?: '16:9' | '16:10' | '4:3'; initialIndex: number } | null>(null);
+  const [presenterAuxPayload, setPresenterAuxPayload] = useState<{ channelId: string; slides: any[]; masters?: any[]; slideSize?: '16:9' | '16:10' | '4:3'; initialIndex: number } | null>(null);
+  const isPresenterWindow = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('mode') === 'presenter';
   const [showOutline, setShowOutline] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [lastSavedTime, setLastSavedTime] = useState<string | null>(null);
@@ -372,6 +383,7 @@ export const App: React.FC = () => {
       saved.diskStamp = await rememberStamp(saved.filePath);
       commit(tabsRef.current.map((item) => (item.id === tab.id ? saved : item)));
       if (tab.id) await clearDraft(tab.id);
+      await saveVersionSnapshot(saved, 'Saved to disk');
       if (saved.filePath || saved.fileHandle) {
         await addRecentFile({
           id: `file_${saved.filePath || saved.fileName}_${Date.now()}`,
@@ -485,6 +497,7 @@ export const App: React.FC = () => {
       commit(tabsRef.current.map((item) => (item.id === tab.id ? updatedTab : item)));
 
       if (tab.id) await clearDraft(tab.id);
+      await saveVersionSnapshot(updatedTab, 'Saved as copy / disk');
 
       if (updatedTab.filePath || updatedTab.fileHandle) {
         await addRecentFile({
@@ -754,12 +767,23 @@ export const App: React.FC = () => {
     const failures: Incoming[] = [];
     for (const path of paths) {
       try {
-        if (isDesktopPlatform()) await getPlatformAdapter().allowPath(path);
+        if (isDesktopPlatform()) {
+          const alreadyLocal = tabsRef.current.some((t) => t.filePath && pathsMatch(t.filePath, path));
+          if (!alreadyLocal) {
+            const owner = await findPathOwner(path);
+            if (owner) {
+              await focusWindow(owner, path);
+              continue;
+            }
+          }
+          await getPlatformAdapter().allowPath(path);
+        }
         files.push(await readFileFromPath(path));
       } catch (err: any) {
         failures.push({ key: path, path, name: path.split(/[\\/]/).pop() || path, error: err?.message || t('dialog.couldNotOpen') });
       }
     }
+    if (files.length === 0 && failures.length === 0) return;
     await runOpen([...(await filesToIncoming(files)), ...failures], held);
   };
 
@@ -910,6 +934,30 @@ export const App: React.FC = () => {
       void actionsRef.current.openPaths(paths);
     });
     if (isDesktopPlatform()) {
+      void takeDetachedPayload()
+        .then((raw) => {
+          if (!raw) return;
+          try {
+            const parsed = JSON.parse(raw) as any;
+            if (isPresenterWindow) {
+              setPresenterAuxPayload(parsed);
+              return;
+            }
+            const hydrated: EditorState = {
+              ...parsed,
+              pdfData: parsed.pdfBytes ? new Uint8Array(parsed.pdfBytes) : undefined,
+              imageData: parsed.imageBytes ? new Uint8Array(parsed.imageBytes) : undefined,
+            };
+            delete (hydrated as any).pdfBytes;
+            delete (hydrated as any).imageBytes;
+            const id = hydrated.id || newTabId();
+            hydrated.id = id;
+            commit([...tabsRef.current, hydrated], id);
+          } catch {
+            // ignore malformed payload
+          }
+        })
+        .catch(() => undefined);
       getPlatformAdapter()
         .takeLaunchPaths()
         .then((paths) => {
@@ -1030,10 +1078,68 @@ export const App: React.FC = () => {
     commit([...tabsRef.current, tab], tab.id || null);
   };
 
+  useEffect(() => {
+    if (!isDesktopPlatform()) return;
+    const paths = tabs.map((t) => t.filePath).filter((p): p is string => Boolean(p));
+    void registerOpenPaths(paths).catch(() => undefined);
+  }, [tabs]);
+
   const updateActive = (partial: Partial<EditorState>) => {
     const id = activeRef.current;
     if (!id) return;
     commit(tabsRef.current.map((tab) => (tab.id === id ? applyEdit(tab, partial) : tab)));
+  };
+
+  const updateActiveMetadata = (meta: Partial<FileMetadata>) => {
+    const id = activeRef.current;
+    if (!id) return;
+    const current = tabsRef.current.find((t) => t.id === id);
+    if (!current) return;
+    updateActive({ metadata: { ...(current.metadata || {}), ...meta } });
+  };
+
+  const restoreSnapshotToActive = (snap: VersionSnapshot) => {
+    const id = activeRef.current;
+    if (!id) return;
+    const current = tabsRef.current.find((t) => t.id === id);
+    if (!current) return;
+    const partial: Partial<EditorState> = {
+      historyEpoch: (current.historyEpoch || 0) + 1,
+    };
+    if (current.kind === 'document') partial.documentContent = snap.content;
+    else if (current.kind === 'spreadsheet') partial.spreadsheetData = snap.content;
+    else if (current.kind === 'presentation') partial.presentationData = snap.content;
+    updateActive(partial);
+  };
+
+  const handleDetachTab = async (id: string) => {
+    if (!isDesktopPlatform()) return;
+    const target = tabsRef.current.find((t) => t.id === id);
+    if (!target) return;
+    const serializable: Record<string, unknown> = {
+      ...target,
+      fileHandle: undefined,
+      pdfData: undefined,
+      imageData: undefined,
+      pdfBytes: target.pdfData ? Array.from(target.pdfData) : undefined,
+      imageBytes: target.imageData ? Array.from(target.imageData) : undefined,
+    };
+    const label = await detachTab(JSON.stringify(serializable), `Folio — ${target.fileName}`);
+    if (!label) return;
+    if (splitTabId === id) setSplitTabId(null);
+    const remaining = tabsRef.current.filter((item) => item.id !== id);
+    if (remaining.length === 0) {
+      setHomeOpenState(false);
+      lastFileIdRef.current = null;
+      commit([], null);
+    } else {
+      const nextActive = activeRef.current === id ? remaining[remaining.length - 1]?.id || null : activeRef.current;
+      commit(remaining, nextActive);
+    }
+  };
+
+  const handleToggleSplit = (id: string) => {
+    setSplitTabId((prev) => (prev === id ? null : id));
   };
 
   const printActive = async () => {
@@ -1283,6 +1389,51 @@ export const App: React.FC = () => {
     await openPicked(files.map((file) => ({ file, name: file.name })));
   };
 
+  const launchPresenterView = async (channelId: string, startIdx: number) => {
+    const pres = tabsRef.current.find((t) => t.id === activeRef.current)?.presentationData;
+    if (!pres) return;
+    const payload = {
+      channelId,
+      slides: pres.slides || [],
+      masters: pres.masters,
+      slideSize: pres.slideSize || '16:9',
+      initialIndex: startIdx,
+    };
+    if (isDesktopPlatform()) {
+      const label = await getPlatformAdapter().createAuxWindow(
+        'presenter',
+        `${pres.title || 'Presentation'} - ${t('ribbon.presenterView')}`,
+        JSON.stringify(payload),
+        false
+      );
+      if (label) return;
+    }
+    setPresenterOpen(payload);
+  };
+
+  if (isPresenterWindow) {
+    return (
+      <div style={{ width: '100vw', height: '100vh', overflow: 'hidden' }}>
+        {presenterAuxPayload ? (
+          <React.Suspense fallback={null}>
+            <PresenterView
+              slides={presenterAuxPayload.slides}
+              masters={presenterAuxPayload.masters}
+              slideSize={presenterAuxPayload.slideSize}
+              initialIndex={presenterAuxPayload.initialIndex}
+              channelId={presenterAuxPayload.channelId}
+              onExit={() => window.close()}
+            />
+          </React.Suspense>
+        ) : (
+          <div style={{ padding: 24, color: '#fff', background: '#0f172a', height: '100%' }}>
+            {t('loading')}
+          </div>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div data-ui-lang={uiLanguage} style={{ display: 'flex', flexDirection: 'column', height: '100vh', width: '100vw', overflow: 'hidden' }}>
       <input
@@ -1300,9 +1451,18 @@ export const App: React.FC = () => {
         <TabStrip
           tabs={tabs}
           activeId={activeId || undefined}
+          splitId={splitTabId}
           homeOpen={homeOpen}
-          onSelect={(id) => commit(tabsRef.current, id)}
-          onClose={(id) => void closeTab(id)}
+          onSelect={(id) => {
+            if (splitTabId === id) setSplitTabId(null);
+            commit(tabsRef.current, id);
+          }}
+          onClose={(id) => {
+            if (splitTabId === id) setSplitTabId(null);
+            void closeTab(id);
+          }}
+          onDetachTab={isDesktopPlatform() ? (id) => void handleDetachTab(id) : undefined}
+          onToggleSplit={handleToggleSplit}
           onSelectHome={() => commit(tabsRef.current, null)}
           onCloseHome={closeHome}
           onNewTab={openOrFocusHome}
@@ -1344,13 +1504,20 @@ export const App: React.FC = () => {
             onFind={() => setFindSignal((n) => n + 1)}
             onOpenTabSearch={() => setTabSearchOpen(true)}
             onOpenSettings={() => setSettingsOpen(true)}
+            onUpdateMetadata={updateActiveMetadata}
+            onRestoreSnapshot={restoreSnapshotToActive}
             slideCommands={slideCommands}
             imageCommands={imageCommands}
             slideState={slideState}
             sheetApi={sheetApi}
             showOutline={showOutline}
             onToggleOutline={() => setShowOutline((prev) => !prev)}
-            onStartSlideshow={(mode) => setSlideshowState({ active: true, mode })}
+            onStartSlideshow={(mode) => setSlideshowState({ active: true, mode, channelId: `pres_${Date.now()}` })}
+            onStartPresenter={() => {
+              const ch = `pres_${Date.now()}`;
+              setSlideshowState({ active: true, mode: 'current', channelId: ch });
+              void launchPresenterView(ch, slideIndex);
+            }}
             docPageInfo={docPageInfo}
           />
           <main className="folio-workspace" style={{ flex: 1, display: 'flex', overflow: 'hidden', position: 'relative' }}>
@@ -1429,11 +1596,124 @@ export const App: React.FC = () => {
                 }}
                 onEditAsDocument={() => void actionsRef.current.editAsDocumentActive()}
                 onOpenTools={() => setPdfTool('merge')}
+                onCommitPdf={(nextBytes) => updateActive({ pdfData: nextBytes })}
+                onCreateOcrDocument={(text) => {
+                  const paragraphs = text
+                    .split(/\r?\n/)
+                    .map((line) => ({
+                      type: 'paragraph',
+                      content: line ? [{ type: 'text', text: line }] : [],
+                    }));
+                  const fileName = nextFileName(
+                    'document',
+                    tabsRef.current.map((t) => t.fileName),
+                    activeTab.fileName
+                  );
+                  const tab: EditorState = {
+                    id: newTabId(),
+                    kind: 'document',
+                    fileName,
+                    format: 'docx',
+                    isDirty: true,
+                    documentContent: {
+                      type: 'doc',
+                      content: paragraphs.length ? paragraphs : [{ type: 'paragraph' }],
+                    },
+                  };
+                  commit([...tabsRef.current, tab], tab.id || null);
+                }}
                 focusRequest={pdfFocus && pdfFocus.tabId === activeTab.id ? pdfFocus : null}
                 onFocusHandled={() => setPdfFocus(null)}
               />
             )}
             </React.Suspense>
+            {(() => {
+              const splitTab = splitTabId && splitTabId !== activeTab.id ? tabs.find((t) => t.id === splitTabId) : null;
+              if (!splitTab) return null;
+              return (
+                <div
+                  data-testid="folio-split-pane"
+                  style={{
+                    flex: '0 0 46%',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    borderLeft: '2px solid var(--folio-accent)',
+                    overflow: 'hidden',
+                    background: 'var(--folio-bg)',
+                  }}
+                >
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      padding: '4px 10px',
+                      background: 'var(--folio-ribbon-bg)',
+                      borderBottom: '1px solid var(--folio-border-light)',
+                      fontSize: 12,
+                      fontWeight: 600,
+                      color: 'var(--folio-ink)',
+                    }}
+                  >
+                    <span>{splitTab.fileName}</span>
+                    <div style={{ display: 'flex', gap: 8 }}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSplitTabId(activeTab.id || null);
+                          commit(tabsRef.current, splitTab.id || null);
+                        }}
+                        style={{ background: 'transparent', border: 'none', color: 'var(--folio-teal)', fontSize: 11, cursor: 'pointer' }}
+                      >
+                        Focus
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSplitTabId(null)}
+                        style={{ background: 'transparent', border: 'none', color: 'var(--folio-ink-muted)', fontSize: 11, cursor: 'pointer' }}
+                      >
+                        ×
+                      </button>
+                    </div>
+                  </div>
+                  <div style={{ flex: 1, display: 'flex', overflow: 'hidden' }}>
+                    <React.Suspense fallback={<div role="status" style={{ padding: 24 }}>{t('loading')}</div>}>
+                      {splitTab.kind === 'document' && (
+                        <DocumentEditor
+                          key={`split-${splitTab.id}-${splitTab.historyEpoch || 0}`}
+                          content={splitTab.documentContent || { type: 'doc', content: [{ type: 'paragraph' }] }}
+                          zoom={zoom}
+                          onChange={(doc) => {
+                            commit(tabsRef.current.map((item) => (item.id === splitTab.id ? applyEdit(item, { documentContent: doc }) : item)));
+                          }}
+                        />
+                      )}
+                      {splitTab.kind === 'spreadsheet' && (
+                        <SpreadsheetEditor
+                          key={`split-${splitTab.id}-${splitTab.historyEpoch || 0}`}
+                          sheets={splitTab.spreadsheetData || []}
+                          onChange={(sheets) => {
+                            commit(tabsRef.current.map((item) => (item.id === splitTab.id ? applyEdit(item, { spreadsheetData: sheets }) : item)));
+                          }}
+                        />
+                      )}
+                      {splitTab.kind === 'presentation' && (
+                        <SlideEditor
+                          key={`split-${splitTab.id}-${splitTab.historyEpoch || 0}`}
+                          presentation={splitTab.presentationData || { title: splitTab.fileName, slides: [] }}
+                          onChange={(presentation) => {
+                            commit(tabsRef.current.map((item) => (item.id === splitTab.id ? applyEdit(item, { presentationData: presentation }) : item)));
+                          }}
+                        />
+                      )}
+                      {splitTab.kind === 'pdf' && splitTab.pdfData && (
+                        <PdfViewer key={`split-${splitTab.id}`} pdfData={splitTab.pdfData} />
+                      )}
+                    </React.Suspense>
+                  </div>
+                </div>
+              );
+            })()}
           </main>
           <StatusBar
             editorState={activeTab}
@@ -1531,10 +1811,26 @@ export const App: React.FC = () => {
       {slideshowState?.active && activeTab?.kind === 'presentation' && (
         <React.Suspense fallback={null}><Slideshow
           slides={activeTab.presentationData?.slides || []}
+          masters={activeTab.presentationData?.masters}
           slideSize={activeTab.presentationData?.slideSize}
           mode={slideshowState.mode}
           initialIndex={slideIndex}
-          onExit={() => setSlideshowState(null)}
+          presenterChannel={slideshowState.channelId}
+          onOpenPresenter={(ch, idx) => void launchPresenterView(ch, idx)}
+          onExit={() => {
+            setSlideshowState(null);
+            setPresenterOpen(null);
+          }}
+        /></React.Suspense>
+      )}
+      {presenterOpen && (
+        <React.Suspense fallback={null}><PresenterView
+          slides={presenterOpen.slides}
+          masters={presenterOpen.masters}
+          slideSize={presenterOpen.slideSize}
+          initialIndex={presenterOpen.initialIndex}
+          channelId={presenterOpen.channelId}
+          onExit={() => setPresenterOpen(null)}
         /></React.Suspense>
       )}
     </div>

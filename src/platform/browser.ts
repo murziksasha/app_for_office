@@ -422,7 +422,81 @@ export class BrowserPlatformAdapter implements PlatformAdapter {
     }
     await set(BROWSER_FONT_KEY, { families, files });
   }
+
+  async registerOpenPaths(_paths: string[]): Promise<void> {}
+
+  async findPathOwner(_path: string): Promise<string | null> {
+    return null;
+  }
+
+  async focusWindow(_label: string, _path?: string): Promise<boolean> {
+    return false;
+  }
+
+  async detachTab(_payloadJson: string, _title: string): Promise<string | null> {
+    return null;
+  }
+
+  async takeDetachedPayload(): Promise<string | null> {
+    return null;
+  }
+
+  async createAuxWindow(_mode: string, _title: string, _payloadJson: string, _fullscreen?: boolean): Promise<string | null> {
+    return null;
+  }
+
+  async emitSyncEvent(channel: string, payload: unknown): Promise<void> {
+    const subs = syncListeners.get(channel);
+    if (subs) {
+      for (const fn of subs) {
+        try {
+          fn(payload);
+        } catch {
+          // ignore
+        }
+      }
+    }
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        const bc = new BroadcastChannel(`folio_sync_${channel}`);
+        bc.postMessage(payload);
+        bc.close();
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  onSyncEvent(channel: string, handler: (payload: unknown) => void): () => void {
+    let subs = syncListeners.get(channel);
+    if (!subs) {
+      subs = new Set();
+      syncListeners.set(channel, subs);
+    }
+    subs.add(handler);
+
+    let bc: BroadcastChannel | null = null;
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        bc = new BroadcastChannel(`folio_sync_${channel}`);
+        bc.onmessage = (ev) => handler(ev.data);
+      }
+    } catch {
+      bc = null;
+    }
+
+    return () => {
+      subs?.delete(handler);
+      bc?.close();
+    };
+  }
+
+  async ocrImageBytes(_bytes: Uint8Array): Promise<string> {
+    throw new Error('Offline OCR requires the Folio desktop app (Windows OCR).');
+  }
 }
+
+const syncListeners = new Map<string, Set<(payload: unknown) => void>>();
 
 const BROWSER_FONT_KEY = 'folio_custom_fonts';
 

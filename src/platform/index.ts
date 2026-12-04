@@ -85,3 +85,44 @@ export function pickFontFiles(): Promise<PlatformFileResult[]> {
   return getPlatformAdapter().pickFontFiles();
 }
 
+export function registerOpenPaths(paths: string[]): Promise<void> {
+  return getPlatformAdapter().registerOpenPaths(paths);
+}
+
+export function findPathOwner(path: string): Promise<string | null> {
+  return getPlatformAdapter().findPathOwner(path);
+}
+
+export function focusWindow(label: string, path?: string): Promise<boolean> {
+  return getPlatformAdapter().focusWindow(label, path);
+}
+
+export function detachTab(payloadJson: string, title: string): Promise<string | null> {
+  return getPlatformAdapter().detachTab(payloadJson, title);
+}
+
+export function takeDetachedPayload(): Promise<string | null> {
+  return getPlatformAdapter().takeDetachedPayload();
+}
+
+export function createAuxWindow(
+  mode: string,
+  title: string,
+  payloadJson: string,
+  fullscreen?: boolean
+): Promise<string | null> {
+  return getPlatformAdapter().createAuxWindow(mode, title, payloadJson, fullscreen);
+}
+
+export function emitSyncEvent(channel: string, payload: unknown): Promise<void> {
+  return getPlatformAdapter().emitSyncEvent(channel, payload);
+}
+
+export function onSyncEvent(channel: string, handler: (payload: unknown) => void): () => void {
+  return getPlatformAdapter().onSyncEvent(channel, handler);
+}
+
+export function ocrImageBytes(bytes: Uint8Array): Promise<string> {
+  return getPlatformAdapter().ocrImageBytes(bytes);
+}
+

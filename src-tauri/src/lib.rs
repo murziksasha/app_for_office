@@ -1,14 +1,31 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
-use tauri::{Emitter, Manager};
+use tauri::{Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_single_instance::init as single_instance_init;
+
+static WINDOW_SEQ: AtomicU64 = AtomicU64::new(1);
+
+fn normalize_path_key(path: &str) -> String {
+    let normalized = path.replace('\\', "/");
+    #[cfg(windows)]
+    {
+        normalized.to_lowercase()
+    }
+    #[cfg(not(windows))]
+    {
+        normalized
+    }
+}
 
 #[derive(Default)]
 pub struct AppState {
     allowed_paths: Mutex<HashSet<PathBuf>>,
     trusted_paths: Mutex<HashSet<PathBuf>>,
     launch_paths: Mutex<Vec<String>>,
+    window_open_paths: Mutex<HashMap<String, Vec<String>>>,
+    pending_windows: Mutex<HashMap<String, String>>,
 }
 
 #[derive(serde::Serialize)]
@@ -62,6 +79,30 @@ impl AppState {
         }
         false
     }
+
+    pub fn set_window_paths(&self, label: &str, paths: Vec<String>) {
+        let normalized: Vec<String> = paths.into_iter().map(|p| normalize_path_key(&p)).collect();
+        self.window_open_paths
+            .lock()
+            .unwrap()
+            .insert(label.to_string(), normalized);
+    }
+
+    pub fn remove_window(&self, label: &str) {
+        self.window_open_paths.lock().unwrap().remove(label);
+        self.pending_windows.lock().unwrap().remove(label);
+    }
+
+    pub fn find_path_owner(&self, path: &str) -> Option<String> {
+        let key = normalize_path_key(path);
+        let map = self.window_open_paths.lock().unwrap();
+        for (label, list) in map.iter() {
+            if list.iter().any(|item| item == &key) {
+                return Some(label.clone());
+            }
+        }
+        None
+    }
 }
 
 #[cfg(test)]
@@ -77,6 +118,28 @@ mod path_grant_tests {
         assert!(!state.is_trusted(&path));
         state.trusted_paths.lock().unwrap().insert(path.clone());
         assert!(state.is_trusted(&path));
+    }
+
+    #[test]
+    fn window_path_registry_tracks_and_cleans_owners() {
+        let state = AppState::default();
+        state.set_window_paths("main", vec![r"C:\Docs\Alpha.docx".to_string()]);
+        state.set_window_paths("folio-win-1", vec![r"C:\Docs\Beta.xlsx".to_string()]);
+        assert_eq!(
+            state.find_path_owner("c:/docs/alpha.docx"),
+            Some("main".to_string())
+        );
+        assert_eq!(
+            state.find_path_owner(r"C:\Docs\Beta.xlsx"),
+            Some("folio-win-1".to_string())
+        );
+        state.remove_window("folio-win-1");
+        assert_eq!(state.find_path_owner(r"C:\Docs\Beta.xlsx"), None);
+    }
+
+    #[test]
+    fn ocr_rejects_empty_bytes() {
+        assert!(folio_ocr_image_bytes(vec![]).is_err());
     }
 }
 
@@ -353,6 +416,110 @@ fn folio_user_region() -> String {
 }
 
 #[tauri::command]
+fn folio_register_window_paths(
+    window: tauri::WebviewWindow,
+    paths: Vec<String>,
+    state: tauri::State<AppState>,
+) {
+    state.set_window_paths(window.label(), paths);
+}
+
+#[tauri::command]
+fn folio_find_path_owner(path: String, state: tauri::State<AppState>) -> Option<String> {
+    state.find_path_owner(&path)
+}
+
+#[tauri::command]
+fn folio_focus_window(
+    app: tauri::AppHandle,
+    label: String,
+    path: Option<String>,
+) -> Result<bool, String> {
+    if let Some(window) = app.get_webview_window(&label) {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+        if let Some(target_path) = path {
+            let _ = window.emit("folio://open-files", serde_json::json!({ "paths": [target_path] }));
+        }
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+#[tauri::command]
+fn folio_detach_tab(
+    app: tauri::AppHandle,
+    payload_json: String,
+    title: String,
+    state: tauri::State<AppState>,
+) -> Result<String, String> {
+    let seq = WINDOW_SEQ.fetch_add(1, Ordering::Relaxed);
+    let label = format!("folio-win-{}", seq);
+    state
+        .pending_windows
+        .lock()
+        .unwrap()
+        .insert(label.clone(), payload_json);
+    let url = WebviewUrl::App(format!("index.html?window={}", label).into());
+    WebviewWindowBuilder::new(&app, &label, url)
+        .title(if title.trim().is_empty() { "Folio".to_string() } else { title })
+        .inner_size(1200.0, 800.0)
+        .min_inner_size(960.0, 640.0)
+        .resizable(true)
+        .build()
+        .map_err(|err| {
+            state.pending_windows.lock().unwrap().remove(&label);
+            format!("Failed to create detached window: {}", err)
+        })?;
+    Ok(label)
+}
+
+#[tauri::command]
+fn folio_take_window_payload(
+    window: tauri::WebviewWindow,
+    state: tauri::State<AppState>,
+) -> Option<String> {
+    state
+        .pending_windows
+        .lock()
+        .unwrap()
+        .remove(window.label())
+}
+
+#[tauri::command]
+fn folio_create_aux_window(
+    app: tauri::AppHandle,
+    mode: String,
+    title: String,
+    payload_json: String,
+    fullscreen: Option<bool>,
+    state: tauri::State<AppState>,
+) -> Result<String, String> {
+    let seq = WINDOW_SEQ.fetch_add(1, Ordering::Relaxed);
+    let label = format!("folio-{}-{}", mode, seq);
+    state
+        .pending_windows
+        .lock()
+        .unwrap()
+        .insert(label.clone(), payload_json);
+    let url = WebviewUrl::App(format!("index.html?window={}&mode={}", label, mode).into());
+    let mut builder = WebviewWindowBuilder::new(&app, &label, url)
+        .title(if title.trim().is_empty() { "Folio".to_string() } else { title })
+        .inner_size(1120.0, 720.0)
+        .min_inner_size(720.0, 520.0)
+        .resizable(true);
+    if fullscreen.unwrap_or(false) {
+        builder = builder.fullscreen(true);
+    }
+    builder.build().map_err(|err| {
+        state.pending_windows.lock().unwrap().remove(&label);
+        format!("Failed to create aux window: {}", err)
+    })?;
+    Ok(label)
+}
+
+#[tauri::command]
 fn folio_allow_path(path: String, state: tauri::State<AppState>) -> Result<(), String> {
     if !state.is_trusted(&path) {
         return Err("Access denied: path was not granted by a native file action.".to_string());
@@ -496,6 +663,64 @@ fn folio_font_remove(app: tauri::AppHandle, family: String) -> Result<(), String
     )
 }
 
+#[tauri::command]
+async fn folio_ocr_image_bytes(bytes: Vec<u8>) -> Result<String, String> {
+    if bytes.is_empty() {
+        return Err("No image bytes provided for OCR.".to_string());
+    }
+    tauri::async_runtime::spawn_blocking(move || ocr_bytes_impl(&bytes))
+        .await
+        .map_err(|e| format!("OCR task failed: {e}"))?
+}
+
+#[cfg(target_os = "windows")]
+fn ocr_bytes_impl(bytes: &[u8]) -> Result<String, String> {
+    use windows::Graphics::Imaging::BitmapDecoder;
+    use windows::Media::Ocr::OcrEngine;
+    use windows::Storage::Streams::{DataWriter, InMemoryRandomAccessStream};
+
+    let stream = InMemoryRandomAccessStream::new().map_err(|e| format!("OCR stream init: {e}"))?;
+    let writer = DataWriter::CreateDataWriter(&stream).map_err(|e| format!("OCR writer: {e}"))?;
+    writer.WriteBytes(bytes).map_err(|e| format!("OCR write bytes: {e}"))?;
+    writer
+        .StoreAsync()
+        .map_err(|e| format!("OCR store: {e}"))?
+        .join()
+        .map_err(|e| format!("OCR store wait: {e}"))?;
+    writer
+        .FlushAsync()
+        .map_err(|e| format!("OCR flush: {e}"))?
+        .join()
+        .map_err(|e| format!("OCR flush wait: {e}"))?;
+    let _ = writer.DetachStream();
+    stream.Seek(0).map_err(|e| format!("OCR seek: {e}"))?;
+
+    let decoder = BitmapDecoder::CreateAsync(&stream)
+        .map_err(|e| format!("OCR decoder create: {e}"))?
+        .join()
+        .map_err(|e| format!("OCR decoder wait: {e}"))?;
+    let bitmap = decoder
+        .GetSoftwareBitmapAsync()
+        .map_err(|e| format!("OCR bitmap: {e}"))?
+        .join()
+        .map_err(|e| format!("OCR bitmap wait: {e}"))?;
+
+    let engine = OcrEngine::TryCreateFromUserProfileLanguages()
+        .map_err(|e| format!("Windows OCR engine unavailable for current profile languages: {e}"))?;
+    let result = engine
+        .RecognizeAsync(&bitmap)
+        .map_err(|e| format!("OCR recognize: {e}"))?
+        .join()
+        .map_err(|e| format!("OCR recognize wait: {e}"))?;
+    let text = result.Text().map_err(|e| format!("OCR text: {e}"))?;
+    Ok(text.to_string_lossy())
+}
+
+#[cfg(not(target_os = "windows"))]
+fn ocr_bytes_impl(_bytes: &[u8]) -> Result<String, String> {
+    Err("Offline OCR is supported on Windows desktop builds.".to_string())
+}
+
 pub fn run() {
     let app_state = AppState::default();
 
@@ -530,29 +755,45 @@ pub fn run() {
             Ok(())
         })
         .plugin(single_instance_init(|app, argv, _cwd| {
-            if let Some(window) = app.get_webview_window("main") {
+            let mut paths = Vec::new();
+            for arg in argv.iter().skip(1) {
+                let p = PathBuf::from(arg);
+                if p.exists() && p.is_file() {
+                    let state = app.state::<AppState>();
+                    state.trust_path(app, &p);
+                    paths.push(arg.clone());
+                }
+            }
+            let state = app.state::<AppState>();
+            let target_label = paths
+                .iter()
+                .find_map(|p| state.find_path_owner(p))
+                .unwrap_or_else(|| "main".to_string());
+            let target_window = app
+                .get_webview_window(&target_label)
+                .or_else(|| app.webview_windows().into_values().next());
+            if let Some(window) = target_window {
+                let _ = window.unminimize();
                 let _ = window.show();
                 let _ = window.set_focus();
-                let mut paths = Vec::new();
-                for arg in argv.iter().skip(1) {
-                    let p = PathBuf::from(arg);
-                    if p.exists() && p.is_file() {
-                        let state = app.state::<AppState>();
-                        state.trust_path(app, &p);
-                        paths.push(arg.clone());
-                    }
-                }
                 if !paths.is_empty() {
                     let _ = window.emit("folio://open-files", serde_json::json!({ "paths": paths }));
                 }
             }
         }))
         .on_window_event(|window, event| {
-            if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
-                let state = window.state::<AppState>();
-                for p in paths {
-                    state.trust_path(window.app_handle(), p);
+            match event {
+                tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) => {
+                    let state = window.state::<AppState>();
+                    for p in paths {
+                        state.trust_path(window.app_handle(), p);
+                    }
                 }
+                tauri::WindowEvent::Destroyed => {
+                    let state = window.state::<AppState>();
+                    state.remove_window(window.label());
+                }
+                _ => {}
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -569,7 +810,14 @@ pub fn run() {
             folio_path_status,
             folio_take_launch_paths,
             folio_choose,
-            folio_user_region
+            folio_user_region,
+            folio_register_window_paths,
+            folio_find_path_owner,
+            folio_focus_window,
+            folio_detach_tab,
+            folio_take_window_payload,
+            folio_create_aux_window,
+            folio_ocr_image_bytes
         ])
         .run(tauri::generate_context!())
         .expect("error while running folio tauri application");

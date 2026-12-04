@@ -54,5 +54,14 @@ export interface PlatformAdapter {
   fontPut(indexJson: string, files: Array<{ fileName: string; bytes: Uint8Array }>): Promise<void>;
   fontRead(fileName: string): Promise<Uint8Array>;
   fontRemove(family: string): Promise<void>;
+  registerOpenPaths(paths: string[]): Promise<void>;
+  findPathOwner(path: string): Promise<string | null>;
+  focusWindow(label: string, path?: string): Promise<boolean>;
+  detachTab(payloadJson: string, title: string): Promise<string | null>;
+  takeDetachedPayload(): Promise<string | null>;
+  createAuxWindow(mode: string, title: string, payloadJson: string, fullscreen?: boolean): Promise<string | null>;
+  emitSyncEvent(channel: string, payload: unknown): Promise<void>;
+  onSyncEvent(channel: string, handler: (payload: unknown) => void): () => void;
+  ocrImageBytes(bytes: Uint8Array): Promise<string>;
 }
 

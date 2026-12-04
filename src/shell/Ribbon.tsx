@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { WorkbookInstance } from '@fortune-sheet/react';
-import { DraftItem, EditorState, DocumentKind, RecentItem, SlideElement } from '../types';
+import { DraftItem, EditorState, DocumentKind, FileMetadata, RecentItem, SlideElement, VersionSnapshot } from '../types';
 import type { SlideCommandState, SlideEditorHandle } from '../slides/SlideEditor';
 import {
   autoSumSheet,
@@ -39,11 +39,11 @@ import { tabsFor, type RibbonTab } from './ribbon/tabs';
 import { commandRow } from './ribbon/shared';
 import { PdfToolsPane } from './ribbon/pdfRibbon';
 import type { PdfToolMode } from '../pdf/pdfTools';
-import { DocumentHome, DocumentInsert, DocumentReferences, DocumentLayout, DocumentView, TableTab, PictureTab } from './ribbon/documentRibbon';
+import { DocumentHome, DocumentInsert, DocumentReferences, DocumentReview, DocumentLayout, DocumentView, TableTab, PictureTab } from './ribbon/documentRibbon';
 import { ImagePictureTab, ImageViewTab } from './ribbon/imageRibbon';
 import type { ImageEditorHandle } from '../image/ImageViewer';
-import { SheetHome, SheetInsert, SheetLayout, SheetData, SheetView } from './ribbon/sheetRibbon';
-import { SlideHome, SlideInsert, SlideDesign, SlideShowTab, SlideView } from './ribbon/slideRibbon';
+import { SheetHome, SheetInsert, SheetFormulas, SheetLayout, SheetData, SheetView } from './ribbon/sheetRibbon';
+import { SlideHome, SlideInsert, SlideDesign, SlideTransitions, SlideAnimations, SlideShowTab, SlideView } from './ribbon/slideRibbon';
 import { RibbonButton, ribbonFieldStyle } from './ribbon/RibbonButton';
 import { LanguageButton } from './LanguageButton';
 import { ThemeToggle } from './ThemeToggle';
@@ -159,7 +159,10 @@ interface RibbonProps {
   slideState?: SlideCommandState;
   sheetApi?: React.RefObject<WorkbookInstance | null>;
   onStartSlideshow?: (mode: 'beginning' | 'current') => void;
+  onStartPresenter?: () => void;
   onOpenSettings?: () => void;
+  onUpdateMetadata?: (meta: Partial<FileMetadata>) => void;
+  onRestoreSnapshot?: (snapshot: VersionSnapshot) => void;
   docPageInfo?: { page: number; totalPages: number; words?: number } | null;
   templates?: any[];
   showOutline?: boolean;
@@ -363,6 +366,8 @@ export const Ribbon: React.FC<RibbonProps> = (props) => {
           onPrint={props.onPrint}
           onCloseFile={props.onCloseFile}
           onOpenSettings={props.onOpenSettings}
+          onUpdateMetadata={props.onUpdateMetadata}
+          onRestoreSnapshot={props.onRestoreSnapshot}
           recentFiles={props.recentFiles as any}
           drafts={props.drafts as any}
           onOpenRecent={props.onOpenRecent as any}
@@ -391,6 +396,9 @@ export const Ribbon: React.FC<RibbonProps> = (props) => {
         )}
         {activeTab === 'references' && editorState.kind === 'document' && (
           <DocumentReferences editor={props.documentEditor} />
+        )}
+        {activeTab === 'review' && editorState.kind === 'document' && (
+          <DocumentReview editor={props.documentEditor} />
         )}
         {activeTab === 'layout' && editorState.kind === 'document' && (
           <DocumentLayout
@@ -425,6 +433,7 @@ export const Ribbon: React.FC<RibbonProps> = (props) => {
           <SheetHome api={props.sheetApi} onFind={props.onFind} />
         )}
         {activeTab === 'insert' && editorState.kind === 'spreadsheet' && <SheetInsert api={props.sheetApi} />}
+        {activeTab === 'formulas' && editorState.kind === 'spreadsheet' && <SheetFormulas api={props.sheetApi} />}
         {activeTab === 'layout' && editorState.kind === 'spreadsheet' && <SheetLayout api={props.sheetApi} />}
         {activeTab === 'data' && editorState.kind === 'spreadsheet' && <SheetData api={props.sheetApi} />}
         {activeTab === 'view' && editorState.kind === 'spreadsheet' && <SheetView api={props.sheetApi} />}
@@ -435,8 +444,14 @@ export const Ribbon: React.FC<RibbonProps> = (props) => {
         {activeTab === 'design' && editorState.kind === 'presentation' && (
           <SlideDesign commands={props.slideCommands} state={props.slideState} />
         )}
+        {activeTab === 'transitions' && editorState.kind === 'presentation' && (
+          <SlideTransitions commands={props.slideCommands} state={props.slideState} />
+        )}
+        {activeTab === 'animations' && editorState.kind === 'presentation' && (
+          <SlideAnimations commands={props.slideCommands} state={props.slideState} />
+        )}
         {activeTab === 'slideshow' && editorState.kind === 'presentation' && (
-          <SlideShowTab commands={props.slideCommands} onStartSlideshow={props.onStartSlideshow} />
+          <SlideShowTab commands={props.slideCommands} onStartSlideshow={props.onStartSlideshow} onStartPresenter={props.onStartPresenter} />
         )}
         {activeTab === 'view' && editorState.kind === 'presentation' && (
           <SlideView commands={props.slideCommands} state={props.slideState} />
@@ -475,8 +490,12 @@ function tabLabel(tab: RibbonTab): string {
   if (tab === 'insert') return t('ribbon.insert');
   if (tab === 'layout') return t('ribbon.layout');
   if (tab === 'references') return t('ribbon.references');
+  if (tab === 'review') return t('ribbon.review');
+  if (tab === 'formulas') return t('ribbon.formulas');
   if (tab === 'data') return t('ribbon.data');
   if (tab === 'design') return t('ribbon.design');
+  if (tab === 'transitions') return t('ribbon.transitions');
+  if (tab === 'animations') return t('ribbon.animations');
   if (tab === 'slideshow') return t('ribbon.slideshow');
   if (tab === 'view') return t('ribbon.view');
   if (tab === 'table') return t('ribbon.table');
@@ -630,6 +649,7 @@ function TitleBar(props: RibbonProps & { onInsertLink: () => void }) {
           redo: () => {
             if (editorState.kind === 'document') props.documentEditor?.chain().focus().redo().run();
             else if (editorState.kind === 'spreadsheet') (props.sheetApi?.current as { handleRedo?: () => void } | null)?.handleRedo?.();
+            else if (editorState.kind === 'presentation') props.slideCommands?.current?.redo?.();
           },
           startSlideshow: props.onStartSlideshow,
           toggleSnapToGrid: props.slideCommands?.current?.toggleSnapToGrid,

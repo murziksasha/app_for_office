@@ -42,7 +42,7 @@ Tabs follow the open file:
 
 - Document: File, Home, Insert, Layout, References, View. References holds the table of contents and footnote commands.
 - Spreadsheet: File, Home, Insert, Layout, Data, View. FortuneSheet’s own toolbar and its sheet tabs stay hidden. Folio’s formula bar area and one sheet-tab bar stay. Data holds sort, filter, fill, AutoSum, and validation. View holds freeze and unfreeze.
-- Presentation: File, Home, Insert, Design, Slide Show, View. Home holds slide, font, paragraph, and arrange commands, plus shape fill and outline colors and table row and column commands when selected. Design holds slide size (16:9, 16:10, 4:3) and the color palettes. Slide Show holds From Beginning and From Current. Insert offers text box, table (3x3), picture, video, and five shapes: Rectangle, Rounded, Oval, Triangle, and Line. Double-clicking a shape edits optional text. A Notes field below the canvas allows typing speaker notes. The thumbnail rail stays beside the canvas and reflects the slide aspect ratio. Redo stays disabled until the presentation editor has a redo history.
+- Presentation: File, Home, Insert, Design, Transitions, Animations, Slide Show, View. Home holds slide, font, paragraph, group/ungroup, shadow, and arrange commands, plus shape fill and outline colors and table row and column commands when selected. Design holds slide size (16:9, 16:10, 4:3), Slide Master, and the color palettes. Transitions and Animations configure per-slide transitions and click-stepped object animations. Slide Show holds From Beginning, From Current, and Presenter View. Insert offers text box, table, picture, video, and shapes (Rectangle, Rounded, Oval, Triangle, Diamond, Arrow, Star, Callout, and Line). Double-clicking a shape edits optional text. A Notes field below the canvas allows typing speaker notes. The thumbnail rail stays beside the canvas and reflects the slide aspect ratio. Presentation supports multi-step Undo and Redo.
 - PDF: File only. Page navigation stays on the viewer.
 
 File groups are New, Open, Save, Print, and Settings. Save as PDF is absent on a PDF tab. Edit as Document is present on a PDF tab. Drafts and recent files stay listed under the File groups.
@@ -51,7 +51,7 @@ A chevron at the right of the tab row, Ctrl+F1, or a double-click on a ribbon ta
 
 The title row combines the Folio mark, Quick Access (Save, Undo, Redo, Print), the file name, command search, the language control, and the quick theme toggle immediately to the right of the language control. Save As, Print setup, and the other file operations stay in File. The language button shows `EN` or `UA` for the language in use. Its tooltip names the other language. One click switches every Folio-owned label immediately. Document, cell, and slide text stays as written. The last choice is stored as `folio_ui_lang` and wins over detection on the next launch. With no saved choice, the desktop build reads the Windows country and starts in Ukrainian when that country is `UA`. Any other country follows the Windows display language. The browser build uses `navigator.language`.
 
-The ribbon does not include dictation, designer assistance, add-ins, sharing, ink drawing, transitions, animations, a presenter view, mailings, or comments.
+The ribbon focuses on local authoring and review across Document (including Review comments and Track Changes), Spreadsheet (including Formulas, Charts, and Pivot Tables), Presentation (including Transitions, Animations, Slide Master, and two-window Presenter View), and PDF (including annotations, forms, and desktop local OCR), without cloud sharing, dictation, remote add-ins, or mail-merge services.
 
 On a document, the Layout tab sets the page size and the four margins as numbers. The same margins are sliders on the page: a horizontal ruler above the sheet for the left and right margins, and a vertical ruler beside the first page for the top and bottom margins. English shows inches. Ukrainian shows centimeters. The stored unit is millimeters. Print uses those margins as the page margin. RTF, plain text, Markdown, and HTML keep the setup for the session and for drafts; their file bytes do not store a page box. The Layout tab also controls headers and footers with a "Different first page" switch and "Page number" insertion (digit `1` or `Page 1 of 8`). On-screen page margins paint the resolved header and footer stories with a quiet localized hint when empty; clicking a band allows inline editing outside the body editor while Home font and paragraph alignment controls follow the caret.
 
@@ -140,7 +140,7 @@ Users expect familiar right-click access to editing and structural commands dire
 Quick Access (`src/shell/QuickAccess.tsx`) sits in the title row across all open document kinds (Document, Spreadsheet, Presentation, PDF):
 - **Save**: Saves the active file (opens Save As if untitled or macro path).
 - **Undo**: Undoes the previous action (in Document editor, Spreadsheet workbook, or Slide presentation).
-- **Redo**: Redoes the undone action in a Document or Spreadsheet. The control stays disabled for a Presentation.
+- **Redo**: Redoes the undone action in a Document, Spreadsheet, or Presentation.
 - **Print**: Opens print workflow matching the ribbon print handler.
 
 The row is hidden on Home with the ribbon and remains omitted from printed output.

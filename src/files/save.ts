@@ -3,7 +3,7 @@ import { saveToFileSystem } from './fileSystem';
 import { documentToHtml } from '../document/model';
 import { pageSetupFromDoc } from '../document/pageSetup';
 import { chromeFromDoc, hasChromeContent } from '../document/chrome';
-import { exportDocx } from '../document/docx/exporter';
+import { exportDocx, exportDocumentToDocx } from '../document/docx/exporter';
 import { exportOdt } from '../document/odt/exporter';
 import { exportRtf } from '../document/rtf/exporter';
 import { htmlToMarkdown, htmlToPlainText, wrapInHtmlDocument } from '../document/textMdHtml';
@@ -39,14 +39,15 @@ export async function saveEditorContent(
     switch (state.kind) {
       case 'document': {
         // DocumentToHtml runs only inside save and export boundaries
-        const html = state.documentContent ? documentToHtml(state.documentContent) : '<p></p>';
-        const pageSetup = pageSetupFromDoc(state.documentContent);
-        const chrome = chromeFromDoc(state.documentContent);
-        const footnotes = (state.documentContent?.attrs?.footnotes as Array<{ id: string; text: string }>) || null;
+        const docModel = state.documentContent || { type: 'doc', content: [{ type: 'paragraph' }] };
+        const pageSetup = pageSetupFromDoc(docModel);
+        const chrome = chromeFromDoc(docModel);
+        const footnotes = (docModel?.attrs?.footnotes as Array<{ id: string; text: string }>) || null;
 
         if (format === 'docx' || format === 'tmdx') {
-          blob = await exportDocx(html, pageSetup, chrome, footnotes);
+          blob = await exportDocumentToDocx(docModel, pageSetup, chrome, footnotes, state.metadata);
         } else {
+          const html = documentToHtml(docModel);
           if (hasChromeContent(chrome)) {
             additionalWarnings.push({
               item: 'Headers & Footers',

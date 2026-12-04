@@ -27,6 +27,7 @@ import { computeDocumentPagination, getPageAtPosition } from './pagination';
 import { getHeadings, type HeadingItem } from './outline';
 import { getSuggestions } from './spell/checker';
 import { addUserWord } from './spell/userDictionary';
+import type { DocumentComment, MarkupViewMode } from './extensions/review';
 
 interface DocumentEditorProps {
   content: JSONContent;
@@ -90,6 +91,9 @@ export const DocumentEditor: React.FC<DocumentEditorProps> = ({
   const [miniToolbarPos, setMiniToolbarPos] = useState<{ x: number; y: number } | null>(null);
   const [headings, setHeadings] = useState<HeadingItem[]>([]);
   const [footnotes, setFootnotes] = useState<Array<{ id: string; text: string }>>([]);
+  const [comments, setComments] = useState<DocumentComment[]>([]);
+  const [markupView, setMarkupViewState] = useState<MarkupViewMode>('all');
+  const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
   const [navTab, setNavTab] = useState<'headings' | 'pages' | 'search'>('headings');
   const [navSearchQuery, setNavSearchQuery] = useState('');
   const [totalPagesState, setTotalPagesState] = useState(1);
@@ -102,6 +106,12 @@ export const DocumentEditor: React.FC<DocumentEditorProps> = ({
       updatePageInfo(editor);
       setHeadings(getHeadings(editor.state.doc));
       setFootnotes(editor.state.doc.attrs.footnotes || []);
+      setComments(editor.state.doc.attrs.comments || []);
+      setMarkupViewState((editor.storage as any)?.folioReview?.markupView || 'all');
+    },
+    onTransaction: ({ editor }) => {
+      setComments(editor.state.doc.attrs.comments || []);
+      setMarkupViewState((editor.storage as any)?.folioReview?.markupView || 'all');
     },
     onSelectionUpdate: ({ editor }) => {
       bandState.setFocus(null);
@@ -126,6 +136,7 @@ export const DocumentEditor: React.FC<DocumentEditorProps> = ({
       updatePageInfo(editor);
       setHeadings(getHeadings(editor.state.doc));
       setFootnotes(editor.state.doc.attrs.footnotes || []);
+      setComments(editor.state.doc.attrs.comments || []);
     }
   }, [editor, onEditorReady]);
 
@@ -140,6 +151,7 @@ export const DocumentEditor: React.FC<DocumentEditorProps> = ({
       }
       prevContentRef.current = content;
       setFootnotes(editor.state.doc.attrs.footnotes || []);
+      setComments(editor.state.doc.attrs.comments || []);
     }
   }, [content, editor]);
 
@@ -764,6 +776,19 @@ export const DocumentEditor: React.FC<DocumentEditorProps> = ({
             endLabel={t('ribbon.marginRight')}
             startText={marginText(display.marginLeft)}
             endText={marginText(display.marginRight)}
+            firstLineIndentPx={Number(editor?.getAttributes('paragraph')?.firstLineIndent || 0)}
+            tabStopsMm={Array.isArray(editor?.state?.doc?.attrs?.tabStopsMm) ? editor.state.doc.attrs.tabStopsMm : []}
+            onChangeFirstLineIndent={(px) => {
+              const targetType = editor?.isActive('heading') ? 'heading' : 'paragraph';
+              editor?.chain().updateAttributes(targetType, { firstLineIndent: px }).run();
+            }}
+            onToggleTabStopMm={(mm) => {
+              if (!editor) return;
+              const current: number[] = Array.isArray(editor.state.doc.attrs.tabStopsMm) ? editor.state.doc.attrs.tabStopsMm : [];
+              const exists = current.some((v) => Math.abs(v - mm) <= 2);
+              const next = exists ? current.filter((v) => Math.abs(v - mm) > 2) : [...current, mm].sort((a, b) => a - b);
+              editor.view.dispatch(editor.state.tr.setDocAttribute('tabStopsMm', next));
+            }}
             onPreview={(partial) => setPreview(mergePageSetup(committed, partial))}
             onCommit={commitSetup}
           />
@@ -779,6 +804,7 @@ export const DocumentEditor: React.FC<DocumentEditorProps> = ({
             >
               <div
                 className="folio-prose"
+                data-markup-view={markupView}
                 style={
                   {
                     ['--folio-margin-top' as string]: `${mmToPx(display.marginTop)}px`,
@@ -1041,8 +1067,158 @@ export const DocumentEditor: React.FC<DocumentEditorProps> = ({
           height: 0;
           pointer-events: none;
         }
+        .folio-track-ins {
+          text-decoration: underline;
+          text-decoration-color: #15803d;
+          background: rgba(22, 163, 74, 0.12);
+          color: #166534;
+        }
+        .folio-track-del {
+          text-decoration: line-through;
+          background: rgba(220, 38, 38, 0.12);
+          color: #b91c1c;
+        }
+        .folio-prose[data-markup-view="simple"] .folio-track-del,
+        .folio-prose[data-markup-view="none"] .folio-track-del {
+          display: none;
+        }
+        .folio-prose[data-markup-view="none"] .folio-track-ins {
+          text-decoration: none;
+          background: transparent;
+          color: inherit;
+        }
+        .folio-comment-anchor {
+          background: rgba(250, 204, 21, 0.28);
+          border-bottom: 2px solid #eab308;
+        }
+        .folio-section-break {
+          border-top: 2px dashed #0f6cbd;
+          margin: 20px 0;
+          position: relative;
+          height: 1px;
+        }
+        .folio-section-break::after {
+          content: 'Section Break';
+          position: absolute;
+          top: -9px;
+          left: 12px;
+          font-size: 10px;
+          font-weight: 600;
+          color: #0f6cbd;
+          background: #ffffff;
+          padding: 0 6px;
+        }
+        .folio-equation-inline {
+          display: inline-block;
+          padding: 1px 6px;
+          margin: 0 2px;
+          border-radius: 3px;
+          background: #f8fafc;
+          border: 1px solid #cbd5e1;
+          font-family: "Cambria Math", "Noto Serif", serif;
+          font-style: italic;
+        }
       `}</style>
       </div>
+      {comments.length > 0 && markupView !== 'none' && (
+        <aside
+          data-testid="folio-comments-pane"
+          className="no-print"
+          style={{
+            width: 260,
+            borderLeft: '1px solid var(--folio-border)',
+            background: 'var(--folio-panel)',
+            padding: 12,
+            overflowY: 'auto',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 10,
+          }}
+        >
+          <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--folio-ink)', borderBottom: '1px solid var(--folio-border-light)', paddingBottom: 6 }}>
+            {t('document.commentsTitle')} ({comments.length})
+          </div>
+          {comments.map((c) => (
+            <div
+              key={c.id}
+              data-testid={`comment-card-${c.id}`}
+              style={{
+                padding: 10,
+                borderRadius: 6,
+                border: '1px solid var(--folio-border)',
+                background: c.resolved ? 'var(--folio-bg)' : 'var(--folio-panel)',
+                opacity: c.resolved ? 0.7 : 1,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 6,
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11 }}>
+                <strong style={{ color: 'var(--folio-ink)' }}>{c.author}</strong>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <button
+                    type="button"
+                    onClick={() => (editor?.commands as any)?.resolveDocumentComment?.(c.id, !c.resolved)}
+                    style={{ background: 'none', border: 'none', color: 'var(--folio-teal)', cursor: 'pointer', fontSize: 11 }}
+                  >
+                    {c.resolved ? t('document.reopen') : t('document.resolve')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => (editor?.commands as any)?.deleteDocumentComment?.(c.id)}
+                    style={{ background: 'none', border: 'none', color: 'var(--folio-ink-muted)', cursor: 'pointer', fontSize: 11 }}
+                  >
+                    ×
+                  </button>
+                </div>
+              </div>
+              <div style={{ fontSize: 12, color: 'var(--folio-ink)', whiteSpace: 'pre-wrap' }}>{c.text}</div>
+              {(c.replies || []).map((r) => (
+                <div key={r.id} style={{ paddingLeft: 8, borderLeft: '2px solid var(--folio-border)', fontSize: 11 }}>
+                  <strong>{r.author}:</strong> {r.text}
+                </div>
+              ))}
+              <div style={{ display: 'flex', gap: 4 }}>
+                <input
+                  type="text"
+                  value={replyDrafts[c.id] || ''}
+                  placeholder={t('document.replyPlaceholder')}
+                  onChange={(e) => setReplyDrafts((prev) => ({ ...prev, [c.id]: e.target.value }))}
+                  style={{
+                    flex: 1,
+                    fontSize: 11,
+                    padding: '3px 6px',
+                    borderRadius: 4,
+                    border: '1px solid var(--folio-border)',
+                    background: 'var(--folio-bg)',
+                    color: 'var(--folio-ink)',
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const msg = replyDrafts[c.id] || '';
+                    if (!msg.trim()) return;
+                    (editor?.commands as any)?.replyDocumentComment?.(c.id, msg);
+                    setReplyDrafts((prev) => ({ ...prev, [c.id]: '' }));
+                  }}
+                  style={{
+                    fontSize: 11,
+                    padding: '3px 8px',
+                    borderRadius: 4,
+                    border: 'none',
+                    background: 'var(--folio-accent)',
+                    color: 'var(--folio-accent-contrast)',
+                    cursor: 'pointer',
+                  }}
+                >
+                  {t('document.reply')}
+                </button>
+              </div>
+            </div>
+          ))}
+        </aside>
+      )}
     </div>
   );
 };

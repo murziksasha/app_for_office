@@ -13,6 +13,10 @@ interface MarginRulerProps {
   endLabel: string;
   startText: string;
   endText: string;
+  firstLineIndentPx?: number;
+  tabStopsMm?: number[];
+  onChangeFirstLineIndent?: (px: number) => void;
+  onToggleTabStopMm?: (mm: number) => void;
   onPreview: (partial: Partial<PageSetup>) => void;
   onCommit: (partial: Partial<PageSetup>) => void;
 }
@@ -27,6 +31,10 @@ export const MarginRuler: React.FC<MarginRulerProps> = ({
   endLabel,
   startText,
   endText,
+  firstLineIndentPx,
+  tabStopsMm,
+  onChangeFirstLineIndent,
+  onToggleTabStopMm,
   onPreview,
   onCommit,
 }) => {
@@ -144,6 +152,86 @@ export const MarginRuler: React.FC<MarginRulerProps> = ({
       />
       {thumb('start', startPct, startLabel, startText, startMm)}
       {thumb('end', 100 - endPct, endLabel, endText, endMm)}
+      {axis === 'horizontal' && typeof firstLineIndentPx === 'number' && onChangeFirstLineIndent && (
+        <button
+          type="button"
+          title="First Line Indent"
+          aria-label="First Line Indent"
+          data-testid="ruler-first-line-indent"
+          onPointerDown={(event) => {
+            event.preventDefault();
+            const el = event.currentTarget;
+            el.setPointerCapture(event.pointerId);
+            const startX = event.clientX;
+            const initial = firstLineIndentPx;
+            const move = (ev: PointerEvent) => {
+              const delta = ev.clientX - startX;
+              onChangeFirstLineIndent(Math.max(0, Math.min(120, Math.round(initial + delta))));
+            };
+            const up = () => {
+              el.removeEventListener('pointermove', move);
+              el.removeEventListener('pointerup', up);
+            };
+            el.addEventListener('pointermove', move);
+            el.addEventListener('pointerup', up);
+          }}
+          style={{
+            position: 'absolute',
+            left: `calc(${startPct}% + ${firstLineIndentPx * (length / Math.max(1, pageMm * 3.7795))}px - 4px)`,
+            top: 0,
+            width: 8,
+            height: 8,
+            padding: 0,
+            border: 'none',
+            background: '#0f6cbd',
+            clipPath: 'polygon(0 0, 100% 0, 50% 100%)',
+            cursor: 'ew-resize',
+            zIndex: 3,
+          }}
+        />
+      )}
+      {axis === 'horizontal' &&
+        Array.isArray(tabStopsMm) &&
+        tabStopsMm.map((mm) => {
+          const pct = pageMm > 0 ? Math.min(98, Math.max(2, (mm / pageMm) * 100)) : 0;
+          return (
+            <button
+              key={mm}
+              type="button"
+              title={`Tab stop ${mm}mm (click to remove)`}
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleTabStopMm?.(mm);
+              }}
+              style={{
+                position: 'absolute',
+                left: `calc(${pct}% - 3px)`,
+                bottom: 1,
+                width: 6,
+                height: 6,
+                padding: 0,
+                border: 'none',
+                borderLeft: '2px solid #475569',
+                borderBottom: '2px solid #475569',
+                background: 'transparent',
+                cursor: 'pointer',
+                zIndex: 3,
+              }}
+            />
+          );
+        })}
+      {axis === 'horizontal' && onToggleTabStopMm && (
+        <div
+          data-testid="ruler-tab-track"
+          onDoubleClick={(e) => {
+            const rect = trackRef.current?.getBoundingClientRect();
+            if (!rect || pageMm <= 0) return;
+            const mm = Math.round(((e.clientX - rect.left) / rect.width) * pageMm);
+            if (mm > startMm && mm < pageMm - endMm) onToggleTabStopMm(mm);
+          }}
+          style={{ position: 'absolute', inset: 0, zIndex: 1 }}
+        />
+      )}
     </div>
   );
 };

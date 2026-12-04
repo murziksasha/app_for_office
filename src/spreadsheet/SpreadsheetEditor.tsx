@@ -2,16 +2,24 @@ import React, { useRef, useCallback, useEffect, useState, useMemo, memo } from '
 import { useTranslation } from 'react-i18next';
 import { Workbook, WorkbookInstance } from '@fortune-sheet/react';
 import '@fortune-sheet/react/dist/index.css';
-import { FortuneSheetData } from './adapters';
+import { FortuneSheetData, type FortuneCell } from './adapters';
 import { FindPanel } from '../shell/FindPanel';
 import { ContextMenu, getContextMenuItems } from '../shell/ContextMenu';
 import { formatPainter, applySheetFormat } from '../shell/formatPainter';
 import { findInSheetData, findNextIndex, findPreviousIndex, type SheetMatch } from './findSheet';
 import type { EditorFindRequest } from '../shell/tabSearch';
-import { selectionStats, type SheetSelectionStats } from './sheetCommands';
+import {
+  selectionStats,
+  onSheetUiAction,
+  getSelectionBounds,
+  type SheetSelectionStats,
+} from './sheetCommands';
 import { SheetTabBar } from './SheetTabBar';
 import { findValidationForCell, isValidationValueValid } from './dataValidation';
 import { installSheetDefaultFont } from './defaultFont';
+import { SheetDialogs, type ActiveSheetDialog } from './SheetDialogs';
+import { SheetChartOverlay } from './SheetChartOverlay';
+import { extractFormulaPrecedents, sheetSelectionToHtmlAndTsv } from './sheetTools';
 
 // FortuneSheet rebuilds its imperative API on every internal change, and the
 // getters close over that render's context. A handle captured once keeps
@@ -71,6 +79,9 @@ export const SpreadsheetEditor: React.FC<SpreadsheetEditorProps> = memo(({
   const onFindRequestHandledRef = useRef(onFindRequestHandled);
   onFindRequestHandledRef.current = onFindRequestHandled;
   const [focusedCell, setFocusedCell] = useState<{ row: number; col: number } | null>(null);
+  const [activeDialog, setActiveDialog] = useState<ActiveSheetDialog>(null);
+  const [traceMode, setTraceMode] = useState(false);
+  const [showFormulas, setShowFormulas] = useState(false);
   const { t } = useTranslation();
 
   useEffect(() => {
@@ -96,6 +107,35 @@ export const SpreadsheetEditor: React.FC<SpreadsheetEditorProps> = memo(({
   const isCellInvalid = activeValidation && currentCellVal !== ''
     ? !isValidationValueValid(currentCellVal, activeValidation.list)
     : false;
+
+  useEffect(() => {
+    return onSheetUiAction((action) => {
+      if (action.type === 'open-function-wizard') setActiveDialog({ kind: 'function' });
+      else if (action.type === 'open-cf') setActiveDialog({ kind: 'cf' });
+      else if (action.type === 'open-name-manager') setActiveDialog({ kind: 'names' });
+      else if (action.type === 'open-comment') setActiveDialog({ kind: 'comment' });
+      else if (action.type === 'open-text-to-columns') setActiveDialog({ kind: 't2c' });
+      else if (action.type === 'open-insert-chart') setActiveDialog({ kind: 'chart', initialKind: action.kind });
+      else if (action.type === 'open-pivot') setActiveDialog({ kind: 'pivot' });
+      else if (action.type === 'toggle-trace-precedents') setTraceMode((prev) => !prev);
+      else if (action.type === 'toggle-show-formulas') setShowFormulas((prev) => !prev);
+      else if (action.type === 'copy-rich-selection' && liveRef.current) {
+        const b = getSelectionBounds(liveRef.current);
+        const grid = getActiveSheetData() as unknown as (FortuneCell | null)[][];
+        const { html, tsv } = sheetSelectionToHtmlAndTsv(grid, b.r0, b.r1, b.c0, b.c1);
+        if (navigator.clipboard && 'write' in navigator.clipboard && typeof ClipboardItem !== 'undefined') {
+          void navigator.clipboard.write([
+            new ClipboardItem({
+              'text/html': new Blob([html], { type: 'text/html' }),
+              'text/plain': new Blob([tsv], { type: 'text/plain' }),
+            }),
+          ]);
+        } else {
+          void navigator.clipboard?.writeText?.(tsv);
+        }
+      }
+    });
+  }, []);
 
   const handleSelectSheet = (id: string) => {
     if (liveRef.current?.activateSheet) {
@@ -210,6 +250,10 @@ export const SpreadsheetEditor: React.FC<SpreadsheetEditorProps> = memo(({
         sheet?.conditionalFormats,
         sheet?.dataValidations,
         sheet?.printSetup,
+        sheet?.charts,
+        sheet?.pivotConfig,
+        sheet?.namedRanges,
+        sheet?.protected,
       ]),
     );
     if (cellKeyRef.current === null || key === cellKeyRef.current) {
@@ -361,6 +405,22 @@ export const SpreadsheetEditor: React.FC<SpreadsheetEditorProps> = memo(({
           e.preventDefault();
           setShowFind(true);
         }
+        if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'c') {
+          e.preventDefault();
+          const b = getSelectionBounds(liveRef.current);
+          const grid = getActiveSheetData() as unknown as (FortuneCell | null)[][];
+          const { html, tsv } = sheetSelectionToHtmlAndTsv(grid, b.r0, b.r1, b.c0, b.c1);
+          if (navigator.clipboard && 'write' in navigator.clipboard && typeof ClipboardItem !== 'undefined') {
+            void navigator.clipboard.write([
+              new ClipboardItem({
+                'text/html': new Blob([html], { type: 'text/html' }),
+                'text/plain': new Blob([tsv], { type: 'text/plain' }),
+              }),
+            ]);
+          } else {
+            void navigator.clipboard?.writeText?.(tsv);
+          }
+        }
         if (e.key === 'Escape') {
           if (showFind) setShowFind(false);
           formatPainter.cancel();
@@ -477,6 +537,83 @@ export const SpreadsheetEditor: React.FC<SpreadsheetEditorProps> = memo(({
         onReorderSheets={handleReorderSheets}
         onSetSheetColor={handleSetSheetColor}
         onAddSheet={handleAddSheet}
+      />
+      <SheetChartOverlay
+        sheet={activeSheet}
+        charts={activeSheet?.charts || []}
+        onChangeChart={(updated) => {
+          const liveAll = (liveRef.current?.getAllSheets?.() as FortuneSheetData[] | undefined) || sheetsRef.current;
+          const next = liveAll.map((s) =>
+            s.id === activeSheet?.id
+              ? { ...s, charts: (s.charts || []).map((c) => (c.id === updated.id ? updated : c)) }
+              : s
+          );
+          onChangeRef.current(next);
+        }}
+        onDeleteChart={(chartId) => {
+          const liveAll = (liveRef.current?.getAllSheets?.() as FortuneSheetData[] | undefined) || sheetsRef.current;
+          const next = liveAll.map((s) =>
+            s.id === activeSheet?.id
+              ? { ...s, charts: (s.charts || []).filter((c) => c.id !== chartId) }
+              : s
+          );
+          onChangeRef.current(next);
+        }}
+      />
+      {(traceMode || showFormulas || activeSheet?.protected) && (
+        <div
+          data-testid="sheet-audit-bar"
+          style={{
+            position: 'absolute',
+            bottom: 34,
+            right: 14,
+            zIndex: 95,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8,
+            padding: '4px 10px',
+            borderRadius: 6,
+            backgroundColor: 'var(--folio-panel, #ffffff)',
+            border: '1px solid var(--folio-border, #cbd5e1)',
+            boxShadow: '0 4px 12px rgba(0,0,0,0.12)',
+            fontSize: 11,
+          }}
+        >
+          {activeSheet?.protected && (
+            <span style={{ color: '#b45309', fontWeight: 600 }}>🔒 {t('ribbon.protectSheet')}</span>
+          )}
+          {traceMode && focusedCell && (() => {
+            const fStr = activeSheet?.data?.[focusedCell.row]?.[focusedCell.col]?.f;
+            const refs = typeof fStr === 'string' ? extractFormulaPrecedents(fStr) : [];
+            return (
+              <span style={{ color: '#0f6cbd' }}>
+                {t('ribbon.tracePrecedents')}: {fStr ? `${fStr} (${refs.length} ref)` : '—'}
+              </span>
+            );
+          })()}
+          {showFormulas && (
+            <span style={{ color: '#0f766e', maxWidth: 320, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {t('ribbon.showFormulas')}:{' '}
+              {(activeSheet?.data || [])
+                .flatMap((row, r) =>
+                  (row || [])
+                    .map((cell, c) => (cell?.f ? `R${r + 1}C${c + 1}=${cell.f}` : null))
+                    .filter(Boolean)
+                )
+                .slice(0, 6)
+                .join(' · ') || '—'}
+            </span>
+          )}
+        </div>
+      )}
+      <SheetDialogs
+        dialog={activeDialog}
+        api={liveRef.current}
+        sheets={sheets}
+        onClose={() => setActiveDialog(null)}
+        onUpdateSheets={(next) => {
+          onChangeRef.current(next);
+        }}
       />
       {contextMenu && (
         <ContextMenu

@@ -1,8 +1,13 @@
 import ExcelJS from 'exceljs';
+import JSZip from 'jszip';
 import { ImportReport, ImportWarning } from '../types';
 import type { ConditionalFormatRule } from './conditionalFormat';
 import type { DataValidationRule } from './dataValidation';
 import type { SheetPrintSetup } from './sheetPrint';
+import type { SheetChartModel } from './charts';
+import type { PivotConfig } from './pivot';
+import type { NamedRangeItem } from './sheetTools';
+import { extractChartsAndPivotsFromXlsx, injectChartsAndPivotsToXlsx } from './ooxmlChartsPivot';
 
 export interface FortuneCell {
   v?: any;
@@ -20,6 +25,7 @@ export interface FortuneCell {
   vt?: number; // 0 middle, 1 top, 2 bottom
   ct?: { fa: string; t: string };
   mc?: { r: number; c: number; rs?: number; cs?: number };
+  ps?: { left: number | null; top: number | null; width: number | null; height: number | null; value: string; isShow: boolean };
 }
 
 export interface FortuneMerge {
@@ -70,6 +76,10 @@ export interface FortuneSheetData {
   conditionalBase?: Record<string, string | undefined>;
   dataValidations?: DataValidationRule[];
   printSetup?: SheetPrintSetup;
+  charts?: SheetChartModel[];
+  pivotConfig?: PivotConfig;
+  namedRanges?: NamedRangeItem[];
+  protected?: boolean;
   config?: {
     columnlen?: Record<string, number>;
     rowlen?: Record<string, number>;
@@ -393,6 +403,16 @@ export async function importXlsx(
           fortuneCell.ct = { fa: cell.numFmt, t: typeof fortuneCell.v === 'number' ? 'n' : 's' };
         }
 
+        if (cell.note) {
+          const noteText =
+            typeof cell.note === 'string'
+              ? cell.note
+              : Array.isArray((cell.note as any).texts)
+                ? (cell.note as any).texts.map((t: any) => t.text || '').join('')
+                : '';
+          if (noteText) fortuneCell.ps = { left: null, top: null, width: null, height: null, value: noteText, isShow: false };
+        }
+
         const hasCell = Object.keys(fortuneCell).length > 0;
         if (hasCell) data[rIdx][cIdx] = fortuneCell;
       });
@@ -478,6 +498,7 @@ export async function importXlsx(
       filter_select: filterSelect,
       conditionalFormats: conditionalFormats.length ? conditionalFormats : undefined,
       dataValidations: dataValidations.length ? dataValidations : undefined,
+      protected: Boolean((worksheet as any).sheetProtection?.sheet),
       config: {
         columnlen,
         rowlen: Object.keys(rowlen).length ? rowlen : undefined,
@@ -494,16 +515,43 @@ export async function importXlsx(
     sheets.push(createEmptySheet('Sheet1'));
   }
 
+  // Import definedNames (Named Ranges)
+  const definedNamesList: NamedRangeItem[] = [];
+  const defModel = (workbook.definedNames as any)?.model;
+  if (Array.isArray(defModel)) {
+    for (const dn of defModel) {
+      if (dn?.name && Array.isArray(dn.ranges) && dn.ranges[0]) {
+        definedNamesList.push({ name: dn.name, ref: String(dn.ranges[0]) });
+      }
+    }
+  }
+  if (definedNamesList.length > 0 && sheets[0]) {
+    sheets[0].namedRanges = definedNamesList;
+  }
+
   for (const name of unknownFns) {
     warnings.push({ item: name, reason: 'This formula function is not calculated' });
   }
 
-  // Detect skipped features in workbook
+  // Parse OOXML charts & pivotTables via JSZip; warn only when parts exist but are unparsed
+  let parsedCharts = 0;
+  let unparsedCharts = 0;
+  let parsedPivots = 0;
+  try {
+    const zip = await JSZip.loadAsync(buffer);
+    const res = await extractChartsAndPivotsFromXlsx(zip, sheets);
+    parsedCharts = res.parsedCharts;
+    unparsedCharts = res.unparsedCharts;
+    parsedPivots = res.parsedPivots;
+  } catch {
+    // fallback to string checks below
+  }
+
   const rawXmls = (workbook as any).model;
-  if (rawXmls?.pivotTables?.length || packed.includes('xl/pivotTables/')) {
+  if ((rawXmls?.pivotTables?.length || packed.includes('xl/pivotTables/')) && parsedPivots === 0) {
     noteSkipped(skippedFeatures, warnings, 'Pivot Tables', 'Pivot tables are not interactive in this version');
   }
-  if (packed.includes('xl/charts/')) {
+  if (packed.includes('xl/charts/') && (unparsedCharts > 0 || parsedCharts === 0)) {
     noteSkipped(skippedFeatures, warnings, 'Charts', 'Charts are not shown in this version');
   }
   if (packed.includes('vbaProject.bin')) {
@@ -657,6 +705,10 @@ export async function exportXlsx(sheets: FortuneSheetData[]): Promise<Blob> {
           excelCell.numFmt = cell.ct.fa;
         }
 
+        if (cell?.ps?.value) {
+          excelCell.note = cell.ps.value;
+        }
+
         if (edge && (edge.top || edge.left || edge.bottom || edge.right)) {
           excelCell.border = edge;
         }
@@ -754,12 +806,30 @@ export async function exportXlsx(sheets: FortuneSheetData[]): Promise<Blob> {
         }
       }
     }
+    if (sheet.protected && typeof (ws as any).protect === 'function') {
+      try {
+        void (ws as any).protect('', { selectLockedCells: true, selectUnlockedCells: true });
+      } catch {
+        // fallback
+      }
+    }
+
+    if (sheet.namedRanges && Array.isArray(sheet.namedRanges)) {
+      for (const nr of sheet.namedRanges) {
+        try {
+          workbook.definedNames.add(nr.ref, nr.name);
+        } catch {
+          // ignore malformed range
+        }
+      }
+    }
   });
 
   const buffer = await workbook.xlsx.writeBuffer();
-  return new Blob([buffer], {
+  const baseBlob = new Blob([buffer], {
     type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   });
+  return await injectChartsAndPivotsToXlsx(baseBlob, sheets);
 }
 
 /**

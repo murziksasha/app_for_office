@@ -117,12 +117,25 @@ import {
   ListFilter,
   Sigma,
   SpellCheck,
+  Monitor,
+  Sparkles,
+  ArrowRight,
+  Star,
+  Diamond,
+  MessageSquare,
+  Layers,
 } from 'lucide-react';
 
 import { commandRow, useEditorTick, clip } from './shared';
 import { FontPicker } from '../../fonts/FontPicker';
 import { canonicalFamilyName, DEFAULT_PRESENTATION_FONT } from '../../fonts/names';
+import { FontSizeCombo, OfficeColorPicker, TableGridPicker } from './RibbonPopovers';
 const SLIDE_FONT_SIZES = [12, 14, 16, 18, 20, 24, 28, 32, 36, 44, 54, 72];
+
+function stepSlideSize(current: number, dir: 1 | -1): number {
+  if (dir > 0) return SLIDE_FONT_SIZES.find((s) => s > current) ?? Math.min(144, current + 4);
+  return [...SLIDE_FONT_SIZES].reverse().find((s) => s < current) ?? Math.max(8, current - 4);
+}
 
 function slideText(state?: SlideCommandState) {
   const element = state?.element;
@@ -287,31 +300,41 @@ export function SlideHome({
           disabled={!text}
           onChange={(family) => patch({ fontFamily: family })}
         />
-        <select
-          aria-label={t('ribbon.fontSize')}
+        <FontSizeCombo
           title={t('ribbon.fontSize')}
           value={text?.fontSize || 18}
+          sizes={SLIDE_FONT_SIZES}
+          width={62}
           disabled={!text}
-          onChange={(e) => patch({ fontSize: parseInt(e.target.value, 10) })}
-          style={{ ...ribbonFieldStyle, width: 68 }}
-        >
-          {SLIDE_FONT_SIZES.map((size) => (
-            <option key={size} value={size}>
-              {size}
-            </option>
-          ))}
-        </select>
+          onChange={(val) => {
+            const num = parseInt(val, 10);
+            if (Number.isFinite(num)) patch({ fontSize: num });
+          }}
+        />
+        <RibbonButton
+          title={t('ribbon.growFont')}
+          label="A↑"
+          disabled={!text}
+          onClick={() => patch({ fontSize: stepSlideSize(text?.fontSize || 18, 1) })}
+        />
+        <RibbonButton
+          title={t('ribbon.shrinkFont')}
+          label="A↓"
+          disabled={!text}
+          onClick={() => patch({ fontSize: stepSlideSize(text?.fontSize || 18, -1) })}
+        />
         <RibbonButton title={t('ribbon.bold')} icon={<Bold size={16} />} pressed={Boolean(text?.bold)} disabled={!text} onClick={() => text && patch({ bold: !text.bold })} />
         <RibbonButton title={t('ribbon.italic')} icon={<Italic size={16} />} pressed={Boolean(text?.italic)} disabled={!text} onClick={() => text && patch({ italic: !text.italic })} />
         <RibbonButton title={t('ribbon.underline')} icon={<Underline size={16} />} pressed={Boolean(text?.underline)} disabled={!text} onClick={() => text && patch({ underline: !text.underline })} />
-        <input
-          type="color"
+        <OfficeColorPicker
           title={t('ribbon.textColor')}
-          aria-label={t('ribbon.textColor')}
           value={text?.color || '#1e2022'}
+          icon={<Type size={14} />}
           disabled={!text}
-          onChange={(e) => patch({ color: e.target.value })}
-          style={{ width: 28, height: 28, padding: 0, border: 'none', background: 'transparent', cursor: 'pointer' }}
+          testId="slide-text-color-picker"
+          onSelect={(color) => {
+            if (color) patch({ color });
+          }}
         />
       </RibbonGroup>
       <RibbonGroup label={t('ribbon.paragraph')}>
@@ -390,32 +413,32 @@ export function SlideHome({
           onClick={() => commands?.current?.toggleSnapToGrid?.()}
         />
         <RibbonButton title={t('ribbon.undoMove')} label={t('ribbon.undoShort')} icon={<Undo2 size={14} />} disabled={!state?.canUndo} onClick={() => commands?.current?.undo()} />
+        <RibbonButton title={t('ribbon.redoShort')} label={t('ribbon.redoShort')} icon={<Redo2 size={14} />} disabled={!state?.canRedo} onClick={() => commands?.current?.redo?.()} />
+        <RibbonButton title={t('ribbon.groupShapes')} label={t('ribbon.groupShapes')} icon={<Layers size={14} />} disabled={!state?.canGroup} onClick={() => commands?.current?.groupSelected?.()} />
+        <RibbonButton title={t('ribbon.ungroupShapes')} label={t('ribbon.ungroupShapes')} icon={<Split size={14} />} disabled={!state?.canUngroup} onClick={() => commands?.current?.ungroupSelected?.()} />
+        <RibbonButton title={t('ribbon.shadowToggle')} label={t('ribbon.shadowToggle')} icon={<Square size={14} />} pressed={Boolean(state?.element?.shadow)} disabled={!state?.element} onClick={() => patch({ shadow: !state?.element?.shadow })} />
         <RibbonButton title={t('ribbon.delete')} label={t('ribbon.delete')} icon={<Trash2 size={14} />} disabled={!state?.element} onClick={() => commands?.current?.deleteSelected()} />
       </RibbonGroup>
       {state?.element?.type === 'rect' && (
         <RibbonGroup label={t('ribbon.illustrations')}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-            <span style={{ fontSize: 11, color: 'var(--folio-text-muted)' }}>{t('ribbon.fill')}</span>
-            <input
-              type="color"
-              title={t('ribbon.fill')}
-              aria-label={t('ribbon.fill')}
-              value={state.element.fill || '#e2e8f0'}
-              onChange={(e) => patch({ fill: e.target.value })}
-              style={{ width: 28, height: 28, padding: 0, border: 'none', background: 'transparent', cursor: 'pointer' }}
-            />
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-            <span style={{ fontSize: 11, color: 'var(--folio-text-muted)' }}>{t('ribbon.outlineColor')}</span>
-            <input
-              type="color"
-              title={t('ribbon.outlineColor')}
-              aria-label={t('ribbon.outlineColor')}
-              value={state.element.borderColor || '#94a3b8'}
-              onChange={(e) => patch({ borderColor: e.target.value })}
-              style={{ width: 28, height: 28, padding: 0, border: 'none', background: 'transparent', cursor: 'pointer' }}
-            />
-          </div>
+          <OfficeColorPicker
+            title={t('ribbon.fill')}
+            value={state.element.fill || '#e2e8f0'}
+            icon={<Palette size={14} />}
+            allowNone
+            noneLabel={t('ribbon.noShading')}
+            testId="slide-shape-fill-picker"
+            onSelect={(color) => patch({ fill: color ?? 'transparent' })}
+          />
+          <OfficeColorPicker
+            title={t('ribbon.outlineColor')}
+            value={state.element.borderColor || '#94a3b8'}
+            icon={<Square size={14} />}
+            allowNone
+            noneLabel={t('ribbon.noShading')}
+            testId="slide-shape-outline-picker"
+            onSelect={(color) => patch({ borderColor: color ?? 'transparent' })}
+          />
         </RibbonGroup>
       )}
       {state?.element?.type === 'table' && (
@@ -458,17 +481,69 @@ export function SlideDesign({
         <RibbonButton title={t('ribbon.palettePaper')} label={t('ribbon.palettePaper')} icon={<Palette size={14} />} disabled={!api} onClick={() => commands?.current?.applyPalette?.('paper')} />
         <RibbonButton title={t('ribbon.paletteInk')} label={t('ribbon.paletteInk')} icon={<Palette size={14} />} disabled={!api} onClick={() => commands?.current?.applyPalette?.('ink')} />
         <RibbonButton title={t('ribbon.paletteTeal')} label={t('ribbon.paletteTeal')} icon={<Palette size={14} />} disabled={!api} onClick={() => commands?.current?.applyPalette?.('teal')} />
+        <RibbonButton
+          title={t('ribbon.slideMaster')}
+          label={t('ribbon.slideMaster')}
+          icon={<LayoutGrid size={14} />}
+          pressed={Boolean(state?.editingMaster)}
+          disabled={!api}
+          onClick={() => commands?.current?.toggleMasterView?.()}
+        />
       </RibbonGroup>
     </>,
+  );
+}
+
+export function SlideTransitions({
+  commands,
+  state,
+}: {
+  commands?: React.RefObject<SlideEditorHandle | null>;
+  state?: SlideCommandState;
+}) {
+  const api = commands?.current;
+  const currentType = state?.slideTransition?.type || 'none';
+  return commandRow(
+    <RibbonGroup label={t('ribbon.transitions')}>
+      <RibbonButton title={t('ribbon.transitionNone')} label={t('ribbon.transitionNone')} pressed={currentType === 'none'} disabled={!api} onClick={() => api?.setSlideTransition?.('none')} />
+      <RibbonButton title={t('ribbon.transitionFade')} label={t('ribbon.transitionFade')} icon={<Sparkles size={14} />} pressed={currentType === 'fade'} disabled={!api} onClick={() => api?.setSlideTransition?.('fade')} />
+      <RibbonButton title={t('ribbon.transitionPush')} label={t('ribbon.transitionPush')} icon={<ArrowRight size={14} />} pressed={currentType === 'push'} disabled={!api} onClick={() => api?.setSlideTransition?.('push')} />
+      <RibbonButton title={t('ribbon.transitionWipe')} label={t('ribbon.transitionWipe')} icon={<ArrowRight size={14} />} pressed={currentType === 'wipe'} disabled={!api} onClick={() => api?.setSlideTransition?.('wipe')} />
+      <RibbonButton title={t('ribbon.transitionSplit')} label={t('ribbon.transitionSplit')} icon={<Split size={14} />} pressed={currentType === 'split'} disabled={!api} onClick={() => api?.setSlideTransition?.('split')} />
+      <RibbonButton title={t('ribbon.applyToAll')} label={t('ribbon.applyToAll')} icon={<Presentation size={14} />} disabled={!api} onClick={() => api?.applyTransitionToAll?.(currentType)} />
+    </RibbonGroup>,
+  );
+}
+
+export function SlideAnimations({
+  commands,
+  state,
+}: {
+  commands?: React.RefObject<SlideEditorHandle | null>;
+  state?: SlideCommandState;
+}) {
+  const api = commands?.current;
+  const hasSelection = Boolean(state?.element);
+  const currentEffect = state?.slideAnimations?.find((a) => a.elementId === state?.element?.id)?.effect;
+  return commandRow(
+    <RibbonGroup label={t('ribbon.animations')}>
+      <RibbonButton title={t('ribbon.clearAnimation')} label={t('ribbon.clearAnimation')} icon={<Eraser size={14} />} pressed={!currentEffect} disabled={!api || !hasSelection} onClick={() => api?.clearElementAnimations?.()} />
+      <RibbonButton title={t('ribbon.animAppear')} label={t('ribbon.animAppear')} icon={<Sparkles size={14} />} pressed={currentEffect === 'appear'} disabled={!api || !hasSelection} onClick={() => api?.addElementAnimation?.('appear')} />
+      <RibbonButton title={t('ribbon.animFadeIn')} label={t('ribbon.animFadeIn')} icon={<Sparkles size={14} />} pressed={currentEffect === 'fadeIn'} disabled={!api || !hasSelection} onClick={() => api?.addElementAnimation?.('fadeIn')} />
+      <RibbonButton title={t('ribbon.animFlyIn')} label={t('ribbon.animFlyIn')} icon={<ArrowRight size={14} />} pressed={currentEffect === 'flyIn'} disabled={!api || !hasSelection} onClick={() => api?.addElementAnimation?.('flyIn')} />
+      <RibbonButton title={t('ribbon.animZoom')} label={t('ribbon.animZoom')} icon={<Plus size={14} />} pressed={currentEffect === 'zoom'} disabled={!api || !hasSelection} onClick={() => api?.addElementAnimation?.('zoom')} />
+    </RibbonGroup>,
   );
 }
 
 export function SlideShowTab({
   commands,
   onStartSlideshow,
+  onStartPresenter,
 }: {
   commands?: React.RefObject<SlideEditorHandle | null>;
   onStartSlideshow?: (mode: 'beginning' | 'current') => void;
+  onStartPresenter?: () => void;
 }) {
   const api = commands?.current;
   return commandRow(
@@ -488,6 +563,16 @@ export function SlideShowTab({
         disabled={!api}
         onClick={() => onStartSlideshow?.('current')}
       />
+      {onStartPresenter && (
+        <RibbonButton
+          large
+          title={t('ribbon.presenterView')}
+          label={t('ribbon.presenterView')}
+          icon={<Monitor size={22} />}
+          disabled={!api}
+          onClick={onStartPresenter}
+        />
+      )}
     </RibbonGroup>,
   );
 }
@@ -500,13 +585,12 @@ export function SlideInsert({ commands }: { commands?: React.RefObject<SlideEdit
         <RibbonButton large title={t('ribbon.textBox')} label={t('ribbon.textBox')} icon={<Type size={22} />} disabled={!ready} onClick={() => commands?.current?.addText()} />
       </RibbonGroup>
       <RibbonGroup label={t('ribbon.tables')}>
-        <RibbonButton
-          large
+        <TableGridPicker
           title={t('ribbon.tableHint')}
           label={t('ribbon.table')}
           icon={<TableIcon size={22} />}
           disabled={!ready}
-          onClick={() => commands?.current?.addTable()}
+          onInsert={(rows, cols) => commands?.current?.addTable(rows, cols)}
         />
       </RibbonGroup>
       <RibbonGroup label={t('ribbon.illustrations')}>
@@ -516,6 +600,10 @@ export function SlideInsert({ commands }: { commands?: React.RefObject<SlideEdit
         <RibbonButton title={t('ribbon.rounded')} label={t('ribbon.rounded')} icon={<Square size={16} />} disabled={!ready} onClick={() => commands?.current?.addShape('roundRect')} />
         <RibbonButton title={t('ribbon.oval')} label={t('ribbon.oval')} icon={<Circle size={16} />} disabled={!ready} onClick={() => commands?.current?.addShape('ellipse')} />
         <RibbonButton title={t('ribbon.triangle')} label={t('ribbon.triangle')} icon={<Triangle size={16} />} disabled={!ready} onClick={() => commands?.current?.addShape('triangle')} />
+        <RibbonButton title={t('ribbon.diamondShape')} label={t('ribbon.diamondShape')} icon={<Diamond size={16} />} disabled={!ready} onClick={() => commands?.current?.addShape('diamond')} />
+        <RibbonButton title={t('ribbon.arrowShape')} label={t('ribbon.arrowShape')} icon={<ArrowRight size={16} />} disabled={!ready} onClick={() => commands?.current?.addShape('arrow')} />
+        <RibbonButton title={t('ribbon.starShape')} label={t('ribbon.starShape')} icon={<Star size={16} />} disabled={!ready} onClick={() => commands?.current?.addShape('star')} />
+        <RibbonButton title={t('ribbon.calloutShape')} label={t('ribbon.calloutShape')} icon={<MessageSquare size={16} />} disabled={!ready} onClick={() => commands?.current?.addShape('callout')} />
         <RibbonButton title={t('ribbon.line')} label={t('ribbon.line')} icon={<Minus size={16} />} disabled={!ready} onClick={() => commands?.current?.addShape('line')} />
       </RibbonGroup>
     </>,
@@ -541,6 +629,14 @@ export function SlideView({
           pressed={state?.viewMode === 'sorter'}
           disabled={!api}
           onClick={() => commands?.current?.toggleViewMode?.()}
+        />
+        <RibbonButton
+          title={t('ribbon.slideMaster')}
+          label={t('ribbon.slideMaster')}
+          icon={<LayoutGrid size={14} />}
+          pressed={Boolean(state?.editingMaster)}
+          disabled={!api}
+          onClick={() => commands?.current?.toggleMasterView?.()}
         />
         <RibbonButton
           title={t('ribbon.snapToGrid')}

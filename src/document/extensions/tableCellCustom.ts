@@ -26,6 +26,17 @@ export const FolioTableCell = TableCell.extend({
           };
         },
       },
+      borderColor: {
+        default: null,
+        parseHTML: (element) => element.getAttribute('data-border-color') || null,
+        renderHTML: (attributes) => {
+          if (!attributes.borderColor) return {};
+          return {
+            'data-border-color': attributes.borderColor,
+            style: `border-color: ${attributes.borderColor}`,
+          };
+        },
+      },
     };
   },
 });
@@ -52,6 +63,17 @@ export const FolioTableHeader = TableHeader.extend({
           if (!attributes.verticalAlign) return {};
           return {
             style: `vertical-align: ${attributes.verticalAlign}`,
+          };
+        },
+      },
+      borderColor: {
+        default: null,
+        parseHTML: (element) => element.getAttribute('data-border-color') || null,
+        renderHTML: (attributes) => {
+          if (!attributes.borderColor) return {};
+          return {
+            'data-border-color': attributes.borderColor,
+            style: `border-color: ${attributes.borderColor}`,
           };
         },
       },

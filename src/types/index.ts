@@ -41,12 +41,32 @@ export interface ImportReport {
   skippedFeatures: string[];
 }
 
+export interface FileMetadata {
+  title?: string;
+  author?: string;
+  subject?: string;
+  keywords?: string;
+}
+
+export interface VersionSnapshot {
+  id: string;
+  fileKey: string;
+  fileName: string;
+  kind: DocumentKind;
+  format: SupportedFormat;
+  savedAt: number;
+  author: string;
+  summary: string;
+  content: any;
+}
+
 export interface RecentItem {
   id: string;
   name: string;
   kind: DocumentKind;
   format: SupportedFormat;
   lastOpened: number;
+  pinned?: boolean;
   handle?: FileSystemFileHandle;
   path?: string;
 }
@@ -65,17 +85,78 @@ export interface DraftItem {
   requiresSaveCopy?: boolean;
 }
 
+export type SlideShapeKind =
+  | 'rect'
+  | 'roundRect'
+  | 'ellipse'
+  | 'triangle'
+  | 'line'
+  | 'arrow'
+  | 'star'
+  | 'callout'
+  | 'diamond';
+
+export interface SlideTextRun {
+  text: string;
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+  fontSize?: number;
+  fontFamily?: string;
+  color?: string;
+}
+
+export interface SlideParagraph {
+  runs: SlideTextRun[];
+  align?: 'left' | 'center' | 'right';
+  bullet?: 'none' | 'disc' | 'number';
+}
+
+export interface SlideTableCell {
+  text: string;
+  fill?: string;
+  color?: string;
+  bold?: boolean;
+  align?: 'left' | 'center' | 'right';
+}
+
+export type SlideTransitionKind = 'none' | 'fade' | 'push' | 'wipe' | 'split';
+
+export type SlideAnimationEffect = 'appear' | 'fadeIn' | 'flyIn' | 'zoom';
+
+export interface SlideAnimationItem {
+  id: string;
+  elementId: string;
+  effect: SlideAnimationEffect;
+  order: number;
+  trigger: 'onClick' | 'withPrevious';
+}
+
+export interface SlideMaster {
+  id: string;
+  name: string;
+  background?: string;
+  accentColor?: string;
+  footerText?: string;
+  showSlideNumber?: boolean;
+}
+
 // Slide model
 export interface SlideElement {
   id: string;
   type: 'text' | 'image' | 'rect' | 'video' | 'table';
-  shape?: 'rect' | 'roundRect' | 'ellipse' | 'triangle' | 'line';
+  shape?: SlideShapeKind;
   x: number; // percentage or pt (0-100% or px)
   y: number;
   width: number;
   height: number;
+  rotation?: number; // degrees
+  opacity?: number; // 0..1
+  shadow?: boolean;
+  groupId?: string;
   // text properties
   text?: string;
+  paragraphs?: SlideParagraph[];
   fontSize?: number;
   fontFamily?: string;
   color?: string;
@@ -91,6 +172,7 @@ export interface SlideElement {
   borderWidth?: number;
   // table properties
   rows?: string[][];
+  tableCells?: SlideTableCell[][];
 }
 
 export interface Slide {
@@ -99,12 +181,20 @@ export interface Slide {
   background?: string;
   elements: SlideElement[];
   notes?: string;
+  transition?: {
+    type: SlideTransitionKind;
+    durationMs?: number;
+  };
+  animations?: SlideAnimationItem[];
+  masterId?: string;
 }
 
 export interface PresentationModel {
   title: string;
   slides: Slide[];
   slideSize?: '16:9' | '16:10' | '4:3';
+  masters?: SlideMaster[];
+  schemaVersion?: number;
 }
 
 export interface EditorState {
@@ -124,6 +214,7 @@ export interface EditorState {
   importReport?: ImportReport | null;
   requiresSaveCopy?: boolean;
   historyEpoch?: number;
+  metadata?: FileMetadata;
   // Payload for document, spreadsheet, presentation, pdf, or image
   documentContent?: JSONContent; // Tiptap JSON
   spreadsheetData?: any[]; // FortuneSheet sheets

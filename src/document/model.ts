@@ -6,8 +6,11 @@ import { Subscript } from '@tiptap/extension-subscript';
 import { Table } from '@tiptap/extension-table';
 import { TableRow } from '@tiptap/extension-table-row';
 import { FolioTableCell, FolioTableHeader } from './extensions/tableCellCustom';
-import { Image } from '@tiptap/extension-image';
+import { FolioImage } from './extensions/folioImage';
 import { ClipboardImage } from './extensions/clipboardImage';
+import { CommentMark, ReviewExtension, TrackDeletion, TrackInsertion } from './extensions/review';
+import { SectionBreak } from './extensions/sectionBreak';
+import { EquationNode } from './extensions/equation';
 import { Link } from '@tiptap/extension-link';
 import { TextStyle } from '@tiptap/extension-text-style';
 import { Color } from '@tiptap/extension-color';
@@ -38,6 +41,8 @@ export const defaultDocumentModel: DocumentModel = {
     pageSetup: { ...DEFAULT_PAGE_SETUP },
     chrome: { ...createEmptyChrome() },
     footnotes: [],
+    comments: [],
+    tabStopsMm: [],
   },
   content: [{ type: 'paragraph' }],
 };
@@ -59,11 +64,17 @@ export const documentExtensions: AnyExtension[] = [
   TableRow,
   FolioTableHeader,
   FolioTableCell,
-  Image.configure({
+  FolioImage.configure({
     inline: true,
     allowBase64: true,
   }),
   ClipboardImage,
+  CommentMark,
+  TrackInsertion,
+  TrackDeletion,
+  ReviewExtension,
+  SectionBreak,
+  EquationNode,
   Link.configure({
     openOnClick: false,
     HTMLAttributes: {

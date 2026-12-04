@@ -12,6 +12,7 @@ import {
   getAuthorPlace,
 } from './about';
 import { readThemePreference, setThemePreference, THEME_CHANGE_EVENT, type ThemePreference } from './theme';
+import { getLocalAuthorName, setLocalAuthorName } from './author';
 import { FontSettings } from '../fonts/FontSettings';
 
 interface SettingsDialogProps {
@@ -24,6 +25,7 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({ onClose }) => {
   const isUkrainian = currentLang.toLowerCase().startsWith('uk');
   const place = getAuthorPlace(currentLang);
   const [theme, setTheme] = useState<ThemePreference>(() => readThemePreference());
+  const [authorName, setAuthorName] = useState<string>(() => getLocalAuthorName());
 
   useEffect(() => {
     const sync = () => setTheme(readThemePreference());
@@ -276,6 +278,45 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({ onClose }) => {
                   </button>
                 ))}
               </div>
+            </div>
+
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 12,
+                padding: '10px 14px',
+                backgroundColor: 'var(--folio-bg)',
+                borderRadius: 'var(--folio-radius-md)',
+                border: '1px solid var(--folio-border-light)',
+              }}
+            >
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                <span style={{ fontSize: '13px', fontWeight: 600, color: 'var(--folio-ink)' }}>
+                  {t('settings.authorName')}
+                </span>
+                <span style={{ fontSize: '11px', color: 'var(--folio-ink-muted)' }}>
+                  {t('settings.authorHint')}
+                </span>
+              </div>
+              <input
+                type="text"
+                data-testid="settings-author-input"
+                aria-label={t('settings.authorName')}
+                value={authorName}
+                onChange={(e) => setAuthorName(e.target.value)}
+                onBlur={() => setAuthorName(setLocalAuthorName(authorName))}
+                style={{
+                  width: 170,
+                  padding: '5px 8px',
+                  borderRadius: 4,
+                  border: '1px solid var(--folio-border)',
+                  background: 'var(--folio-panel)',
+                  color: 'var(--folio-ink)',
+                  fontSize: 12,
+                }}
+              />
             </div>
           </section>
 
