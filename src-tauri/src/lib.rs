@@ -139,7 +139,8 @@ mod path_grant_tests {
 
     #[test]
     fn ocr_rejects_empty_bytes() {
-        assert!(folio_ocr_image_bytes(vec![]).is_err());
+        let res = tauri::async_runtime::block_on(folio_ocr_image_bytes(vec![]));
+        assert!(res.is_err());
     }
 }
 

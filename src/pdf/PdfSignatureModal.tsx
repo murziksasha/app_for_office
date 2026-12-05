@@ -152,7 +152,9 @@ export const PdfFormsModal: React.FC<{
   onClose: () => void;
   onSaveValues: (values: Record<string, string | boolean>) => void;
 }> = ({ open, fields, onClose, onSaveValues }) => {
-  const [values, setValues] = useState<Record<string, string | boolean>>({});
+  const [values, setValues] = useState<Record<string, string | boolean>>(() =>
+    Object.fromEntries(fields.map((f) => [f.name, f.value]))
+  );
 
   useEffect(() => {
     const initial: Record<string, string | boolean> = {};
@@ -174,12 +176,12 @@ export const PdfFormsModal: React.FC<{
               {f.kind === 'checkbox' ? (
                 <input
                   type="checkbox"
-                  checked={Boolean(values[f.name])}
+                  checked={Boolean(values[f.name] ?? f.value)}
                   onChange={(e) => setValues((v) => ({ ...v, [f.name]: e.target.checked }))}
                 />
               ) : f.kind === 'dropdown' ? (
                 <select
-                  value={String(values[f.name] || '')}
+                  value={String(values[f.name] ?? f.value ?? '')}
                   onChange={(e) => setValues((v) => ({ ...v, [f.name]: e.target.value }))}
                   style={{ padding: 5, borderRadius: 4, border: '1px solid var(--folio-border)' }}
                 >
@@ -190,7 +192,7 @@ export const PdfFormsModal: React.FC<{
               ) : (
                 <input
                   type="text"
-                  value={String(values[f.name] || '')}
+                  value={String(values[f.name] ?? f.value ?? '')}
                   onChange={(e) => setValues((v) => ({ ...v, [f.name]: e.target.value }))}
                   style={{ padding: 5, borderRadius: 4, border: '1px solid var(--folio-border)' }}
                 />

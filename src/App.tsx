@@ -137,8 +137,8 @@ export const App: React.FC = () => {
   const [docPageInfo, setDocPageInfo] = useState<{ page: number; totalPages: number } | undefined>();
   const [sheetStats, setSheetStats] = useState<SheetSelectionStats | null>(null);
   const [slideshowState, setSlideshowState] = useState<{ active: boolean; mode: 'beginning' | 'current'; channelId?: string } | null>(null);
-  const [presenterOpen, setPresenterOpen] = useState<{ channelId: string; slides: any[]; masters?: any[]; slideSize?: '16:9' | '16:10' | '4:3'; initialIndex: number } | null>(null);
-  const [presenterAuxPayload, setPresenterAuxPayload] = useState<{ channelId: string; slides: any[]; masters?: any[]; slideSize?: '16:9' | '16:10' | '4:3'; initialIndex: number } | null>(null);
+  const [presenterOpen, setPresenterOpen] = useState<{ channelId: string; title: string; slides: any[]; masters?: any[]; slideSize?: '16:9' | '16:10' | '4:3'; initialIndex: number } | null>(null);
+  const [presenterAuxPayload, setPresenterAuxPayload] = useState<{ channelId: string; title: string; slides: any[]; masters?: any[]; slideSize?: '16:9' | '16:10' | '4:3'; initialIndex: number } | null>(null);
   const isPresenterWindow = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('mode') === 'presenter';
   const [showOutline, setShowOutline] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
@@ -1394,6 +1394,7 @@ export const App: React.FC = () => {
     if (!pres) return;
     const payload = {
       channelId,
+      title: pres.title || 'Presentation',
       slides: pres.slides || [],
       masters: pres.masters,
       slideSize: pres.slideSize || '16:9',
@@ -1417,11 +1418,15 @@ export const App: React.FC = () => {
         {presenterAuxPayload ? (
           <React.Suspense fallback={null}>
             <PresenterView
-              slides={presenterAuxPayload.slides}
-              masters={presenterAuxPayload.masters}
-              slideSize={presenterAuxPayload.slideSize}
+              presentation={{
+                title: presenterAuxPayload.title || 'Presentation',
+                slides: presenterAuxPayload.slides,
+                masters: presenterAuxPayload.masters,
+                slideSize: presenterAuxPayload.slideSize,
+              }}
               initialIndex={presenterAuxPayload.initialIndex}
-              channelId={presenterAuxPayload.channelId}
+              syncChannel={presenterAuxPayload.channelId}
+              standaloneWindow
               onExit={() => window.close()}
             />
           </React.Suspense>
@@ -1825,11 +1830,14 @@ export const App: React.FC = () => {
       )}
       {presenterOpen && (
         <React.Suspense fallback={null}><PresenterView
-          slides={presenterOpen.slides}
-          masters={presenterOpen.masters}
-          slideSize={presenterOpen.slideSize}
+          presentation={{
+            title: presenterOpen.title || 'Presentation',
+            slides: presenterOpen.slides,
+            masters: presenterOpen.masters,
+            slideSize: presenterOpen.slideSize,
+          }}
           initialIndex={presenterOpen.initialIndex}
-          channelId={presenterOpen.channelId}
+          syncChannel={presenterOpen.channelId}
           onExit={() => setPresenterOpen(null)}
         /></React.Suspense>
       )}
