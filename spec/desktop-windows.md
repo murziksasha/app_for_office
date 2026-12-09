@@ -66,3 +66,22 @@ The editors and the file rules should not fork just because the window is a brow
 
 ### The Check
 `e2e/smoke.spec.ts` runs against the Vite app and exercises tabs, the three-button close, and Ctrl+S download for a new document.
+
+---
+
+## 5. Portable Copy
+
+### The Rule
+A folder that contains `portable.txt` beside the executable is a portable copy.
+
+- Fonts and trusted paths are stored in `data` next to the executable. Drafts, recents, language, and theme stay in `data/webview`.
+- That copy uses the instance id `app.folio.portable`, so it does not focus an installed Folio window.
+- The portable folder does not register file associations. Associations stay on the NSIS installer.
+- The installed app, with no `portable.txt`, keeps using the per-user app data folder and `app.folio.local`.
+- WebView2 stays the system runtime. The portable folder does not download it.
+
+### The Reason
+The same editors should travel with the folder. An installed copy and a USB copy must not share one window or one profile.
+
+### The Check
+`resolve_data_dir` in `src-tauri/src/lib.rs` is covered by `portable_tests`. `npm run desktop:portable` writes `portable.txt` and `Folio.exe` into `src-tauri/target/release/bundle/portable/`.

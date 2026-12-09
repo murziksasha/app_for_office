@@ -61,6 +61,11 @@ export const StartScreen: React.FC<StartScreenProps> = ({
     setRecentFiles([]);
   };
 
+  const handleDragEnter = (e: React.DragEvent) => {
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+  };
+
   const handleDragOver = (e: React.DragEvent) => {
     e.preventDefault();
     if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
@@ -116,6 +121,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
   return (
     <div
       {...{ [DROP_TARGET_ATTR]: '' }}
+      onDragEnter={handleDragEnter}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}

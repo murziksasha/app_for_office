@@ -1,1 +1,1 @@
-{}
+{"default":{"identifier":"default","description":"The main window listens for dropped files, sets its title, and closes after the save prompt.","local":true,"windows":["main"],"permissions":["core:event:allow-listen","core:event:allow-unlisten","core:window:allow-set-title","core:window:allow-destroy"]}}

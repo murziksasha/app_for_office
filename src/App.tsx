@@ -148,6 +148,7 @@ export const App: React.FC = () => {
   const lastFileIdRef = useRef<string | null>(null);
   const choiceRef = useRef<((value: string | null) => void) | null>(null);
   const busyRef = useRef(false);
+  const lastDropRef = useRef({ key: '', at: 0 });
   const actionsRef = useRef({
     confirmClose: async () => true,
     openPaths: async (_paths: string[]) => {},
@@ -746,6 +747,10 @@ export const App: React.FC = () => {
 
   const openPicked = async (files: PlatformFileResult[], held = false) => {
     if (!files.length) return;
+    const key = files.map((file) => file.name).join('\0');
+    const now = Date.now();
+    if (key && key === lastDropRef.current.key && now - lastDropRef.current.at < 1000) return;
+    lastDropRef.current = { key, at: now };
     await runOpen(await filesToIncoming(files), held);
   };
 
@@ -883,18 +888,6 @@ export const App: React.FC = () => {
     i18n.on('languageChanged', bump);
     return () => {
       i18n.off('languageChanged', bump);
-    };
-  }, []);
-
-  useEffect(() => {
-    const blockNavigate = (event: DragEvent) => {
-      event.preventDefault();
-    };
-    window.addEventListener('dragover', blockNavigate);
-    window.addEventListener('drop', blockNavigate);
-    return () => {
-      window.removeEventListener('dragover', blockNavigate);
-      window.removeEventListener('drop', blockNavigate);
     };
   }, []);
 

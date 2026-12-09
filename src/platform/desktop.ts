@@ -1,6 +1,7 @@
 import { FormatFilter, PathStatus, PlatformAdapter, PlatformFileResult, PlatformSaveResult, SaveTarget } from './types';
 import { FORMAT_MIME_TYPES } from './browser';
-import { dropHitsTarget, emitHomeDrag, measureHomeDropTarget } from '../shell/dropTarget';
+import { emitHomeDrag, homeSurfaceAcceptsDrop, measureHomeDropTarget } from '../shell/dropTarget';
+import { t } from '../i18n/instance';
 
 interface RustFilePayload {
   path: string;
@@ -190,35 +191,60 @@ export class DesktopPlatformAdapter implements PlatformAdapter {
   }
 
   setupFileDropHandler(onFiles: (files: PlatformFileResult[]) => void): () => void {
-    let unlisten: (() => void) | undefined;
+    let unlistenWeb: (() => void) | undefined;
+    let unlistenFolio: (() => void) | undefined;
+    let lastKey = '';
+    let lastAt = 0;
+    const take = async (phase: string, paths: string[]) => {
+      if (phase === 'leave') {
+        emitHomeDrag(false);
+        return;
+      }
+      const home = homeSurfaceAcceptsDrop(measureHomeDropTarget());
+      if (phase === 'enter' || phase === 'over') {
+        emitHomeDrag(home);
+        return;
+      }
+      emitHomeDrag(false);
+      if (phase !== 'drop' || !home || !paths.length) return;
+      const key = paths.join('\0');
+      const now = Date.now();
+      if (key === lastKey && now - lastAt < 1000) return;
+      lastKey = key;
+      lastAt = now;
+      const loaded: PlatformFileResult[] = [];
+      const failures: string[] = [];
+      for (const targetPath of paths) {
+        try {
+          await this.allowPath(targetPath);
+          loaded.push(await this.readFile(targetPath));
+        } catch (err) {
+          const name = targetPath.split(/[\\/]/).pop() || targetPath;
+          const message = err instanceof Error && err.message ? err.message : t('dialog.couldNotOpen');
+          failures.push(`${name}: ${message}`);
+        }
+      }
+      if (loaded.length) onFiles(loaded);
+      if (failures.length) {
+        try {
+          await this.choose(t('dialog.cannotOpen'), failures.join('\n'), ['OK']);
+        } catch (err) {
+          console.error('Failed to read dropped file in desktop:', err);
+        }
+      }
+    };
     (async () => {
       try {
+        const { listen } = await import('@tauri-apps/api/event');
+        unlistenFolio = await listen<{ phase?: string; paths?: string[] }>('folio://file-drop', (event) => {
+          const phase = event.payload?.phase || '';
+          const paths = event.payload?.paths || [];
+          void take(phase, paths);
+        });
         const { getCurrentWebview } = await import('@tauri-apps/api/webview');
-        const webview = getCurrentWebview();
-        unlisten = await webview.onDragDropEvent(async (event) => {
-          if (event.payload.type === 'leave') {
-            emitHomeDrag(false);
-            return;
-          }
-          const box = measureHomeDropTarget();
-          const ratio = typeof window !== 'undefined' ? window.devicePixelRatio : 1;
-          const hit = dropHitsTarget(event.payload.position, box, ratio);
-          if (event.payload.type === 'enter' || event.payload.type === 'over') {
-            emitHomeDrag(hit);
-            return;
-          }
-          emitHomeDrag(false);
-          if (event.payload.type !== 'drop' || !event.payload.paths?.length || !hit) return;
-          const loaded: PlatformFileResult[] = [];
-          for (const targetPath of event.payload.paths) {
-            try {
-              await this.allowPath(targetPath);
-              loaded.push(await this.readFile(targetPath));
-            } catch (err) {
-              console.error('Failed to read dropped file in desktop:', err);
-            }
-          }
-          if (loaded.length) onFiles(loaded);
+        unlistenWeb = await getCurrentWebview().onDragDropEvent((event) => {
+          const paths = 'paths' in event.payload ? event.payload.paths : [];
+          void take(event.payload.type, paths || []);
         });
       } catch (err) {
         console.warn('Could not register Tauri file drop listener:', err);
@@ -226,7 +252,8 @@ export class DesktopPlatformAdapter implements PlatformAdapter {
     })();
 
     return () => {
-      if (unlisten) unlisten();
+      if (unlistenWeb) void unlistenWeb();
+      if (unlistenFolio) void unlistenFolio();
     };
   }
 

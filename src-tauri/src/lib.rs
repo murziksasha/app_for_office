@@ -4,6 +4,49 @@ use std::sync::Mutex;
 use tauri::{Emitter, Manager};
 use tauri_plugin_single_instance::init as single_instance_init;
 
+#[cfg(windows)]
+mod win_drop;
+
+const PORTABLE_MARKER: &str = "portable.txt";
+const PORTABLE_IDENTIFIER: &str = "app.folio.portable";
+
+#[derive(Debug)]
+struct FolioSetupError(String);
+
+impl std::fmt::Display for FolioSetupError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for FolioSetupError {}
+
+fn exe_directory() -> Option<PathBuf> {
+    std::env::current_exe()
+        .ok()
+        .and_then(|path| path.parent().map(|dir| dir.to_path_buf()))
+}
+
+fn portable_marker_present(dir: &Path) -> bool {
+    dir.join(PORTABLE_MARKER).is_file()
+}
+
+/// Installed Folio uses the per-user app data folder. A folder with `portable.txt` beside the
+/// executable uses `data` in that same folder, so the copy can move to another machine.
+fn resolve_data_dir(exe_directory: Option<&Path>, installed: PathBuf) -> PathBuf {
+    if let Some(dir) = exe_directory {
+        if portable_marker_present(dir) {
+            return dir.join("data");
+        }
+    }
+    installed
+}
+
+fn folio_data_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    let installed = app.path().app_data_dir().map_err(|err| err.to_string())?;
+    Ok(resolve_data_dir(exe_directory().as_deref(), installed))
+}
+
 #[derive(Default)]
 pub struct AppState {
     allowed_paths: Mutex<HashSet<PathBuf>>,
@@ -20,12 +63,12 @@ pub struct PathStatus {
 }
 
 impl AppState {
-    fn trust_path<P: AsRef<Path>>(&self, app: &tauri::AppHandle, path: P) {
+    pub(crate) fn trust_path<P: AsRef<Path>>(&self, app: &tauri::AppHandle, path: P) {
         let path = path.as_ref().to_path_buf();
         self.allow_path(&path);
         let mut trusted = self.trusted_paths.lock().unwrap();
         trusted.insert(path);
-        if let Ok(root) = app.path().app_data_dir() {
+        if let Ok(root) = folio_data_dir(app) {
             let _ = std::fs::create_dir_all(&root);
             let paths: Vec<String> = trusted.iter().map(|p| p.to_string_lossy().to_string()).collect();
             if let Ok(bytes) = serde_json::to_vec(&paths) {
@@ -369,11 +412,7 @@ struct FontFilePayload {
 }
 
 fn font_root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-    let dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|err| err.to_string())?
-        .join("fonts");
+    let dir = folio_data_dir(app)?.join("fonts");
     std::fs::create_dir_all(dir.join("files")).map_err(|err| err.to_string())?;
     Ok(dir)
 }
@@ -510,10 +549,38 @@ pub fn run() {
     }
     *app_state.launch_paths.lock().unwrap() = launch_paths;
 
+    let mut context = tauri::generate_context!();
+    let portable = exe_directory()
+        .as_deref()
+        .map(portable_marker_present)
+        .unwrap_or(false);
+    if portable {
+        context.config_mut().identifier = PORTABLE_IDENTIFIER.to_string();
+        for window in &mut context.config_mut().app.windows {
+            window.create = false;
+        }
+    }
+
     tauri::Builder::default()
         .manage(app_state)
         .setup(|app| {
-            if let Ok(root) = app.path().app_data_dir() {
+            if app.config().identifier == PORTABLE_IDENTIFIER {
+                let config = app
+                    .config()
+                    .app
+                    .windows
+                    .first()
+                    .cloned()
+                    .ok_or_else(|| FolioSetupError("Folio has no window configuration.".to_string()))?;
+                let webview_data = folio_data_dir(app.handle())
+                    .map_err(FolioSetupError)?
+                    .join("webview");
+                std::fs::create_dir_all(&webview_data)?;
+                tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?
+                    .data_directory(webview_data)
+                    .build()?;
+            }
+            if let Ok(root) = folio_data_dir(app.handle()) {
                 if let Ok(bytes) = std::fs::read(root.join("trusted_paths.json")) {
                     if let Ok(paths) = serde_json::from_slice::<Vec<String>>(&bytes) {
                         let state = app.state::<AppState>();
@@ -527,6 +594,8 @@ pub fn run() {
             for path in launches {
                 state.trust_path(app.handle(), path);
             }
+            #[cfg(windows)]
+            win_drop::install(app.handle());
             Ok(())
         })
         .plugin(single_instance_init(|app, argv, _cwd| {
@@ -571,7 +640,31 @@ pub fn run() {
             folio_choose,
             folio_user_region
         ])
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("error while running folio tauri application");
+}
+
+#[cfg(test)]
+mod portable_tests {
+    use super::*;
+
+    #[test]
+    fn installed_copy_keeps_the_user_data_folder() {
+        let installed = PathBuf::from("C:/Users/installed/AppData/folio");
+        let exe = PathBuf::from("C:/Program Files/Folio");
+        assert_eq!(resolve_data_dir(Some(&exe), installed.clone()), installed);
+        assert_eq!(resolve_data_dir(None, installed.clone()), installed);
+    }
+
+    #[test]
+    fn portable_marker_keeps_data_beside_the_executable() {
+        let root = std::env::temp_dir().join(format!("folio-portable-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join(PORTABLE_MARKER), b"Folio portable\n").unwrap();
+        let installed = PathBuf::from("C:/Users/installed/AppData/folio");
+        assert_eq!(resolve_data_dir(Some(&root), installed), root.join("data"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
 

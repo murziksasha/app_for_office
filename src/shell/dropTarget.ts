@@ -53,6 +53,11 @@ export function measureHomeDropTarget(doc: Document = document): DropBox | null 
   return clientBoxFromElement(doc.querySelector(`[${DROP_TARGET_ATTR}]`));
 }
 
+/** Home is the visible surface when its drop target is on screen. A file tab hides it. */
+export function homeSurfaceAcceptsDrop(box: DropBox | null | undefined): boolean {
+  return Boolean(box?.shown);
+}
+
 export function emitHomeDrag(active: boolean) {
   if (typeof window === 'undefined') return;
   window.dispatchEvent(new CustomEvent(HOME_DRAG_EVENT, { detail: { active } }));

@@ -130,3 +130,16 @@ In Chromium-based browsers (Chrome, Edge), Folio uses the **File System Access A
    npm run build
    ```
 
+6. **Windows installer and portable folder**:
+   ```bash
+   npm run desktop:build
+   ```
+   The installer is `src-tauri/target/release/bundle/nsis/Folio_*_x64-setup.exe`. It can run in English or Ukrainian and registers file associations.
+
+   ```bash
+   npm run desktop:portable
+   ```
+   This builds the same app, then writes a zip at `src-tauri/target/release/bundle/portable/`. Unzip it and run `Folio.exe`. Keep `portable.txt` beside that file. Fonts, drafts, and recent files stay in the `data` folder next to it, so the folder can move to another PC. It does not register file associations and does not focus an installed Folio window. Windows 11 already includes the WebView2 runtime. A PC without that runtime needs it installed first. Folio does not download it.
+
+   Signing uses your own Authenticode certificate. Set `FOLIO_SIGN_THUMBPRINT` and run `scripts/sign-desktop.ps1` after the build. The script timestamps the signature. Folio itself makes no network request.
+

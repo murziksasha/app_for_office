@@ -27,7 +27,14 @@ interface PrintViewProps {
   onDone: () => void;
 }
 
-function sheetCells(sheet: FortuneSheetData): string[][] {
+interface PrintCell {
+  text: string;
+  bg?: string;
+  color?: string;
+  bold: boolean;
+}
+
+function sheetCells(sheet: FortuneSheetData): PrintCell[][] {
   const rows = sheet.data || [];
   let maxRow = 0;
   let maxCol = 0;
@@ -40,16 +47,21 @@ function sheetCells(sheet: FortuneSheetData): string[][] {
       }
     });
   });
-  const grid: string[][] = [];
+  const grid: PrintCell[][] = [];
   for (let r = 0; r <= maxRow; r++) {
-    const line: string[] = [];
+    const line: PrintCell[] = [];
     for (let c = 0; c <= maxCol; c++) {
       const cell = rows[r]?.[c];
-      line.push(cell?.m ?? (cell?.v != null ? String(cell.v) : ''));
+      line.push({
+        text: cell?.m ?? (cell?.v != null ? String(cell.v) : ''),
+        bg: typeof cell?.bg === 'string' && cell.bg.trim() ? cell.bg : undefined,
+        color: typeof cell?.fc === 'string' && cell.fc.trim() ? cell.fc : undefined,
+        bold: cell?.bl === 1,
+      });
     }
     grid.push(line);
   }
-  return grid.length ? grid : [['']];
+  return grid.length ? grid : [[{ text: '', bold: false }]];
 }
 
 function SlidePage({ slide, slideSize }: { slide: Slide; slideSize?: '16:9' | '16:10' | '4:3' }) {
@@ -581,9 +593,11 @@ export const PrintView: React.FC<PrintViewProps> = ({ tab, scope, slideIndex, pd
                             fontSize: '12px',
                             fontWeight: 700,
                             textAlign: 'left',
+                            background: cell.bg,
+                            color: cell.color,
                           }}
                         >
-                          {cell}
+                          {cell.text}
                         </th>
                       ))}
                     </tr>
@@ -600,9 +614,12 @@ export const PrintView: React.FC<PrintViewProps> = ({ tab, scope, slideIndex, pd
                           border: setup.gridlines ? '1px solid #ccc' : 'none',
                           padding: '4px 6px',
                           fontSize: '12px',
+                          fontWeight: cell.bold ? 700 : 400,
+                          background: cell.bg,
+                          color: cell.color,
                         }}
                       >
-                        {cell}
+                        {cell.text}
                       </td>
                     ))}
                   </tr>

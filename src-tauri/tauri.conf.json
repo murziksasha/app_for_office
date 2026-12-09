@@ -40,8 +40,8 @@
         "type": "downloadBootstrapper"
       },
       "nsis": {
-        "languages": ["English"],
-        "displayLanguageSelector": false
+        "languages": ["English", "Ukrainian"],
+        "displayLanguageSelector": true
       }
     },
     "fileAssociations": [

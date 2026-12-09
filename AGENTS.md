@@ -58,7 +58,7 @@ To add a format: sniff it in `detect.ts`, import into the in-app model, export f
 
 ## Commands
 
-`npm run dev` (port 5188) · `npm test` · `npm run test:e2e` · `npm run build` · `npm run desktop` · `npm run desktop:build` (NSIS under `src-tauri/target/release/bundle/nsis/`). The `@` alias maps to `src/`.
+`npm run dev` (port 5188) · `npm test` · `npm run test:e2e` · `npm run build` · `npm run desktop` · `npm run desktop:build` (NSIS under `src-tauri/target/release/bundle/nsis/`) · `npm run desktop:portable` (zip under `src-tauri/target/release/bundle/portable/`). A folder with `portable.txt` beside the executable stores fonts, trusted paths, and the WebView profile in `data` next to that executable and uses instance id `app.folio.portable`. The `@` alias maps to `src/`.
 
 ## Out of scope
 
