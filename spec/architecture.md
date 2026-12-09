@@ -28,7 +28,7 @@ Folio is organized into four strictly segregated architectural tiers:
 ```
 
 1. **Shell Tier**: Manages UI chrome, file switching, autosave draft timeouts, modal dialogs, and window state.
-2. **Platform Tier**: Encapsulates all interactions with the operating system or browser host (`pickFile`, `saveFile`, `readFile`, `setWindowTitle`, `setupCloseGuard`).
+2. **Platform Tier**: Encapsulates all interactions with the operating system or browser host (`pickFile`, `saveFile`, `readFile`, `setWindowTitle`, `setupCloseGuard`, `setupFileDropHandler`). Editors do not register a drop target.
 3. **Editor Tier**: Provides interactive canvas rendering for documents (Tiptap ProseMirror), spreadsheets (FortuneSheet), presentations (slide thumbnail grid and element inspector), and PDFs (PDF.js).
 4. **Adapters Tier**: Implements format parsing and serialization, converting between raw disk/network bytes and structured in-app models.
 

@@ -53,14 +53,14 @@ On desktop, file reading and writing occurs exclusively through Rust commands in
 - Paths are added to the allow-list ONLY when:
   1. Picked by the user in `folio_pick_open`.
   2. Selected by the user in `folio_pick_save`.
-  3. Dropped by the user onto the window (via Tauri file-drop event).
+  3. Accepted by a native drop on the window. Rust trusts that path, in the session allow-list and in the trusted-path record, before it emits `folio://file-drop`. The event does not grant a path by itself.
   4. Passed as command-line arguments on initial launch or second launch.
-- Native file actions also record trusted paths in the app-data directory. `folio_allow_path` can restore access only to a path already recorded by a native action; frontend code cannot grant an arbitrary path.
+- Native file actions also record trusted paths in the Folio data directory. `folio_allow_path` restores access only to a path already recorded by a native action. The page calls it before `folio_read` for a drop. Frontend code cannot grant an arbitrary path.
 - `folio_read` and `folio_write` verify that the target path is present in the allow-list before opening a file handle. Unlisted paths return `Err("Access denied")`.
 
 ### The Reason
-Prevents malicious web scripts or compromised dependencies from arbitrary reading or overwriting user files on the filesystem.
+Prevents malicious web scripts or compromised dependencies from arbitrary reading or overwriting user files on the filesystem. A drop event the page can forge must not become a grant.
 
 ### The Check
-`src-tauri/src/main.rs` contains the `AppState.is_allowed` check guarding all `folio_read` and `folio_write` calls.
+`AppState` in `src-tauri/src/lib.rs` guards `folio_read` and `folio_write` with `is_allowed`, and `folio_allow_path` requires `is_trusted`. `path_grant_tests` shows that a session allow-list entry is not a trusted grant.
 

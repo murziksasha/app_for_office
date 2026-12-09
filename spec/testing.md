@@ -12,7 +12,8 @@ Every file adapter, parser, and platform boundary must have automated test cover
 - `tests/spreadsheet.test.ts`: XLSX workbook parsing, cell formula preservation, CSV/TSV conversions.
 - `tests/slides.test.ts`: PowerPoint presentation element extraction and geometric layout.
 - `tests/open_save.test.ts`: Central `loadFileToEditor` pipeline, `DocumentModel` generation, script tag stripping, and platform selection verification.
-- `tests/drop_target.test.ts`: Home drop hit testing in logical and physical pixels.
+- `tests/drop_target.test.ts`: Home drop hit testing in logical and physical pixels, and that a hidden Home surface does not accept a drop.
+- `src-tauri/src/win_drop.rs` tests: a Windows `file://` URI becomes a path, and a page URL does not.
 - `tests/page_setup.test.ts`: Margin clamp, unit conversion, docx and odt margin round-trip, and undo.
 - `tests/commands.test.ts`: Shared command list registry, unique IDs, locale key parity, and kind filtering.
 - `tests/find_text.test.ts`: Document text node search, literal matching, case sensitivity, and mark preservation on replace.
