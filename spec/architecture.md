@@ -28,7 +28,7 @@ Folio is organized into four strictly segregated architectural tiers:
 ```
 
 1. **Shell Tier**: Manages UI chrome, file switching, autosave draft timeouts, modal dialogs, and window state.
-2. **Platform Tier**: Encapsulates all interactions with the operating system or browser host (`pickFile`, `saveFile`, `readFile`, `setWindowTitle`, `setupCloseGuard`).
+2. **Platform Tier**: Encapsulates all interactions with the operating system or browser host (`pickFile`, `saveFile`, `readFile`, `setWindowTitle`, `setupCloseGuard`, `setupFileDropHandler`). Editors do not register a drop target.
 3. **Editor Tier**: Provides interactive canvas rendering for documents (Tiptap ProseMirror), spreadsheets (FortuneSheet), presentations (slide thumbnail grid and element inspector), and PDFs (PDF.js).
 4. **Adapters Tier**: Implements format parsing and serialization, converting between raw disk/network bytes and structured in-app models.
 
@@ -71,4 +71,19 @@ Treating the document as a structured model prevents state corruption, enables p
 
 ### The Check
 TypeScript compiler verification ensures `EditorState.documentContent` is strictly typed as `JSONContent` (Tiptap JSON).
+
+---
+
+## 3. File Drive
+
+### The Rule
+File drive is shell and platform code. `src/drive/DriveView.tsx` calls `PlatformAdapter`. `src/platform/desktop.ts` invokes the `folio_drive_*` commands. `src/platform/browser.ts` delegates to `src/drive/browserDrive.ts`. Command bodies live in `src-tauri/src/drive.rs` and are registered from `src-tauri/src/lib.rs`. Editors under `src/document`, `src/spreadsheet`, `src/slides`, `src/pdf`, and `src/image` do not import `src/drive` or Tauri.
+
+Opening a file from the drive returns bytes or a path into `src/files/open.ts`. The drive does not parse office packages itself.
+
+### The Reason
+The drive is host I/O plus a pane. Format rules stay in the adapters the rest of Folio already uses.
+
+### The Check
+[`file-drive.md`](./file-drive.md) names the commands and the tests. Import boundaries match section 1.
 

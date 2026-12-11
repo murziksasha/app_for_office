@@ -1,6 +1,6 @@
 import { detectFileType } from './detect';
 import { addRecentFile } from './recent';
-import { EditorState, SupportedFormat } from '../types';
+import { EditorState } from '../types';
 import { importDocx } from '../document/docx/importer';
 import { importOdt } from '../document/odt/importer';
 import { importRtf } from '../document/rtf/importer';
@@ -24,7 +24,7 @@ function documentWithSetup(
   if (pageSetup) doc = applyPageSetup(doc, pageSetup);
   if (chrome) doc = applyDocChrome(doc, chrome);
   if (footnotes && footnotes.length) {
-    doc.attrs = { ...(doc.attrs || {}), footnotes };
+    doc.attrs = { ...doc.attrs, footnotes };
   }
   return doc;
 }

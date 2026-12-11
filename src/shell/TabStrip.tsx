@@ -72,7 +72,7 @@ export const TabStrip: React.FC<TabStripProps> = ({
               <button
                 onClick={(e) => {
                   e.stopPropagation();
-                  tab.id && onSelect(tab.id);
+                  if (tab.id) onSelect(tab.id);
                 }}
                 title={tab.filePath || tab.fileName}
                 style={{
@@ -97,7 +97,7 @@ export const TabStrip: React.FC<TabStripProps> = ({
                 aria-label={t('tabs.close', { name: tab.fileName })}
                 onClick={(e) => {
                   e.stopPropagation();
-                  tab.id && onClose(tab.id);
+                  if (tab.id) onClose(tab.id);
                 }}
                 style={{
                   padding: 0,

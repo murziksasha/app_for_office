@@ -4,7 +4,6 @@ import * as pdfjsLib from 'pdfjs-dist';
 import { exportDocx } from '../src/document/docx/exporter';
 import { importDocx } from '../src/document/docx/importer';
 import { saveEditorContent } from '../src/files/save';
-import { loadFileToEditor } from '../src/files/open';
 import { exportPdf } from '../src/pdf/exportPdf';
 import {
   createEmptyChrome,

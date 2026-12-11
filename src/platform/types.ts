@@ -28,6 +28,55 @@ export interface SaveTarget {
   name: string;
 }
 
+export interface DriveVolume {
+  path: string;
+  label: string;
+  freeBytes: number | null;
+  totalBytes: number | null;
+}
+
+export interface DriveEntry {
+  name: string;
+  directory: boolean;
+  size: number | null;
+  modifiedMs: number | null;
+  readOnly: boolean;
+  link?: boolean;
+}
+
+export type DriveCollision = 'overwrite' | 'skip' | 'rename';
+
+export interface DriveProgress {
+  jobId: string;
+  doneBytes: number;
+  totalBytes: number | null;
+  currentName: string;
+  finished: boolean;
+  error: string | null;
+}
+
+export interface DriveSearchResult {
+  matches: string[];
+  truncated: boolean;
+}
+
+export interface DriveChecksum {
+  sha256: string;
+  crc32: string;
+  size: number;
+}
+
+export interface ContentSearchMatch {
+  path: string;
+  snippet: string;
+}
+
+export interface ZipEntryInfo {
+  name: string;
+  directory: boolean;
+  size: number;
+}
+
 export interface PlatformAdapter {
   readonly isDesktop: boolean;
   pickFile(): Promise<PlatformFileResult | null>;
@@ -54,5 +103,33 @@ export interface PlatformAdapter {
   fontPut(indexJson: string, files: Array<{ fileName: string; bytes: Uint8Array }>): Promise<void>;
   fontRead(fileName: string): Promise<Uint8Array>;
   fontRemove(family: string): Promise<void>;
+  driveVolumes(): Promise<DriveVolume[] | null>;
+  drivePickFolder(): Promise<string | null>;
+  drivePrepare(path: string): Promise<string>;
+  driveGrant(path: string): Promise<string>;
+  driveAllowFile(path: string): Promise<string>;
+  driveList(path: string): Promise<DriveEntry[]>;
+  driveMkdir(path: string, name: string): Promise<void>;
+  driveRename(path: string, name: string): Promise<void>;
+  driveCopy(sources: string[], destDir: string, collision: DriveCollision, onProgress?: (progress: DriveProgress) => void): Promise<void>;
+  driveMove(sources: string[], destDir: string, collision: DriveCollision, onProgress?: (progress: DriveProgress) => void): Promise<void>;
+  driveCancel(): Promise<void>;
+  driveDelete(paths: string[], permanent: boolean): Promise<void>;
+  driveSearch(root: string, pattern: string): Promise<DriveSearchResult>;
+  driveSize(path: string): Promise<number>;
+  driveRead(path: string, maxBytes: number): Promise<Uint8Array>;
+  driveZipList(path: string): Promise<ZipEntryInfo[]>;
+  driveZipRead(path: string, name: string, maxBytes: number): Promise<Uint8Array>;
+  driveZipExtract(path: string, names: string[], destDir: string, collision: DriveCollision): Promise<void>;
+  driveZipAdd(path: string, prefix: string, sources: string[]): Promise<void>;
+  driveZipRemove(path: string, names: string[]): Promise<void>;
+  driveArchiveList(path: string, password?: string): Promise<ZipEntryInfo[]>;
+  driveArchiveRead(path: string, name: string, maxBytes: number, password?: string): Promise<Uint8Array>;
+  driveArchiveExtract(path: string, names: string[], destDir: string, collision: DriveCollision, intoStem: boolean, password?: string): Promise<void>;
+  driveArchivePack(destPath: string, sources: string[], password?: string): Promise<void>;
+  driveChecksum(path: string): Promise<DriveChecksum>;
+  driveBatchRename(items: Array<[string, string]>): Promise<void>;
+  driveContentSearch(root: string, query: string): Promise<ContentSearchMatch[]>;
+  listenDriveProgress(onProgress: (progress: DriveProgress) => void): Promise<() => void>;
 }
 

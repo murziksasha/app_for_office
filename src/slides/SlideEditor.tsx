@@ -1,6 +1,6 @@
 import React, { useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { PresentationModel, Slide, SlideElement } from '../types';
-import { createEmptySlide, createSlideLayout, type SlideLayoutType } from './pptxAdapter';
+import { createSlideLayout, type SlideLayoutType } from './pptxAdapter';
 import {
   Box,
   ResizeDir,

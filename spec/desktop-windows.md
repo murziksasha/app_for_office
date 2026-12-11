@@ -9,13 +9,17 @@ The desktop application is Tauri 2 with the evergreen WebView2 runtime (`downloa
 - Only one Folio process owns the window. A later launch focuses that window.
 - File arguments on the first launch are allow-listed and queued. The page reads them with `folio_take_launch_paths` after it is listening, then opens every path.
 - A later launch emits `folio://open-files` with every existing file argument, not only the first. The page opens that list with the same batch rules as File > Open.
-- Dropped paths are allow-listed and opened as a batch. Folders are ignored.
+- A drop on the visible Home surface is trusted and opened as a batch. Folders are ignored. A drop while a file tab is active does not open a file. Rust does not know whether Home is shown; the page decides.
+- On Windows, the window under the cursor is the WebView2 page window, and that window belongs to the browser process. Folio registers one `IDropTarget` on the host window and on every child, including that page window. The target returns `E_NOINTERFACE` for every interface except `IUnknown` and `IDropTarget`. A target that answers `IMarshal` does not receive `DragEnter` from the browser process.
+- The target reads `CF_HDROP`, keeps files, trusts each path, and emits `folio://file-drop` on the UI thread with `phase` `drop`, the paths, and coordinates `0,0`. An empty list is not emitted. The same path list inside one second is opened once.
+- A `file://` navigation, new-window request, or download is cancelled and opened through that same event. `WM_DROPFILES` on a host-owned window is opened the same way.
+- The page listens for `folio://file-drop` and for the webview drag-drop event. `src-tauri/capabilities/default.json` grants the `main` window `core:event:allow-listen`, `core:event:allow-unlisten`, `core:window:allow-set-title`, and `core:window:allow-destroy`. Without listen, the page never receives the drop. Without set-title, the native title stays `Folio`. Without destroy, the close pass cannot finish.
 
 ### The Reason
-Explorer double-click and a second launch must land in the window the user already has open, on the file they chose.
+Explorer double-click and a second launch must land in the window the user already has open, on the file they chose. A drop on Home has to reach the page window in the browser process, and the page has to be allowed to hear that event.
 
 ### The Check
-`src-tauri/tauri.conf.json` sets the window size and the single-instance plugin. `src-tauri/src/lib.rs` queues launch paths and emits `folio://open-files`.
+`src-tauri/tauri.conf.json` sets the window size and the single-instance plugin. `src-tauri/src/lib.rs` queues launch paths and emits `folio://open-files`. `src-tauri/src/win_drop.rs` registers the drop target and decodes a `file://` URI. `src-tauri/capabilities/default.json` grants the four permissions. `tests/drop_target.test.ts` covers when Home accepts a drop. A real Explorer drop is checked by running the desktop app.
 
 ---
 
@@ -29,7 +33,7 @@ Desktop file I/O goes through the Rust commands. The page does not show a browse
 - `folio_write` overwrites the tab's path on Ctrl+S once that path exists and is not newer.
 - `folio_path_status` reports exists, parent exists, modified time in milliseconds, and length. The path must already be on the in-memory allow-list. `folio_allow_path` adds a path the user picked from Recent.
 - `folio_choose` shows 1 to 3 buttons with the words the shell decided (Save, Don't save, Cancel, and the other prompts). Closing the dialog with the title-bar X is Cancel.
-- Window close always calls `preventDefault`, runs the per-tab save pass, and calls `destroy` only when that pass returns true.
+- Window close always calls `preventDefault`, runs the per-tab save pass, and calls `destroy` only when that pass returns true. `destroy` and `set_title` are the window permissions in section 1.
 
 ### The Reason
 A desktop office app overwrites the open file and asks with real button names. A download prompt or a Yes/No dialog is the browser, not the desktop app.
@@ -39,7 +43,22 @@ A desktop office app overwrites the open file and asks with real button names. A
 
 ---
 
-## 3. File Associations
+## 3. File Drive Commands
+
+### The Rule
+File drive commands are the `folio_drive_*` functions in `src-tauri/src/drive.rs`, registered in `generate_handler!`. They check `drive_roots` as specified in [`file-drive.md`](./file-drive.md). They do not add a Tauri plugin, a shell association, or a network capability. `app.security.csp` stays null.
+
+`folio_drive_read` and `folio_drive_zip_read` return raw bytes. `folio_read` stays a JSON payload.
+
+### The Reason
+Drive browsing is local disk I/O with its own session roots. A plugin or an open network CSP would leave the offline guarantee.
+
+### The Check
+`src-tauri/src/lib.rs` registers the drive commands beside the document commands. `cargo test --manifest-path src-tauri/Cargo.toml --lib drive::` covers grants, copy, delete, zip slip, and the read cap.
+
+---
+
+## 4. File Associations
 
 ### The Rule
 The NSIS installer registers Folio for `.docx`, `.odt`, `.rtf`, `.txt`, `.md`, `.html`, `.htm`, `.xlsx`, `.csv`, `.tsv`, `.pptx`, `.pdf`, `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.svg`, and `.bmp`.
@@ -56,7 +75,7 @@ Shell integration should make Folio the handler for the formats it can edit, wit
 
 ---
 
-## 4. Browser Shell
+## 5. Browser Shell
 
 ### The Rule
 The browser runs the same tabs, dirty marks, and in-page prompts. Save uses the File System Access API when the browser provides it, and a download otherwise. There is no second single-document browser app. A browser file is the same tab only when `isSameEntry` succeeds.
@@ -66,3 +85,22 @@ The editors and the file rules should not fork just because the window is a brow
 
 ### The Check
 `e2e/smoke.spec.ts` runs against the Vite app and exercises tabs, the three-button close, and Ctrl+S download for a new document.
+
+---
+
+## 6. Portable Copy
+
+### The Rule
+A folder that contains `portable.txt` beside the executable is a portable copy.
+
+- Fonts and trusted paths are stored in `data` next to the executable. Drafts, recents, language, and theme stay in `data/webview`.
+- That copy uses the instance id `app.folio.portable`, so it does not focus an installed Folio window.
+- The portable folder does not register file associations. Associations stay on the NSIS installer.
+- The installed app, with no `portable.txt`, keeps using the per-user app data folder and `app.folio.local`.
+- WebView2 stays the system runtime. The portable folder does not download it.
+
+### The Reason
+The same editors should travel with the folder. An installed copy and a USB copy must not share one window or one profile.
+
+### The Check
+`resolve_data_dir` in `src-tauri/src/lib.rs` is covered by `portable_tests`. `npm run desktop:portable` writes `portable.txt` and `Folio.exe` into `src-tauri/target/release/bundle/portable/`.

@@ -1,6 +1,6 @@
 import React from 'react';
 import { ImportReport } from '../types';
-import { AlertCircle, AlertTriangle, Check, X } from 'lucide-react';
+import { AlertCircle, AlertTriangle, X } from 'lucide-react';
 import { t } from '../i18n/instance';
 
 interface ImportReportDialogProps {

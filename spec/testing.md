@@ -12,7 +12,8 @@ Every file adapter, parser, and platform boundary must have automated test cover
 - `tests/spreadsheet.test.ts`: XLSX workbook parsing, cell formula preservation, CSV/TSV conversions.
 - `tests/slides.test.ts`: PowerPoint presentation element extraction and geometric layout.
 - `tests/open_save.test.ts`: Central `loadFileToEditor` pipeline, `DocumentModel` generation, script tag stripping, and platform selection verification.
-- `tests/drop_target.test.ts`: Home drop hit testing in logical and physical pixels.
+- `tests/drop_target.test.ts`: Home drop hit testing in logical and physical pixels, and that a hidden Home surface does not accept a drop.
+- `src-tauri/src/win_drop.rs` tests: a Windows `file://` URI becomes a path, and a page URL does not.
 - `tests/page_setup.test.ts`: Margin clamp, unit conversion, docx and odt margin round-trip, and undo.
 - `tests/commands.test.ts`: Shared command list registry, unique IDs, locale key parity, and kind filtering.
 - `tests/find_text.test.ts`: Document text node search, literal matching, case sensitivity, and mark preservation on replace.
@@ -42,6 +43,11 @@ Every file adapter, parser, and platform boundary must have automated test cover
 - `tests/mini_toolbar.test.tsx`: Floating adaptive mini-toolbar mounting on text selection, font size/bold/italic formatting, and Escape dismissal.
 - `tests/zoom_popover.test.tsx`: Status bar zoom presets popover, page-width presets, and live saved timestamp / saving status indicators.
 - `tests/shortcut_panel.test.tsx`: Keyboard shortcut reference palette (`?`), categorization by action, query filtering, and modal lifecycle.
+- `tests/drive_model.test.ts`: Path identity, history, zip child listing, unsafe zip names, SVG preview type, and macro extensions the drive may open.
+- `tests/archive_names.test.ts`: Archive stems, multi-volume names, which formats the browser opens, and the ustar round trip.
+- `tests/drive_view.test.tsx`: File drive button, `F5` copy only while the drive is the active surface, `F4` open of a browser-drive file, and refusal to enter a link.
+- `src-tauri/src/drive.rs` tests: grant boundaries, link escape, copy-into-self, temp-name replace, move skip, grant-root delete, zip slip, archive extract to the archive stem, and pack into a source folder. Run `cargo test --manifest-path src-tauri/Cargo.toml --lib drive::`.
+- `src-tauri/src/archive.rs` tests: zip, 7z, and tar.gz round trip, tar slip, RAR save refusal, encrypted 7z refusal, and `fixtures/archives/hello.rar`. Run `cargo test --manifest-path src-tauri/Cargo.toml --lib archive::`.
 
 ### The Reason
 Prevents regressions across document parsers when modifying schemas or adding new typographic features.

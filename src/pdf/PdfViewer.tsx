@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState, useCallback } from 'react';
 import * as pdfjsLib from 'pdfjs-dist';
 // @ts-ignore
 import workerSrc from 'pdfjs-dist/build/pdf.worker.mjs?url';
-import { ChevronLeft, ChevronRight, ZoomIn, ZoomOut, Search, X, FileText, Wrench } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ZoomIn, ZoomOut, Search, FileText, Wrench } from 'lucide-react';
 import { t } from '../i18n/instance';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerSrc;
@@ -44,7 +44,7 @@ export const PdfViewer: React.FC<PdfViewerProps> = ({
   const [numPages, setNumPages] = useState(1);
   const [scale, setScale] = useState(1.2);
   const [searchText, setSearchText] = useState('');
-  const [searchMatches, setSearchMatches] = useState<number[]>([]);
+  const [, setSearchMatches] = useState<number[]>([]);
   const [searchStatus, setSearchStatus] = useState<string>('');
   const renderTaskRef = useRef<any>(null);
   const seenFocus = useRef(0);

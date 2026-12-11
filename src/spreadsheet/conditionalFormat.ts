@@ -70,7 +70,7 @@ export function applyConditionalFormatting(sheet: FortuneSheetData): FortuneShee
     return sheet;
   }
 
-  const base: Record<string, string | undefined> = { ...(sheet.conditionalBase || {}) };
+  const base: Record<string, string | undefined> = { ...sheet.conditionalBase };
 
   for (const rule of sheet.conditionalFormats) {
     const r0 = Math.min(...rule.range.row);

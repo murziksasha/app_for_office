@@ -6,7 +6,7 @@
 Folio has one top-level window. Each open file is a tab. With no files open, the window shows the full start screen and the tab strip is hidden. While at least one file is open, the file-chip row keeps a **+** pinned to its right edge.
 
 - Clicking **+** opens one Home chip and shows the start screen under that row: New Document, New Spreadsheet, New Presentation, Open, recents, drafts, and drop. Home sits after the file chips, and **+** does not scroll away with the chips.
-- A drop anywhere on the visible Home surface opens those files. The dashed box is the hint and highlights while a drag is over Home. A drop while a file tab is active does not open a file. Folders are ignored.
+- A drop anywhere on the visible Home surface opens those files. The dashed box is the hint and highlights while a drag is over Home. A drop while a file tab is active does not open a file. Folders are ignored. In the browser, Home reads the DOM file list. On desktop, that list stays empty for an external drop; the page opens paths from `folio://file-drop` only while Home is shown.
 - A second click on **+** focuses that same Home chip without adding a second Home tab.
 - Home is not a file. It is never dirty, has no draft, and is skipped by Save, Print, and the window-close pass. The window title is `Folio` while Home is active.
 - Opening or creating a file from Home adds a file tab and switches to it. Home stays in the strip. Because no file tab is active on Home, the first file opened becomes the active tab.
@@ -163,3 +163,16 @@ Users need immediate feedback on document position, page metrics, selection stat
 
 ### The Check
 `tests/pagination.test.ts` covers page counting and caret page location. `tests/sheet_commands.test.ts` verifies selectionStats over numeric, text, and empty cells. `e2e/document-tools.spec.ts` inserts a page break and reads "Page 2 of 2".
+
+---
+
+## 8. File Drive
+
+### The Rule
+File drive is a two-pane local folder browser. The button is on the start screen and in the ribbon title row. While it is the visible surface and no document tab is active, `F2` through `F8` are drive keys, as specified in [`file-drive.md`](./file-drive.md). While a document tab is active, the drive does not take those keys. `F5` and `Shift+F5` remain the slideshow shortcuts on a presentation. Opening a file from the drive uses the normal open pipeline and hides the drive until the user returns to it.
+
+### The Reason
+Folder browsing is part of the same window. Its keys must not replace slideshow or editor shortcuts behind an open tab.
+
+### The Check
+`tests/drive_view.test.tsx` covers the start-screen button and the `F5` gate.

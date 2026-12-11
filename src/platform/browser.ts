@@ -1,5 +1,21 @@
 import { get, set } from 'idb-keyval';
-import { FormatFilter, PathStatus, PlatformAdapter, PlatformFileResult, PlatformSaveResult, SaveTarget } from './types';
+import { browserDrive } from '../drive/browserDrive';
+import {
+  DriveCollision,
+  DriveChecksum,
+  DriveEntry,
+  DriveProgress,
+  DriveSearchResult,
+  ContentSearchMatch,
+  DriveVolume,
+  FormatFilter,
+  PathStatus,
+  PlatformAdapter,
+  PlatformFileResult,
+  PlatformSaveResult,
+  SaveTarget,
+  ZipEntryInfo,
+} from './types';
 
 export const FORMAT_MIME_TYPES: Record<string, { description: string; mime: string; extensions: string[] }> = {
   docx: {
@@ -400,7 +416,7 @@ export class BrowserPlatformAdapter implements PlatformAdapter {
   async fontPut(indexJson: string, files: Array<{ fileName: string; bytes: Uint8Array }>): Promise<void> {
     const parsed = JSON.parse(indexJson) as { families?: unknown[] };
     const previous = (await get<{ files?: Record<string, Uint8Array> }>(BROWSER_FONT_KEY)) || {};
-    const storedFiles = { ...(previous.files || {}) };
+    const storedFiles = { ...previous.files };
     for (const file of files) storedFiles[file.fileName] = file.bytes;
     await set(BROWSER_FONT_KEY, { families: parsed.families || [], files: storedFiles });
   }
@@ -412,11 +428,125 @@ export class BrowserPlatformAdapter implements PlatformAdapter {
     return bytes;
   }
 
+  async driveVolumes(): Promise<DriveVolume[] | null> {
+    return null;
+  }
+
+  async drivePickFolder(): Promise<string | null> {
+    return browserDrive.pickFolder();
+  }
+
+  drivePrepare(path: string): Promise<string> {
+    return Promise.resolve(path);
+  }
+
+  driveGrant(path: string): Promise<string> {
+    return Promise.resolve(path);
+  }
+
+  driveAllowFile(path: string): Promise<string> {
+    return Promise.resolve(path);
+  }
+
+  driveList(path: string): Promise<DriveEntry[]> {
+    return browserDrive.list(path);
+  }
+
+  driveMkdir(path: string, name: string): Promise<void> {
+    return browserDrive.mkdir(path, name);
+  }
+
+  driveRename(path: string, name: string): Promise<void> {
+    return browserDrive.rename(path, name);
+  }
+
+  driveCopy(sources: string[], destDir: string, collision: DriveCollision, onProgress?: (progress: DriveProgress) => void): Promise<void> {
+    return browserDrive.copy(sources, destDir, collision, onProgress);
+  }
+
+  driveMove(sources: string[], destDir: string, collision: DriveCollision, onProgress?: (progress: DriveProgress) => void): Promise<void> {
+    return browserDrive.move(sources, destDir, collision, onProgress);
+  }
+
+  driveCancel(): Promise<void> {
+    browserDrive.cancelJob();
+    return Promise.resolve();
+  }
+
+  driveDelete(paths: string[], permanent: boolean): Promise<void> {
+    if (!permanent) return Promise.reject(new Error('This action is available in the desktop app.'));
+    return browserDrive.remove(paths);
+  }
+
+  driveSearch(root: string, pattern: string): Promise<DriveSearchResult> {
+    return browserDrive.search(root, pattern);
+  }
+
+  driveSize(path: string): Promise<number> {
+    return browserDrive.size(path);
+  }
+
+  driveRead(path: string, maxBytes: number): Promise<Uint8Array> {
+    return browserDrive.read(path, maxBytes);
+  }
+
+  driveZipList(path: string): Promise<ZipEntryInfo[]> {
+    return browserDrive.zipList(path);
+  }
+
+  driveZipRead(path: string, name: string, maxBytes: number): Promise<Uint8Array> {
+    return browserDrive.zipRead(path, name, maxBytes);
+  }
+
+  driveZipExtract(path: string, names: string[], destDir: string, collision: DriveCollision): Promise<void> {
+    return browserDrive.zipExtract(path, names, destDir, collision);
+  }
+
+  driveZipAdd(path: string, prefix: string, sources: string[]): Promise<void> {
+    return browserDrive.zipAdd(path, prefix, sources);
+  }
+
+  driveZipRemove(path: string, names: string[]): Promise<void> {
+    return browserDrive.zipRemove(path, names);
+  }
+
+  driveArchiveList(path: string, _password?: string): Promise<ZipEntryInfo[]> {
+    return browserDrive.archiveList(path);
+  }
+
+  driveArchiveRead(path: string, name: string, maxBytes: number, _password?: string): Promise<Uint8Array> {
+    return browserDrive.archiveRead(path, name, maxBytes);
+  }
+
+  driveArchiveExtract(path: string, names: string[], destDir: string, collision: DriveCollision, intoStem: boolean, _password?: string): Promise<void> {
+    return browserDrive.archiveExtract(path, names, destDir, collision, intoStem);
+  }
+
+  driveArchivePack(destPath: string, sources: string[], _password?: string): Promise<void> {
+    return browserDrive.archivePack(destPath, sources);
+  }
+
+  driveChecksum(path: string): Promise<DriveChecksum> {
+    return browserDrive.checksum(path);
+  }
+
+  driveBatchRename(items: Array<[string, string]>): Promise<void> {
+    return browserDrive.batchRename(items);
+  }
+
+  driveContentSearch(root: string, query: string): Promise<ContentSearchMatch[]> {
+    return browserDrive.contentSearch(root, query);
+  }
+
+  listenDriveProgress(): Promise<() => void> {
+    return Promise.resolve(() => {});
+  }
+
   async fontRemove(family: string): Promise<void> {
     const stored = (await get<{ families?: Array<{ family: string; faces?: Array<{ file: string }> }>; files?: Record<string, Uint8Array> }>(BROWSER_FONT_KEY)) || {};
     const families = (stored.families || []).filter((item) => item.family.toLowerCase() !== family.toLowerCase());
     const keep = new Set(families.flatMap((item) => (item.faces || []).map((face) => face.file)));
-    const files = { ...(stored.files || {}) };
+    const files = { ...stored.files };
     for (const name of Object.keys(files)) {
       if (!keep.has(name)) delete files[name];
     }

@@ -40,8 +40,8 @@
         "type": "downloadBootstrapper"
       },
       "nsis": {
-        "languages": ["English"],
-        "displayLanguageSelector": false
+        "languages": ["English", "Ukrainian"],
+        "displayLanguageSelector": true
       }
     },
     "fileAssociations": [
@@ -146,6 +146,54 @@
         "name": "BMP picture",
         "description": "BMP picture",
         "role": "Editor"
+      },
+      {
+        "ext": ["zip"],
+        "name": "Zip archive",
+        "description": "Zip archive",
+        "role": "Viewer"
+      },
+      {
+        "ext": ["7z"],
+        "name": "7z archive",
+        "description": "7z archive",
+        "role": "Viewer"
+      },
+      {
+        "ext": ["rar"],
+        "name": "RAR archive",
+        "description": "RAR archive",
+        "role": "Viewer"
+      },
+      {
+        "ext": ["tar"],
+        "name": "Tar archive",
+        "description": "Tar archive",
+        "role": "Viewer"
+      },
+      {
+        "ext": ["gz", "tgz"],
+        "name": "Gzip archive",
+        "description": "Gzip archive",
+        "role": "Viewer"
+      },
+      {
+        "ext": ["bz2", "tbz2", "tbz"],
+        "name": "Bzip2 archive",
+        "description": "Bzip2 archive",
+        "role": "Viewer"
+      },
+      {
+        "ext": ["xz", "txz"],
+        "name": "Xz archive",
+        "description": "Xz archive",
+        "role": "Viewer"
+      },
+      {
+        "ext": ["zst"],
+        "name": "Zst archive",
+        "description": "Zst archive",
+        "role": "Viewer"
       }
     ]
   }

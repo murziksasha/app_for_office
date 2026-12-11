@@ -4,11 +4,9 @@ import {
   formatFieldRun,
   isStoryEmpty,
   type ChromeMarks,
-  type ChromeParagraph,
   type ChromeRun,
   type ChromeStory,
   type ChromeStoryTarget,
-  type ChromeZone,
   type DocumentChrome,
 } from './chrome';
 import { bandState } from './bandState';

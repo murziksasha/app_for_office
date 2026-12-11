@@ -161,7 +161,7 @@ export function samePageSetup(a: PageSetup, b: PageSetup): boolean {
 
 export function applyPageSetup(doc: JSONContent, setup?: PageSetup | null): JSONContent {
   const pageSetup = setup ? clampPageSetup(setup) : readPageSetup(doc.attrs?.pageSetup);
-  return { ...doc, attrs: { ...(doc.attrs || {}), pageSetup } };
+  return { ...doc, attrs: { ...doc.attrs, pageSetup } };
 }
 
 export function marginUnit(lang: string): 'in' | 'cm' {
