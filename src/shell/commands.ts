@@ -48,7 +48,11 @@ export const commands: FolioCommand[] = [
     labelKey: 'ribbon.saveAs',
     kinds: ['any'],
     run: (ctx) => {
-      ctx?.onSaveAs?.() || ctx?.saveAs?.();
+      if (ctx?.onSaveAs) {
+        ctx.onSaveAs();
+      } else {
+        ctx?.saveAs?.();
+      }
     },
     shortcut: 'F12',
   },
@@ -408,6 +412,30 @@ export const commands: FolioCommand[] = [
     shortcut: 'Ctrl+Shift+F',
     run: (ctx) => {
       ctx?.openTabSearch?.();
+    },
+  },
+  {
+    id: 'compareDocuments',
+    labelKey: 'diff.title',
+    kinds: ['document'],
+    run: (ctx) => {
+      ctx?.openCompareDocument?.();
+    },
+  },
+  {
+    id: 'mailMerge',
+    labelKey: 'mailMerge.title',
+    kinds: ['document'],
+    run: (ctx) => {
+      ctx?.openMailMerge?.();
+    },
+  },
+  {
+    id: 'exportHandouts',
+    labelKey: 'handouts.title',
+    kinds: ['presentation'],
+    run: (ctx) => {
+      ctx?.openHandoutExport?.();
     },
   },
 ];

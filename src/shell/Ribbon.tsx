@@ -1,39 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { WorkbookInstance } from '@fortune-sheet/react';
-import { DraftItem, EditorState, DocumentKind, RecentItem, SlideElement } from '../types';
+import { DraftItem, EditorState, DocumentKind, RecentItem } from '../types';
 import type { SlideCommandState, SlideEditorHandle } from '../slides/SlideEditor';
-import {
-  autoSumSheet,
-  clearSheetSelection,
-  deleteSheetAxis,
-  fillSheetSelection,
-  freezeSheet,
-  freezeSheetAtSelection,
-  insertSheetAxis,
-  mergeSheetSelection,
-  setSheetBorder,
-  setSheetFill,
-  setSheetNumberFormat,
-  setSheetPrintSetup,
-  setSheetStyle,
-  sortSheetSelection,
-  toggleSheetFilter,
-  toggleSheetMark,
-  toggleSheetWrap,
-  unfreezeSheet,
-  unmergeSheetSelection,
-  addSheetDataValidation,
-} from '../spreadsheet/sheetCommands';
-import { PrintSetupDialog } from '../spreadsheet/PrintSetupDialog';
-import { defaultPrintSetup } from '../spreadsheet/sheetPrint';
-import { clearFormatting } from '../document/clearFormatting';
-import { applyDocumentStyle } from '../document/styles';
-import {
-  useFormatPainter,
-  formatPainter,
-  captureDocumentFormat,
-  captureSheetFormat,
-} from './formatPainter';
 import { RibbonGroup } from './ribbon/RibbonGroup';
 import { tabsFor, type RibbonTab } from './ribbon/tabs';
 import { commandRow } from './ribbon/shared';
@@ -44,93 +12,28 @@ import { ImagePictureTab, ImageViewTab } from './ribbon/imageRibbon';
 import type { ImageEditorHandle } from '../image/ImageViewer';
 import { SheetHome, SheetInsert, SheetLayout, SheetData, SheetView } from './ribbon/sheetRibbon';
 import { SlideHome, SlideInsert, SlideDesign, SlideShowTab, SlideView } from './ribbon/slideRibbon';
-import { RibbonButton, ribbonFieldStyle } from './ribbon/RibbonButton';
+import { RibbonButton } from './ribbon/RibbonButton';
 import { LanguageButton } from './LanguageButton';
 import { ThemeToggle } from './ThemeToggle';
-import { i18n, t } from '../i18n/instance';
+import { t } from '../i18n/instance';
 import { Backstage } from './Backstage';
 import { LinkDialog } from './LinkDialog';
 import { CommandSearch } from './CommandSearch';
 import { QuickAccess } from './QuickAccess';
+import { FileDriveButton } from '../drive/FileDriveButton';
 import { handleKeyTipKey, TAB_KEY_TIPS, type KeyTipMode } from './keyTips';
-import type { JSONContent } from '@tiptap/core';
-import { formatMargin, marginUnit, pageSetupFromDoc, parseMargin, type PageSetup } from '../document/pageSetup';
 import {
   Save,
   Printer,
-  X,
-  Undo2,
-  Redo2,
-  Bold,
-  Italic,
-  Underline,
-  Strikethrough,
-  AlignLeft,
-  AlignCenter,
-  AlignRight,
-  AlignJustify,
-  List,
-  ListOrdered,
   Table as TableIcon,
-  Image as ImageIcon,
-  Link as LinkIcon,
-  Minus,
   FilePlus,
   FolderOpen,
   SaveAll,
   FileText,
-  Search,
-  Highlighter,
-  Indent as IndentIcon,
-  Outdent as OutdentIcon,
-  SeparatorHorizontal,
-  Scissors,
-  Copy,
-  ClipboardPaste,
   Presentation,
-  Type,
-  Video,
-  Square,
-  Circle,
-  Triangle,
-  Trash2,
   ChevronUp,
   ChevronDown,
-  WrapText,
-  Eraser,
-  Plus,
-  Grid,
-  LayoutGrid,
-  Palette,
-  BringToFront,
-  SendToBack,
-  AlignStartHorizontal,
-  AlignCenterHorizontal,
-  AlignEndHorizontal,
-  AlignStartVertical,
-  AlignCenterVertical,
-  AlignEndVertical,
-  AlignHorizontalDistributeCenter,
-  AlignVerticalDistributeCenter,
-  Paintbrush,
-  Superscript,
-  Subscript,
-  RemoveFormatting,
-  Merge,
-  Split,
-  Grid2x2,
-  Pin,
-  PinOff,
-  ArrowDownAZ,
-  ArrowDownZA,
-  ListFilter,
-  Sigma,
-  SpellCheck,
 } from 'lucide-react';
-
-const DOC_FONT_SIZES = ['8pt', '9pt', '10pt', '11pt', '12pt', '14pt', '16pt', '18pt', '20pt', '24pt', '28pt', '36pt', '48pt', '72pt'];
-const SHEET_FONT_SIZES = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 36];
-const SLIDE_FONT_SIZES = [12, 14, 16, 18, 20, 24, 28, 32, 36, 44, 54, 72];
 
 interface RibbonProps {
   editorState: EditorState;
@@ -146,6 +49,9 @@ interface RibbonProps {
   onSavePdf?: () => void;
   onEditAsDocument?: () => void;
   onOpenPdfTools?: (mode: PdfToolMode) => void;
+  onCompareDocument?: () => void;
+  onMailMerge?: () => void;
+  onExportHandout?: () => void;
   onOpenReport?: () => void;
   onFind?: () => void;
   onOpenTabSearch?: () => void;
@@ -164,6 +70,7 @@ interface RibbonProps {
   templates?: any[];
   showOutline?: boolean;
   onToggleOutline?: () => void;
+  onOpenDrive?: () => void;
 }
 
 export function getContextualTabs(isTable?: boolean, isPicture?: boolean): string[] {
@@ -566,6 +473,7 @@ function TitleBar(props: RibbonProps & { onInsertLink: () => void }) {
           <FileText size={12} />
         </div>
         <span>Folio</span>
+        {props.onOpenDrive && <FileDriveButton onClick={props.onOpenDrive} />}
       </div>
       <QuickAccess
         editorState={editorState}
@@ -641,6 +549,9 @@ function TitleBar(props: RibbonProps & { onInsertLink: () => void }) {
           toggleViewMode: props.slideCommands?.current?.toggleViewMode,
           toggleOutline: props.onToggleOutline,
           openPdfTools: props.onOpenPdfTools,
+          openCompareDocument: props.onCompareDocument,
+          openMailMerge: props.onMailMerge,
+          openHandoutExport: props.onExportHandout,
           openTabSearch: props.onOpenTabSearch,
         }}
       />

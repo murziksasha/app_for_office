@@ -64,3 +64,18 @@ Prevents malicious web scripts or compromised dependencies from arbitrary readin
 ### The Check
 `AppState` in `src-tauri/src/lib.rs` guards `folio_read` and `folio_write` with `is_allowed`, and `folio_allow_path` requires `is_trusted`. `path_grant_tests` shows that a session allow-list entry is not a trusted grant.
 
+---
+
+## 5. File Drive Grants
+
+### The Rule
+File drive roots live in `AppState.drive_roots` for the session. They are not written to `trusted_paths.json` and they do not satisfy `folio_read` or `folio_write`. The full rules are in [`file-drive.md`](./file-drive.md).
+
+`folio_drive_allow_file` is the only drive command that adds a path to the document allow-list. It adds the resolved file after the path stays inside a grant and is not a reparse point.
+
+### The Reason
+Browsing a folder is a session choice. Saving a document is a separate grant. Mixing the two would let a directory listing become permission to overwrite every file in that tree through `folio_write`.
+
+### The Check
+`grant_rejects_a_canonical_target_outside_the_root` in `src-tauri/src/drive.rs` leaves the outside file off `is_allowed`.
+

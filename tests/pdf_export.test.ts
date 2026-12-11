@@ -128,7 +128,7 @@ describe('PDF Export', () => {
       ],
     };
 
-    const { bytes, omissions } = await exportPdf(sheetState);
+    const { bytes } = await exportPdf(sheetState);
     expect(bytes).toBeInstanceOf(Uint8Array);
     expect(bytes.length).toBeGreaterThan(100);
 
@@ -329,7 +329,7 @@ describe('PDF Export', () => {
       },
     };
 
-    const { bytes, omissions } = await exportPdf(slideState);
+    const { bytes } = await exportPdf(slideState);
     expect(bytes).toBeInstanceOf(Uint8Array);
     expect(bytes.length).toBeGreaterThan(100);
 

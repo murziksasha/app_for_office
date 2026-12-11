@@ -4,6 +4,7 @@ import { getRecentFiles, clearRecentFiles } from '../files/recent';
 import { getAllDrafts } from '../files/drafts';
 import { t } from '../i18n/instance';
 import { LanguageButton } from './LanguageButton';
+import { FileDriveButton } from '../drive/FileDriveButton';
 import { ThemeToggle } from './ThemeToggle';
 import { DROP_TARGET_ATTR, HOME_DRAG_EVENT } from './dropTarget';
 import {
@@ -26,6 +27,7 @@ interface StartScreenProps {
   onDismissDraft: (draft: DraftItem) => void;
   onFileDrop: (files: File[]) => void;
   onOpenSettings?: () => void;
+  onOpenDrive?: () => void;
   listsRevision?: number;
 }
 
@@ -37,6 +39,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
   onDismissDraft,
   onFileDrop,
   onOpenSettings,
+  onOpenDrive,
   listsRevision = 0,
 }) => {
   const [recentFiles, setRecentFiles] = useState<RecentItem[]>([]);
@@ -168,6 +171,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
             </h1>
             <p style={{ fontSize: '12px', color: 'var(--folio-ink-muted)' }}>{t('start.tagline')}</p>
           </div>
+          {onOpenDrive && <FileDriveButton onClick={onOpenDrive} />}
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--folio-ink-muted)', fontSize: '12px' }}>

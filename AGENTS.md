@@ -12,27 +12,28 @@ Local-first office app. Windows desktop is Tauri 2 (`src-tauri`). The browser bu
 - Do not send document bytes, analytics, or identifiers over the network. Do not add remote script or font hosts. The PDF.js worker stays bundled.
 - New UI copy says Document, Spreadsheet, or Presentation. Do not add Word, Excel, PowerPoint, or Microsoft. A few dialog filters and MIME strings already use those names; do not copy them into new UI.
 - No Electron. Editors (`src/document`, `src/spreadsheet`, `src/slides`, `src/pdf`, `src/image`) must not import `@tauri-apps/*` or `src/platform/desktop.ts`. Host and OS I/O go through `src/platform`.
-- Desktop disk I/O goes through the Rust commands in `src-tauri/src/lib.rs`. `folio_read` and `folio_write` allow only paths added this session: open dialog, save dialog, an existing CLI file arg, a window drop, or `folio_allow_path`.
+- Desktop disk I/O goes through the Rust commands in `src-tauri/src/lib.rs` and `src-tauri/src/drive.rs`. `folio_read` and `folio_write` allow only paths added this session: open dialog, save dialog, an existing CLI file arg, a window drop, or `folio_allow_path`. File drive uses a separate session set, `drive_roots`, which is not written to `trusted_paths.json`. `folio_drive_allow_file` is the only drive command that adds a path to the document allow-list, and only the resolved file. The rules are in `spec/file-drive.md`.
 
 ## Where to change things
 
 - Shell and file flow: `src/App.tsx`, `src/shell/`, `src/files/open.ts`, `src/files/save.ts`.
+- File drive: `src/drive/`, `src-tauri/src/drive.rs`, `src-tauri/src/archive.rs`, and the drive methods on `PlatformAdapter`. Call them from `App.tsx` or `src/drive/`. Do not call them from an editor. Archives are browsed in File drive. Extract writes a folder named after the archive. Save as archive writes zip, 7z, tar, or a single-file stream. RAR can be opened and extracted. Folio does not write RAR.
 - Platform: `src/platform/types.ts` (`PlatformAdapter`), `desktop.ts`, `browser.ts`, `index.ts`. `__TAURI_INTERNALS__` selects the desktop adapter.
 - Formats: `src/files/detect.ts`, then `src/document/`, `src/spreadsheet/adapters.ts`, `src/slides/pptxAdapter.ts`, `src/pdf/PdfViewer.tsx`, `src/image/`.
 - Drafts and recents use IndexedDB (`idb-keyval`). Drafts use `folio_draft_*` and save 1.5s after a dirty edit. Recents use `folio_recent_files` (browser handle or desktop path).
-- Rust commands live in `src-tauri/src/lib.rs` (crate `folio_lib`). `src-tauri/src/main.rs` only calls `folio_lib::run()`.
+- Rust commands live in `src-tauri/src/lib.rs` (crate `folio_lib`). File drive commands live in `src-tauri/src/drive.rs` and are registered from `lib.rs`. `src-tauri/src/main.rs` only calls `folio_lib::run()`.
 
 ## Desktop (already built)
 
 Window is `1280×800`, minimum `960×640`. The installer is NSIS. WebView2 uses `downloadBootstrapper`. App id is `app.folio.local`. A second launch focuses `main` and emits `folio://open-file` with the path. Startup CLI file args are allow-listed. A window drop is allow-listed in Rust. `DesktopPlatformAdapter` reads and opens it only when the drop lands on the visible Home surface. The cursor may be reported in logical or physical pixels; either reading that hits Home counts. Save writes the existing path with `folio_write` and calls `folio_pick_save` only when there is no path. The title is `Folio - {name}`, with ` *` when dirty. Closing with unsaved edits asks, then destroys the window.
 
-Shell associations, and no others: `docx odt rtf txt md html htm xlsx csv tsv pptx pdf png jpg jpeg gif webp svg bmp`.
+Shell associations, and no others: `docx odt rtf txt md html htm xlsx csv tsv pptx pdf png jpg jpeg gif webp svg bmp zip 7z rar tar gz tgz bz2 tbz2 tbz xz txz zst`.
 
-IPC: `folio_pick_open`, `folio_pick_save`, `folio_read`, `folio_write`, `folio_allow_path`, `folio_user_region`.
+Document IPC: `folio_pick_open`, `folio_pick_save`, `folio_read`, `folio_write`, `folio_allow_path`, `folio_user_region`. File drive IPC is the `folio_drive_*` commands in `src-tauri/src/drive.rs`. `folio_drive_read` and `folio_drive_zip_read` return raw bytes. `folio_read` stays a JSON byte list.
 
 ### Adding a desktop feature
 
-1. Add the command in `src-tauri/src/lib.rs` and register it in `generate_handler!`. If it takes a path, check `AppState::is_allowed` first.
+1. Add the command in `src-tauri/src/lib.rs`, or in `src-tauri/src/drive.rs` for File drive, and register it in `generate_handler!`. A document path checks `AppState::is_allowed`. A File drive path checks `drive_roots` in `drive.rs`.
 2. Add the method on `PlatformAdapter`. Implement it in `desktop.ts` with `tauriInvoke`. Give `browser.ts` a real fallback or an explicit no-op. Export it from `src/platform/index.ts`.
 3. Call it from `App.tsx` or `src/shell/`. Do not call Tauri from an editor.
 4. Do not add a plugin that phones home. `app.security.csp` is null; do not open it to the network.
@@ -62,4 +63,4 @@ To add a format: sniff it in `detect.ts`, import into the in-app model, export f
 
 ## Out of scope
 
-Collaboration and cloud sync. Pivot tables and live charts. Slide animation and transition sound. One embedded mp4 per slide, with sound, is supported. Native PDF vector editing, annotations, and OCR (Edit as Document and Save as PDF are supported). Office 97–2003 binary parsers. Macro runtimes.
+Collaboration and cloud sync. Pivot tables and live charts. Slide animation and transition sound. One embedded mp4 per slide, with sound, is supported. Native PDF vector editing, annotations, and OCR (Edit as Document and Save as PDF are supported). Office 97–2003 binary parsers. Macro runtimes. File drive FTP, plugins, and opening a file with another program.

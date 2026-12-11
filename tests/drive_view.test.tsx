@@ -1,0 +1,221 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import React, { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { StartScreen } from '../src/shell/StartScreen';
+import { DriveView } from '../src/drive/DriveView';
+import type { PlatformAdapter } from '../src/platform';
+import '../src/i18n/instance';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const file = {
+  name: 'note.txt',
+  directory: false,
+  size: 4,
+  modifiedMs: 1,
+  readOnly: false,
+};
+
+function controller(copy: ReturnType<typeof vi.fn>): PlatformAdapter {
+  return {
+    isDesktop: false,
+    driveVolumes: async () => null,
+    listenDriveProgress: async () => () => {},
+    driveCopy: copy,
+    driveList: async () => [],
+    drivePickFolder: async () => null,
+    driveGrant: async () => {},
+    driveMkdir: async () => {},
+    driveRename: async () => {},
+    driveMove: async () => {},
+    driveCancel: async () => {},
+    driveDelete: async () => {},
+    driveSearch: async () => ({ matches: [], truncated: false }),
+    driveSize: async () => 0,
+    driveRead: async () => new Uint8Array(),
+    driveZipList: async () => [],
+    driveZipRead: async () => new Uint8Array(),
+    driveZipExtract: async () => {},
+    driveZipAdd: async () => {},
+    driveZipRemove: async () => {},
+  } as unknown as PlatformAdapter;
+}
+
+describe('File drive', () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+  });
+
+  it('renders the File drive button on the start screen', () => {
+    act(() => {
+      root.render(
+        <StartScreen
+          onNew={() => {}}
+          onOpen={() => {}}
+          onOpenRecent={() => {}}
+          onRestoreDraft={() => {}}
+          onDismissDraft={() => {}}
+          onFileDrop={() => {}}
+          onOpenDrive={() => {}}
+        />,
+      );
+    });
+    expect(container.querySelector('[data-testid="file-drive-button"]')?.textContent).toContain('File drive');
+  });
+
+  it('copies the selected file to the other pane when File drive is active', async () => {
+    const copy = vi.fn(async () => {});
+    act(() => {
+      root.render(
+        <DriveView
+          controller={controller(copy)}
+          keysEnabled
+          onOpenFile={() => {}}
+          onClose={() => {}}
+          initial={{ leftPath: 'C:\\left', rightPath: 'C:\\right', left: [file], right: [] }}
+        />,
+      );
+    });
+    const row = container.querySelector('[data-testid="drive-row-left-note.txt"]') as HTMLButtonElement;
+    act(() => row.click());
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F5', bubbles: true }));
+    });
+    expect(copy).toHaveBeenCalledWith(['C:\\left\\note.txt'], 'C:\\right', 'overwrite', expect.any(Function));
+  });
+
+  it('does not handle F5 while a document is active', () => {
+    const copy = vi.fn(async () => {});
+    act(() => {
+      root.render(
+        <DriveView
+          controller={controller(copy)}
+          keysEnabled={false}
+          onOpenFile={() => {}}
+          onClose={() => {}}
+          initial={{ leftPath: 'C:\\left', rightPath: 'C:\\right', left: [file], right: [] }}
+        />,
+      );
+    });
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F5', bubbles: true }));
+    });
+    expect(copy).not.toHaveBeenCalled();
+  });
+
+  it('opens a browser drive file with F4', async () => {
+    const read = vi.fn(async () => new Uint8Array([65, 66, 67, 68]));
+    const opened: Array<{ name: string; file: File }> = [];
+    const adapter = { ...controller(vi.fn()), driveRead: read } as unknown as PlatformAdapter;
+    act(() => {
+      root.render(
+        <DriveView
+          controller={adapter}
+          keysEnabled
+          onOpenFile={(result) => opened.push({ name: result.name, file: result.file })}
+          onClose={() => {}}
+          initial={{ leftPath: 'bdrive:1:docs', rightPath: 'bdrive:1:', left: [file], right: [] }}
+        />,
+      );
+    });
+    const row = container.querySelector('[data-testid="drive-row-left-note.txt"]') as HTMLButtonElement;
+    act(() => row.click());
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F4', bubbles: true }));
+    });
+    expect(read).toHaveBeenCalledWith('bdrive:1:docs/note.txt', 64 * 1024 * 1024);
+    expect(opened).toHaveLength(1);
+    expect(opened[0].name).toBe('note.txt');
+    expect(opened[0].file).toBeInstanceOf(File);
+    const text = await opened[0].file.text();
+    expect(text).toBe('ABCD');
+  });
+
+  it('extracts an archive into a folder named after the archive', async () => {
+    const extract = vi.fn(async () => {});
+    const archive = { ...file, name: 'Report.tar.gz' };
+    const adapter = { ...controller(vi.fn()), driveArchiveExtract: extract } as unknown as PlatformAdapter;
+    act(() => {
+      root.render(
+        <DriveView
+          controller={adapter}
+          keysEnabled
+          onOpenFile={() => {}}
+          onClose={() => {}}
+          initial={{ leftPath: 'C:\\left', rightPath: 'C:\\right', left: [archive], right: [] }}
+        />,
+      );
+    });
+    act(() => {
+      (container.querySelector('[data-testid="drive-row-left-Report.tar.gz"]') as HTMLButtonElement).click();
+    });
+    await act(async () => {
+      (container.querySelector('[data-testid="drive-extract"]') as HTMLButtonElement).click();
+    });
+    expect(extract).toHaveBeenCalledWith('C:\\left\\Report.tar.gz', [], 'C:\\left', 'overwrite', true);
+  });
+
+  it('saves the selected folder as a zip archive', async () => {
+    const pack = vi.fn(async () => {});
+    const folder = { ...file, name: 'Photos', directory: true };
+    const adapter = { ...controller(vi.fn()), driveArchivePack: pack } as unknown as PlatformAdapter;
+    act(() => {
+      root.render(
+        <DriveView
+          controller={adapter}
+          keysEnabled
+          onOpenFile={() => {}}
+          onClose={() => {}}
+          initial={{ leftPath: 'C:\\left', rightPath: 'C:\\right', left: [folder], right: [] }}
+        />,
+      );
+    });
+    act(() => {
+      (container.querySelector('[data-testid="drive-row-left-Photos"]') as HTMLButtonElement).click();
+    });
+    act(() => {
+      (container.querySelector('[data-testid="drive-pack"]') as HTMLButtonElement).click();
+    });
+    const dialog = container.querySelector('[data-testid="drive-pack-dialog"]') as HTMLElement;
+    expect((dialog.querySelector('[data-testid="drive-pack-name"]') as HTMLInputElement).value).toBe('Photos');
+    const save = Array.from(dialog.querySelectorAll('button')).find((button) => button.textContent === 'Save') as HTMLButtonElement;
+    await act(async () => {
+      save.click();
+    });
+    expect(pack).toHaveBeenCalledWith('C:\\left\\Photos.zip', ['C:\\left\\Photos']);
+  });
+
+  it('does not follow a link into another folder', async () => {
+    const list = vi.fn(async () => []);
+    const adapter = { ...controller(vi.fn()), driveList: list } as unknown as PlatformAdapter;
+    const link = { ...file, name: 'link', link: true };
+    act(() => {
+      root.render(
+        <DriveView
+          controller={adapter}
+          keysEnabled
+          onOpenFile={() => {}}
+          onClose={() => {}}
+          initial={{ leftPath: 'C:\\left', rightPath: 'C:\\right', left: [link], right: [] }}
+        />,
+      );
+    });
+    const row = container.querySelector('[data-testid="drive-row-left-link"]') as HTMLButtonElement;
+    act(() => row.click());
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F4', bubbles: true }));
+    });
+    expect(list).not.toHaveBeenCalled();
+    expect(container.querySelector('[data-testid="drive-message"]')?.textContent).toContain('That link stays where it is');
+  });
+});

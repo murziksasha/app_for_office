@@ -9,6 +9,7 @@ import {
   isPdfHeader,
   mergePdfs,
   pdfPageCount,
+  reorderAndDeletePages,
   rotatePages,
 } from './pdfTools';
 
@@ -54,6 +55,7 @@ export const PdfToolsDialog: React.FC<PdfToolsDialogProps> = ({
   const [range, setRange] = useState('');
   const [scope, setScope] = useState<'page' | 'all'>('page');
   const [pages, setPages] = useState<number | null>(null);
+  const [pageOrder, setPageOrder] = useState<number[]>([]);
   const [error, setError] = useState('');
   const [working, setWorking] = useState(false);
   const workingRef = React.useRef(false);
@@ -62,7 +64,9 @@ export const PdfToolsDialog: React.FC<PdfToolsDialogProps> = ({
     let cancel = false;
     pdfPageCount(pdfData)
       .then((count) => {
-        if (!cancel) setPages(count);
+        if (cancel) return;
+        setPages(count);
+        setPageOrder(Array.from({ length: count }, (_, idx) => idx));
       })
       .catch((err) => {
         if (!cancel) setError(messageFor(err));
@@ -71,6 +75,17 @@ export const PdfToolsDialog: React.FC<PdfToolsDialogProps> = ({
       cancel = true;
     };
   }, [pdfData]);
+
+  const movePageOrder = (index: number, delta: -1 | 1) => {
+    const nextIndex = index + delta;
+    if (nextIndex < 0 || nextIndex >= pageOrder.length) return;
+    setPageOrder((current) => {
+      const copy = [...current];
+      const [item] = copy.splice(index, 1);
+      copy.splice(nextIndex, 0, item);
+      return copy;
+    });
+  };
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -127,6 +142,11 @@ export const PdfToolsDialog: React.FC<PdfToolsDialogProps> = ({
         onCreate(derivedPdfName(fileName, 'extract'), bytes);
         return;
       }
+      if (tab === 'reorder') {
+        const bytes = await reorderAndDeletePages(pdfData, pageOrder);
+        onReplace(bytes);
+        return;
+      }
       const count = pages ?? (await pdfPageCount(pdfData));
       const page = currentPage >= 1 && currentPage <= count ? currentPage : 1;
       const indices = scope === 'all' ? Array.from({ length: count }, (_, index) => index) : [page - 1];
@@ -173,7 +193,7 @@ export const PdfToolsDialog: React.FC<PdfToolsDialogProps> = ({
       >
         <h2 style={{ fontSize: 16, fontWeight: 600, margin: '0 0 12px' }}>{t('pdf.tools')}</h2>
         <div style={{ display: 'flex', gap: 6, marginBottom: 16 }}>
-          {(['merge', 'split', 'rotate'] as PdfToolMode[]).map((item) => (
+          {(['merge', 'split', 'rotate', 'reorder'] as PdfToolMode[]).map((item) => (
             <button
               key={item}
               type="button"
@@ -275,6 +295,30 @@ export const PdfToolsDialog: React.FC<PdfToolsDialogProps> = ({
           </div>
         )}
 
+        {tab === 'reorder' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 240, overflow: 'auto' }}>
+            {pageOrder.map((origIndex, idx) => (
+              <div key={`${origIndex}-${idx}`} style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                <span style={{ flex: 1, fontSize: 13 }}>{t('pdf.pageItem', { page: origIndex + 1 })}</span>
+                <button type="button" onClick={() => movePageOrder(idx, -1)} disabled={idx === 0} style={smallButton}>
+                  {t('pdf.up')}
+                </button>
+                <button type="button" onClick={() => movePageOrder(idx, 1)} disabled={idx === pageOrder.length - 1} style={smallButton}>
+                  {t('pdf.down')}
+                </button>
+                <button
+                  type="button"
+                  disabled={pageOrder.length <= 1}
+                  onClick={() => setPageOrder((current) => current.filter((_, i) => i !== idx))}
+                  style={smallButton}
+                >
+                  {t('pdf.remove')}
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+
         {error && (
           <p role="alert" style={{ margin: '12px 0 0', fontSize: 13, color: 'var(--folio-danger, #9f1239)' }}>
             {error}
@@ -290,10 +334,20 @@ export const PdfToolsDialog: React.FC<PdfToolsDialogProps> = ({
               type="button"
               data-testid="pdf-tools-apply"
               onClick={() => void apply()}
-              disabled={working || (tab === 'merge' && files.length < 2) || (tab === 'split' && pages == null)}
+              disabled={
+                working ||
+                (tab === 'merge' && files.length < 2) ||
+                ((tab === 'split' || tab === 'reorder') && pages == null)
+              }
               style={{ ...smallButton, background: 'var(--folio-teal)', color: 'var(--folio-accent-contrast, #ffffff)', border: 'none' }}
             >
-              {working ? t('pdf.working') : tab === 'merge' ? t('pdf.combine') : t('pdf.extractAction')}
+              {working
+                ? t('pdf.working')
+                : tab === 'merge'
+                  ? t('pdf.combine')
+                  : tab === 'reorder'
+                    ? t('pdf.applyOrder')
+                    : t('pdf.extractAction')}
             </button>
           )}
         </div>

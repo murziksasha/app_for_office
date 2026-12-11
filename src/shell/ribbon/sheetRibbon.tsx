@@ -1,7 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useState } from 'react';
 import type { WorkbookInstance } from '@fortune-sheet/react';
-import { DraftItem, EditorState, DocumentKind, RecentItem, SlideElement } from '../../types';
-import type { SlideCommandState, SlideEditorHandle } from '../../slides/SlideEditor';
 import {
   autoSumSheet,
   clearSheetSelection,
@@ -26,87 +24,32 @@ import {
 } from '../../spreadsheet/sheetCommands';
 import { PrintSetupDialog } from '../../spreadsheet/PrintSetupDialog';
 import { defaultPrintSetup } from '../../spreadsheet/sheetPrint';
-import { clearFormatting } from '../../document/clearFormatting';
-import { applyDocumentStyle } from '../../document/styles';
 import {
   useFormatPainter,
   formatPainter,
-  captureDocumentFormat,
   captureSheetFormat,
 } from '../formatPainter';
 import { RibbonGroup } from './RibbonGroup';
-import { tabsFor, type RibbonTab } from './tabs';
 import { RibbonButton, ribbonFieldStyle } from './RibbonButton';
-import { LanguageButton } from '../LanguageButton';
-import { i18n, t } from '../../i18n/instance';
-import { Backstage } from '../Backstage';
-import { LinkDialog } from '../LinkDialog';
-import { CommandSearch } from '../CommandSearch';
-import { QuickAccess } from '../QuickAccess';
-import { handleKeyTipKey, TAB_KEY_TIPS, type KeyTipMode } from '../keyTips';
-import type { JSONContent } from '@tiptap/core';
-import { formatMargin, marginUnit, pageSetupFromDoc, parseMargin, type PageSetup } from '../../document/pageSetup';
+import { t } from '../../i18n/instance';
 import {
-  Save,
   Printer,
-  X,
   Undo2,
   Redo2,
   Bold,
   Italic,
   Underline,
-  Strikethrough,
   AlignLeft,
   AlignCenter,
   AlignRight,
-  AlignJustify,
   List,
-  ListOrdered,
-  Table as TableIcon,
-  Image as ImageIcon,
-  Link as LinkIcon,
-  Minus,
-  FilePlus,
-  FolderOpen,
-  SaveAll,
-  FileText,
   Search,
-  Highlighter,
-  Indent as IndentIcon,
-  Outdent as OutdentIcon,
-  SeparatorHorizontal,
-  Scissors,
-  Copy,
-  ClipboardPaste,
-  Presentation,
-  Type,
-  Video,
   Square,
-  Circle,
-  Triangle,
   Trash2,
-  ChevronUp,
-  ChevronDown,
   WrapText,
   Eraser,
   Plus,
-  Grid,
-  LayoutGrid,
-  Palette,
-  BringToFront,
-  SendToBack,
-  AlignStartHorizontal,
-  AlignCenterHorizontal,
-  AlignEndHorizontal,
-  AlignStartVertical,
-  AlignCenterVertical,
-  AlignEndVertical,
-  AlignHorizontalDistributeCenter,
-  AlignVerticalDistributeCenter,
   Paintbrush,
-  Superscript,
-  Subscript,
-  RemoveFormatting,
   Merge,
   Split,
   Grid2x2,
@@ -116,10 +59,9 @@ import {
   ArrowDownZA,
   ListFilter,
   Sigma,
-  SpellCheck,
 } from 'lucide-react';
 
-import { commandRow, useEditorTick, clip } from './shared';
+import { commandRow } from './shared';
 import { FontPicker } from '../../fonts/FontPicker';
 import { canonicalFamilyName, DEFAULT_SPREADSHEET_FONT } from '../../fonts/names';
 const SHEET_FONT_SIZES = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 36];

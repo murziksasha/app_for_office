@@ -43,7 +43,22 @@ A desktop office app overwrites the open file and asks with real button names. A
 
 ---
 
-## 3. File Associations
+## 3. File Drive Commands
+
+### The Rule
+File drive commands are the `folio_drive_*` functions in `src-tauri/src/drive.rs`, registered in `generate_handler!`. They check `drive_roots` as specified in [`file-drive.md`](./file-drive.md). They do not add a Tauri plugin, a shell association, or a network capability. `app.security.csp` stays null.
+
+`folio_drive_read` and `folio_drive_zip_read` return raw bytes. `folio_read` stays a JSON payload.
+
+### The Reason
+Drive browsing is local disk I/O with its own session roots. A plugin or an open network CSP would leave the offline guarantee.
+
+### The Check
+`src-tauri/src/lib.rs` registers the drive commands beside the document commands. `cargo test --manifest-path src-tauri/Cargo.toml --lib drive::` covers grants, copy, delete, zip slip, and the read cap.
+
+---
+
+## 4. File Associations
 
 ### The Rule
 The NSIS installer registers Folio for `.docx`, `.odt`, `.rtf`, `.txt`, `.md`, `.html`, `.htm`, `.xlsx`, `.csv`, `.tsv`, `.pptx`, `.pdf`, `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.svg`, and `.bmp`.
@@ -60,7 +75,7 @@ Shell integration should make Folio the handler for the formats it can edit, wit
 
 ---
 
-## 4. Browser Shell
+## 5. Browser Shell
 
 ### The Rule
 The browser runs the same tabs, dirty marks, and in-page prompts. Save uses the File System Access API when the browser provides it, and a download otherwise. There is no second single-document browser app. A browser file is the same tab only when `isSameEntry` succeeds.
@@ -73,7 +88,7 @@ The editors and the file rules should not fork just because the window is a brow
 
 ---
 
-## 5. Portable Copy
+## 6. Portable Copy
 
 ### The Rule
 A folder that contains `portable.txt` beside the executable is a portable copy.

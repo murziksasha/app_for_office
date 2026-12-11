@@ -5,7 +5,6 @@ import {
   downloadBlob,
   pickFileToOpen,
   saveToFileSystem as platformSaveToFileSystem,
-  PlatformFileResult,
   PlatformSaveResult,
 } from '../platform';
 

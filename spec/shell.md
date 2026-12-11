@@ -163,3 +163,16 @@ Users need immediate feedback on document position, page metrics, selection stat
 
 ### The Check
 `tests/pagination.test.ts` covers page counting and caret page location. `tests/sheet_commands.test.ts` verifies selectionStats over numeric, text, and empty cells. `e2e/document-tools.spec.ts` inserts a page break and reads "Page 2 of 2".
+
+---
+
+## 8. File Drive
+
+### The Rule
+File drive is a two-pane local folder browser. The button is on the start screen and in the ribbon title row. While it is the visible surface and no document tab is active, `F2` through `F8` are drive keys, as specified in [`file-drive.md`](./file-drive.md). While a document tab is active, the drive does not take those keys. `F5` and `Shift+F5` remain the slideshow shortcuts on a presentation. Opening a file from the drive uses the normal open pipeline and hides the drive until the user returns to it.
+
+### The Reason
+Folder browsing is part of the same window. Its keys must not replace slideshow or editor shortcuts behind an open tab.
+
+### The Check
+`tests/drive_view.test.tsx` covers the start-screen button and the `F5` gate.

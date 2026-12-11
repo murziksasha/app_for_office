@@ -822,7 +822,7 @@ export const DocumentEditor: React.FC<DocumentEditorProps> = ({
                         placeholder={t('document.footnotePlaceholder') || 'Footnote text...'}
                         onChange={(e) => {
                           const val = e.target.value;
-                          (editor?.commands as any).updateFootnoteText(fn.id, val);
+                          (editor?.commands as any)?.updateFootnoteText?.(fn.id, val);
                           setFootnotes((prev) =>
                             prev.map((item) => (item.id === fn.id ? { ...item, text: val } : item))
                           );

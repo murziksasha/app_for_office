@@ -1,6 +1,10 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::sync::Mutex;
+
+mod archive;
+mod drive;
 use tauri::{Emitter, Manager};
 use tauri_plugin_single_instance::init as single_instance_init;
 
@@ -52,6 +56,9 @@ pub struct AppState {
     allowed_paths: Mutex<HashSet<PathBuf>>,
     trusted_paths: Mutex<HashSet<PathBuf>>,
     launch_paths: Mutex<Vec<String>>,
+    pub drive_roots: Mutex<HashSet<PathBuf>>,
+    pub drive_busy: AtomicBool,
+    pub drive_cancel: AtomicBool,
 }
 
 #[derive(serde::Serialize)]
@@ -138,8 +145,13 @@ fn folio_pick_open(app: tauri::AppHandle, state: tauri::State<AppState>) -> Resu
             &[
                 "docx", "odt", "rtf", "txt", "md", "html", "htm", "xlsx", "csv", "tsv", "pptx",
                 "pdf", "png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "tmdx", "pmdx", "prdx",
-                "tmd", "pmd", "prd",
+                "tmd", "pmd", "prd", "zip", "7z", "rar", "tar", "gz", "bz2", "xz", "zst", "tgz",
+                "tbz2", "txz",
             ],
+        )
+        .add_filter(
+            "Archives",
+            &["zip", "7z", "rar", "tar", "gz", "bz2", "xz", "zst", "tgz", "tbz2", "txz"],
         )
         .add_filter("Document (*.tmdx)", &["tmdx"])
         .add_filter("Spreadsheet (*.pmdx)", &["pmdx"])
@@ -170,7 +182,11 @@ fn folio_pick_open(app: tauri::AppHandle, state: tauri::State<AppState>) -> Resu
                 .unwrap_or_default()
                 .to_string_lossy()
                 .to_string();
-            let bytes = std::fs::read(&path).map_err(|e| format!("Failed to read file: {}", e))?;
+            let bytes = if archive::is_archive_name(&name) {
+                Vec::new()
+            } else {
+                std::fs::read(&path).map_err(|e| format!("Failed to read file: {}", e))?
+            };
             state.trust_path(&app, &path);
             opened.push(FilePayload {
                 path: path_str,
@@ -638,7 +654,34 @@ pub fn run() {
             folio_path_status,
             folio_take_launch_paths,
             folio_choose,
-            folio_user_region
+            folio_user_region,
+            drive::folio_drive_volumes,
+            drive::folio_drive_pick_folder,
+            drive::folio_drive_prepare,
+            drive::folio_drive_grant,
+            drive::folio_drive_allow_file,
+            drive::folio_drive_list,
+            drive::folio_drive_mkdir,
+            drive::folio_drive_rename,
+            drive::folio_drive_copy,
+            drive::folio_drive_move,
+            drive::folio_drive_cancel,
+            drive::folio_drive_delete,
+            drive::folio_drive_search,
+            drive::folio_drive_size,
+            drive::folio_drive_read,
+            drive::folio_drive_zip_list,
+            drive::folio_drive_zip_read,
+            drive::folio_drive_zip_extract,
+            drive::folio_drive_zip_add,
+            drive::folio_drive_zip_remove,
+            drive::folio_drive_archive_list,
+            drive::folio_drive_archive_read,
+            drive::folio_drive_archive_extract,
+            drive::folio_drive_archive_pack,
+            drive::folio_drive_checksum,
+            drive::folio_drive_batch_rename,
+            drive::folio_drive_content_search
         ])
         .run(context)
         .expect("error while running folio tauri application");

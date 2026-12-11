@@ -7,6 +7,7 @@ import {
   extractPages,
   mergePdfs,
   parsePageRanges,
+  reorderAndDeletePages,
   rotatePages,
   uniquePdfName,
 } from '../src/pdf/pdfTools';
@@ -73,5 +74,22 @@ describe('PDF tools', () => {
     expect(created.isDirty).toBe(true);
     expect(created.filePath).toBeUndefined();
     expect(stampClean(created).isDirty).toBe(false);
+  });
+
+  it('reorders and deletes pages and rejects invalid page orders', async () => {
+    const doc = await PDFDocument.create();
+    doc.addPage([100, 100]);
+    doc.addPage([200, 200]);
+    doc.addPage([300, 300]);
+    const pdf = new Uint8Array(await doc.save());
+
+    const reordered = await reorderAndDeletePages(pdf, [2, 0]);
+    const loaded = await PDFDocument.load(reordered);
+    expect(loaded.getPageCount()).toBe(2);
+    expect(loaded.getPage(0).getWidth()).toBe(300);
+    expect(loaded.getPage(1).getWidth()).toBe(100);
+
+    await expect(reorderAndDeletePages(pdf, [])).rejects.toMatchObject({ code: 'empty' });
+    await expect(reorderAndDeletePages(pdf, [0, 5])).rejects.toMatchObject({ code: 'range' });
   });
 });

@@ -14,7 +14,7 @@ import {
 const PNG_BASE64 =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 
-function pngBytes(): Uint8Array {
+function pngBytes(): Uint8Array<ArrayBuffer> {
   const binary = atob(PNG_BASE64);
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
@@ -91,6 +91,6 @@ describe('clipboard pictures', () => {
     expect(await insertClipboardRaster(editor, file)).toBe(true);
 
     const image = editor.getJSON().content?.flatMap((node) => node.content ?? []).find((node) => node.type === 'image');
-    expect(image?.attrs?.src).toBe(`data:image/png;base64,${PNG_BASE64}`);
+    expect(image && 'attrs' in image ? image.attrs?.src : undefined).toBe(`data:image/png;base64,${PNG_BASE64}`);
   });
 });

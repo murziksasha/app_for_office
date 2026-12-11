@@ -1,4 +1,4 @@
-import { cachedFontBytes, readBundledFontBytes, rememberFontBytes } from './bytes';
+import { cachedFontBytes, readBundledFontBytes } from './bytes';
 import { bundledFamilies } from './catalog';
 import { readFamilyFaceBytes, resolveFontFamily, subscribeFonts } from './registry';
 import type { FontFamilyRecord, FontStyleName } from './types';

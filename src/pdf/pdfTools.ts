@@ -1,6 +1,6 @@
 import { PDFDocument, degrees } from 'pdf-lib';
 
-export type PdfToolMode = 'merge' | 'split' | 'rotate';
+export type PdfToolMode = 'merge' | 'split' | 'rotate' | 'reorder';
 export type PdfTurn = 90 | 180 | 270;
 export type PdfToolCode = 'protected' | 'unreadable' | 'range' | 'empty' | 'notPdf';
 
@@ -83,6 +83,19 @@ export async function rotatePages(pdf: Uint8Array, indices: number[], turn: PdfT
     page.setRotation(degrees((angle + turn) % 360));
   }
   return copyBytes(await src.save());
+}
+
+export async function reorderAndDeletePages(pdf: Uint8Array, pageOrder: number[]): Promise<Uint8Array> {
+  if (pageOrder.length === 0) throw new PdfToolError('empty');
+  const src = await loadPdf(pdf);
+  const count = src.getPageCount();
+  if (pageOrder.some((index) => !Number.isInteger(index) || index < 0 || index >= count)) {
+    throw new PdfToolError('range');
+  }
+  const out = await PDFDocument.create();
+  const copied = await out.copyPages(src, pageOrder);
+  copied.forEach((page) => out.addPage(page));
+  return copyBytes(await out.save());
 }
 
 export function derivedPdfName(sourceName: string, kind: 'merged' | 'extract'): string {

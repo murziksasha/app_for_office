@@ -1,0 +1,1421 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { t } from '../i18n/instance';
+import type { DriveCollision, DriveEntry, DriveProgress, DriveVolume, PlatformAdapter, PlatformFileResult, ZipEntryInfo } from '../platform';
+import { FileDriveButton } from './FileDriveButton';
+import { BatchRenameDialog } from './BatchRenameDialog';
+import {
+  applySelection,
+  baseName,
+  canOpenInFolio,
+  destIsInsideSource,
+  DRIVE_OPEN_LIMIT,
+  DRIVE_PREVIEW_LIMIT,
+  extensionOf,
+  formatBytes,
+  formatWhen,
+  imageMime,
+  isBrowserDrivePath,
+  isImageName,
+  isTextName,
+  archiveFolderStem,
+  archiveKind,
+  isArchiveName,
+  isZipName,
+  joinPath,
+  PACK_FORMATS,
+  SINGLE_PACK_FORMATS,
+  parentPath,
+  pushHistory,
+  sortEntries,
+  zipChildEntries,
+  zipFullName,
+  type SortKey,
+} from './model';
+
+type Side = 'left' | 'right';
+
+interface Pane {
+  path: string;
+  entries: DriveEntry[];
+  zipPath: string | null;
+  zipPrefix: string;
+  zipEntries: ZipEntryInfo[];
+  cursor: number;
+  anchor: number;
+  selected: string[];
+  sortKey: SortKey;
+  sortAsc: boolean;
+  history: string[];
+  historyIndex: number;
+}
+
+interface NameDialog {
+  kind: 'name';
+  mode: 'mkdir' | 'rename';
+  value: string;
+}
+
+interface OverwriteChoice {
+  collision: DriveCollision;
+  rest: boolean;
+}
+
+type Dialog =
+  | { kind: 'grant'; path: string; side: Side }
+  | NameDialog
+  | { kind: 'delete'; permanent: boolean }
+  | { kind: 'overwrite'; name: string }
+  | { kind: 'search'; pattern: string; contentMode: boolean; matches: Array<{ path: string; snippet?: string }>; truncated: boolean }
+  | { kind: 'message'; text: string }
+  | { kind: 'pack'; name: string; format: string; password: string }
+  | { kind: 'password'; path: string; value: string; wrong: boolean }
+  | { kind: 'batchRename'; names: string[]; existingNames: string[] }
+  | { kind: 'checksum'; name: string; sha256: string; crc32: string; size: number }
+  | null;
+
+export interface DriveViewProps {
+  controller: PlatformAdapter;
+  keysEnabled: boolean;
+  onOpenFile: (file: PlatformFileResult) => void;
+  onClose: () => void;
+  archivePath?: string | null;
+  archiveNonce?: number;
+  initial?: {
+    leftPath: string;
+    rightPath: string;
+    left: DriveEntry[];
+    right: DriveEntry[];
+  };
+}
+
+function emptyPane(path = '', entries: DriveEntry[] = []): Pane {
+  return {
+    path,
+    entries,
+    zipPath: null,
+    zipPrefix: '',
+    zipEntries: [],
+    cursor: 0,
+    anchor: 0,
+    selected: [],
+    sortKey: 'name',
+    sortAsc: true,
+    history: path ? [path] : [],
+    historyIndex: path ? 0 : -1,
+  };
+}
+
+const DRIVE_ERRORS: Record<string, string> = {
+  DRIVE_LINK_ESCAPE: 'drive.linkEscape',
+  DRIVE_GRANT_REQUIRED: 'drive.grantRequired',
+  'That link stays where it is. Folio will not follow it.': 'drive.linkEscape',
+  'That file is larger than Folio can read here.': 'drive.tooLarge',
+  'Folio only opens fixed and removable drives.': 'drive.fixedDrive',
+  'Choose the real folder. Folio will not grant a link.': 'drive.grantLink',
+  'Folio will not delete the folder you allowed.': 'drive.keepRoot',
+  'Folio will not move the folder you allowed.': 'drive.keepRoot',
+  'That name is already there.': 'drive.nameTaken',
+  'This archive is password-protected.': 'drive.password',
+  'That password is incorrect.': 'drive.wrongPassword',
+  'Folio cannot open a multi-volume archive.': 'drive.multiVolume',
+  'Folio cannot save a RAR archive. Choose 7z or zip.': 'drive.rarWrite',
+  'This archive format is available in the Folio desktop app.': 'drive.desktopArchive',
+  'Choose one file for this archive format.': 'drive.oneFile',
+};
+
+function rawError(error: unknown): string {
+  return typeof error === 'string' ? error : error instanceof Error ? error.message : '';
+}
+
+function errorText(error: unknown): string {
+  const raw = rawError(error);
+  if (!raw) return t('drive.failed');
+  for (const [needle, key] of Object.entries(DRIVE_ERRORS)) {
+    if (raw.includes(needle)) return t(key);
+  }
+  return raw;
+}
+
+function needsGrant(error: unknown): boolean {
+  return rawError(error).includes('DRIVE_GRANT_REQUIRED');
+}
+
+function visibleEntries(pane: Pane): DriveEntry[] {
+  const source = pane.zipPath ? zipChildEntries(pane.zipEntries, pane.zipPrefix) : pane.entries;
+  return sortEntries(source, pane.sortKey, pane.sortAsc);
+}
+
+function rowNames(pane: Pane): string[] {
+  const names = visibleEntries(pane).map((entry) => entry.name);
+  const showParent = Boolean(pane.zipPath || parentPath(pane.path));
+  return showParent ? ['..', ...names] : names;
+}
+
+function sameDirectory(left: string, right: string): boolean {
+  return left.replace(/[\\/]+$/, '').toLowerCase() === right.replace(/[\\/]+$/, '').toLowerCase();
+}
+
+export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, onOpenFile, onClose, initial, archivePath, archiveNonce = 0 }) => {
+  const [panes, setPanes] = useState<{ left: Pane; right: Pane }>(() => ({
+    left: emptyPane(initial?.leftPath || '', initial?.left || []),
+    right: emptyPane(initial?.rightPath || '', initial?.right || []),
+  }));
+  const [activeSide, setActiveSide] = useState<Side>('left');
+  const [volumes, setVolumes] = useState<DriveVolume[] | null>(null);
+  const [dialog, setDialog] = useState<Dialog>(null);
+  const [job, setJob] = useState<DriveProgress | null>(null);
+  const [viewer, setViewer] = useState<{ name: string; text?: string; url?: string } | null>(null);
+  const panesRef = useRef(panes);
+  const activeRef = useRef(activeSide);
+  const dialogRef = useRef(dialog);
+  const viewerRef = useRef(viewer);
+  const overwriteRef = useRef<((choice: OverwriteChoice | null) => void) | null>(null);
+  const passwordPromptRef = useRef<((password: string | null) => void) | null>(null);
+  const archivePasswordsRef = useRef<Map<string, string>>(new Map());
+  const pendingArchive = useRef<string | null>(null);
+  const typed = useRef({ text: '', at: 0 });
+  panesRef.current = panes;
+  activeRef.current = activeSide;
+  dialogRef.current = dialog;
+  viewerRef.current = viewer;
+
+  useEffect(() => {
+    let stop = () => {};
+    let alive = true;
+    void controller.driveVolumes().then((list) => {
+      if (alive) setVolumes(list);
+    }).catch(() => {
+      if (alive) setVolumes(null);
+    });
+    void controller.listenDriveProgress((progress) => setJob(progress)).then((unlisten) => {
+      stop = unlisten;
+    });
+    return () => {
+      alive = false;
+      stop();
+    };
+  }, [controller]);
+
+  const update = (side: Side, recipe: (pane: Pane) => Pane) => {
+    setPanes((current) => ({ ...current, [side]: recipe(current[side]) }));
+  };
+
+  const showError = (error: unknown) => setDialog({ kind: 'message', text: errorText(error) });
+
+  const prepareGrant = async (side: Side, path: string) => {
+    try {
+      const canonical = await controller.drivePrepare(path);
+      setDialog({ kind: 'grant', path: canonical, side });
+    } catch (error) {
+      showError(error);
+    }
+  };
+
+  const loadDirectory = async (
+    side: Side,
+    path: string,
+    historyMode: 'push' | 'keep' | 'jump',
+    offerGrant = false,
+  ): Promise<boolean> => {
+    try {
+      const entries = await controller.driveList(path);
+      update(side, (pane) => {
+        let history = pane.history;
+        let historyIndex = pane.historyIndex;
+        if (historyMode === 'push') {
+          const next = pushHistory(pane.history, pane.historyIndex, path);
+          history = next.history;
+          historyIndex = next.index;
+        }
+        return {
+          ...pane,
+          path,
+          entries,
+          zipPath: null,
+          zipPrefix: '',
+          zipEntries: [],
+          selected: [],
+          cursor: 0,
+          anchor: 0,
+          history,
+          historyIndex,
+        };
+      });
+      return true;
+    } catch (error) {
+      if (offerGrant && needsGrant(error)) {
+        await prepareGrant(side, path);
+        return false;
+      }
+      showError(error);
+      return false;
+    }
+  };
+
+  const grantAndOpen = async (side: Side, path: string) => {
+    try {
+      const granted = await controller.driveGrant(path);
+      setDialog(null);
+      const opened = await loadDirectory(side, granted, 'push');
+      const archive = pendingArchive.current;
+      const parent = archive ? parentPath(archive) : null;
+      if (opened && archive && parent && sameDirectory(parent, granted)) {
+        pendingArchive.current = null;
+        await openZip(side, archive);
+      }
+    } catch (error) {
+      showError(error);
+    }
+  };
+
+  const chooseFolder = async (side: Side) => {
+    try {
+      const picked = await controller.drivePickFolder();
+      if (!picked) return;
+      await prepareGrant(side, picked);
+    } catch (error) {
+      showError(error);
+    }
+  };
+
+  const askArchivePassword = (archivePath: string, wrong: boolean) =>
+    new Promise<string | null>((resolve) => {
+      passwordPromptRef.current = resolve;
+      setDialog({ kind: 'password', path: archivePath, value: '', wrong });
+    });
+
+  const finishArchivePassword = (value: string | null) => {
+    const resolve = passwordPromptRef.current;
+    passwordPromptRef.current = null;
+    setDialog(null);
+    resolve?.(value);
+  };
+
+  const withArchivePassword = async <T,>(
+    archivePath: string,
+    work: (password?: string) => Promise<T>,
+  ): Promise<{ cancelled: true } | { cancelled: false; value: T }> => {
+    let pw = archivePasswordsRef.current.get(archivePath);
+    while (true) {
+      try {
+        return { cancelled: false, value: await work(pw) };
+      } catch (error) {
+        const msg = rawError(error);
+        const needsPw = msg.includes('This archive is password-protected.');
+        const wrongPw = msg.includes('That password is incorrect.');
+        if (!needsPw && !wrongPw) throw error;
+        if (wrongPw) archivePasswordsRef.current.delete(archivePath);
+        const entered = await askArchivePassword(archivePath, wrongPw);
+        if (entered == null) return { cancelled: true };
+        archivePasswordsRef.current.set(archivePath, entered);
+        pw = entered;
+      }
+    }
+  };
+
+  const openZip = async (side: Side, zipPath: string) => {
+    try {
+      const result = await withArchivePassword(zipPath, (pw) => controller.driveArchiveList(zipPath, pw));
+      if (result.cancelled) return;
+      update(side, (pane) => ({ ...pane, zipPath, zipPrefix: '', zipEntries: result.value, selected: [], cursor: 0, anchor: 0 }));
+    } catch (error) {
+      showError(error);
+    }
+  };
+
+  useEffect(() => {
+    if (!archivePath) return;
+    let cancelled = false;
+    pendingArchive.current = archivePath;
+    const parent = parentPath(archivePath);
+    if (!parent) return;
+    void (async () => {
+      const opened = await loadDirectory('left', parent, 'push', true);
+      if (cancelled) return;
+      if (opened) {
+        pendingArchive.current = null;
+        await openZip('left', archivePath);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [archivePath, archiveNonce]);
+
+  const goUp = (side: Side) => {
+    const pane = panesRef.current[side];
+    if (pane.zipPath) {
+      const prefix = pane.zipPrefix.replace(/\/$/, '');
+      const slash = prefix.lastIndexOf('/');
+      if (prefix) {
+        update(side, (current) => ({ ...current, zipPrefix: slash >= 0 ? `${prefix.slice(0, slash)}/` : '', selected: [], cursor: 0 }));
+        return;
+      }
+      update(side, (current) => ({ ...current, zipPath: null, zipPrefix: '', zipEntries: [], selected: [], cursor: 0 }));
+      return;
+    }
+    const parent = parentPath(pane.path);
+    if (parent) void loadDirectory(side, parent, 'push');
+  };
+
+  const selectedOrCursor = (side: Side): string[] => {
+    const pane = panesRef.current[side];
+    if (pane.selected.length) return pane.selected;
+    const name = rowNames(pane)[pane.cursor];
+    return name && name !== '..' ? [name] : [];
+  };
+
+  const entryAt = (pane: Pane, name: string): DriveEntry | undefined => {
+    return visibleEntries(pane).find((entry) => entry.name === name);
+  };
+
+  const fullPath = (pane: Pane, name: string): string => joinPath(pane.path, name);
+
+  const activate = async (side: Side, name: string) => {
+    const pane = panesRef.current[side];
+    if (name === '..') {
+      goUp(side);
+      return;
+    }
+    const entry = entryAt(pane, name);
+    if (!entry) return;
+    if (entry.link) {
+      setDialog({ kind: 'message', text: t('drive.linkEscape') });
+      return;
+    }
+    if (pane.zipPath) {
+      if (entry.directory) {
+        update(side, (current) => ({
+          ...current,
+          zipPrefix: zipFullName(current.zipPrefix, name, true),
+          selected: [],
+          cursor: 0,
+        }));
+        return;
+      }
+      await openBytes(pane.zipPath, zipFullName(pane.zipPrefix, name, false), name);
+      return;
+    }
+    const path = fullPath(pane, name);
+    if (entry.directory) {
+      await loadDirectory(side, path, 'push');
+      return;
+    }
+    if (isArchiveName(name)) {
+      await openZip(side, path);
+      return;
+    }
+    await openBytes(null, path, name);
+  };
+
+  const openBytes = async (zipPath: string | null, pathOrName: string, name: string) => {
+    if (!canOpenInFolio(name)) {
+      setDialog({ kind: 'message', text: t('drive.cannotOpen') });
+      return;
+    }
+    try {
+      if (zipPath || !controller.isDesktop || isBrowserDrivePath(pathOrName)) {
+        const bytes = zipPath
+          ? await (async () => {
+              const res = await withArchivePassword(zipPath, (pw) => controller.driveArchiveRead(zipPath, pathOrName, DRIVE_OPEN_LIMIT, pw));
+              if (res.cancelled) return null;
+              return res.value;
+            })()
+          : await controller.driveRead(pathOrName, DRIVE_OPEN_LIMIT);
+        if (!bytes) return;
+        const file = new File([bytes.slice().buffer], name);
+        onOpenFile({ file, name });
+        return;
+      }
+      const allowed = await controller.driveAllowFile(pathOrName);
+      onOpenFile(await controller.readFile(allowed));
+    } catch (error) {
+      showError(error);
+    }
+  };
+
+  const showViewer = (next: { name: string; text?: string; url?: string }) => {
+    const previous = viewerRef.current?.url;
+    if (previous && previous !== next.url) URL.revokeObjectURL(previous);
+    setViewer(next);
+  };
+
+  const preview = async (side: Side) => {
+    const pane = panesRef.current[side];
+    const name = selectedOrCursor(side)[0];
+    if (!name) return;
+    const entry = entryAt(pane, name);
+    if (!entry || entry.directory || entry.link) {
+      if (entry?.link) setDialog({ kind: 'message', text: t('drive.linkEscape') });
+      return;
+    }
+    try {
+      const bytes = pane.zipPath
+        ? await (async () => {
+            const res = await withArchivePassword(pane.zipPath!, (pw) =>
+              controller.driveArchiveRead(pane.zipPath!, zipFullName(pane.zipPrefix, name, false), DRIVE_PREVIEW_LIMIT, pw),
+            );
+            if (res.cancelled) return null;
+            return res.value;
+          })()
+        : await controller.driveRead(fullPath(pane, name), DRIVE_PREVIEW_LIMIT);
+      if (!bytes) return;
+      if (isImageName(name)) {
+        const url = URL.createObjectURL(new Blob([bytes.slice().buffer], { type: imageMime(name) }));
+        showViewer({ name, url });
+        return;
+      }
+      if (isTextName(name)) {
+        showViewer({ name, text: new TextDecoder().decode(bytes) });
+        return;
+      }
+      setDialog({ kind: 'message', text: t('drive.cannotOpen') });
+    } catch (error) {
+      showError(error);
+    }
+  };
+
+  const askOverwrite = (name: string) => new Promise<OverwriteChoice | null>((resolve) => {
+    overwriteRef.current = resolve;
+    setDialog({ kind: 'overwrite', name });
+  });
+
+  const finishOverwrite = (choice: OverwriteChoice | null) => {
+    const resolve = overwriteRef.current;
+    overwriteRef.current = null;
+    setDialog(null);
+    resolve?.(choice);
+  };
+
+  const withJob = async (jobId: string, currentName: string, work: () => Promise<void>) => {
+    setJob({ jobId, doneBytes: 0, totalBytes: null, currentName, finished: false, error: null });
+    try {
+      await work();
+    } finally {
+      setJob((current) => (current?.jobId === jobId ? null : current));
+    }
+  };
+
+  const otherSide = (side: Side): Side => (side === 'left' ? 'right' : 'left');
+
+  const transfer = async (kind: 'copy' | 'move') => {
+    const side = activeRef.current;
+    const source = panesRef.current[side];
+    const destSide = otherSide(side);
+    const dest = panesRef.current[destSide];
+    const names = selectedOrCursor(side);
+    if (!names.length) return;
+    if (source.zipPath && dest.zipPath) {
+      setDialog({ kind: 'message', text: t('drive.cannotOpen') });
+      return;
+    }
+    if (!dest.path || dest.zipPath && !source.zipPath && kind === 'move') {
+      if (!dest.zipPath) return;
+    }
+    try {
+      if (source.zipPath) {
+        if (!dest.path || dest.zipPath) return;
+        const inner = names.map((name) => zipFullName(source.zipPrefix, name, Boolean(entryAt(source, name)?.directory)));
+        let collision: DriveCollision = 'overwrite';
+        const conflict = names.find((name) => dest.entries.some((entry) => entry.name.toLowerCase() === name.replace(/\/$/, '').toLowerCase()));
+        if (conflict) {
+          const choice = await askOverwrite(conflict);
+          if (!choice) return;
+          collision = choice.collision;
+        }
+        await withJob('extract', names[0] || '', async () => {
+          await withArchivePassword(source.zipPath!, (pw) =>
+            pw !== undefined
+              ? controller.driveArchiveExtract(source.zipPath!, inner, dest.path, collision, false, pw)
+              : controller.driveArchiveExtract(source.zipPath!, inner, dest.path, collision, false),
+          );
+        });
+        await loadDirectory(destSide, dest.path, 'keep');
+        return;
+      }
+      if (dest.zipPath) {
+        if (kind === 'move' || !isZipName(dest.zipPath)) {
+          setDialog({ kind: 'message', text: kind === 'move' || isZipName(dest.zipPath) ? t('drive.copyIntoZip') : t('drive.packInstead') });
+          return;
+        }
+        const sources = names.map((name) => fullPath(source, name));
+        await withJob('zip', names[0] || '', () => controller.driveZipAdd(dest.zipPath!, dest.zipPrefix.replace(/\/$/, ''), sources));
+        await openZip(destSide, dest.zipPath);
+        return;
+      }
+      if (!source.path || !dest.path) return;
+      if (kind === 'move' && names.length === 1 && source.path === dest.path) {
+        setDialog({ kind: 'name', mode: 'rename', value: names[0] });
+        return;
+      }
+      for (const name of names) {
+        const entry = entryAt(source, name);
+        if (entry && destIsInsideSource(fullPath(source, name), dest.path, entry.directory)) {
+          setDialog({ kind: 'message', text: t('drive.copyIntoSelf') });
+          return;
+        }
+      }
+      let policy: DriveCollision | null = null;
+      for (const name of names) {
+        const conflict = dest.entries.some((entry) => entry.name.toLowerCase() === name.toLowerCase());
+        let collision: DriveCollision = 'overwrite';
+        if (conflict) {
+          if (policy) collision = policy;
+          else {
+            const choice = await askOverwrite(name);
+            if (!choice) return;
+            collision = choice.collision;
+            if (choice.rest) policy = collision;
+          }
+        }
+        const sources = [fullPath(source, name)];
+        if (kind === 'copy') await controller.driveCopy(sources, dest.path, collision, setJob);
+        else await controller.driveMove(sources, dest.path, collision, setJob);
+      }
+      await loadDirectory(destSide, dest.path, 'keep');
+      if (kind === 'move') await loadDirectory(side, source.path, 'keep');
+    } catch (error) {
+      showError(error);
+    }
+  };
+
+  const createFolder = async (name: string) => {
+    const side = activeRef.current;
+    const pane = panesRef.current[side];
+    if (!pane.path || pane.zipPath) return;
+    await controller.driveMkdir(pane.path, name);
+    await loadDirectory(side, pane.path, 'keep');
+  };
+
+  const renameEntry = async (name: string) => {
+    const side = activeRef.current;
+    const pane = panesRef.current[side];
+    const current = selectedOrCursor(side)[0];
+    if (!current || !pane.path || pane.zipPath) return;
+    await controller.driveRename(fullPath(pane, current), name);
+    await loadDirectory(side, pane.path, 'keep');
+  };
+
+  const removeSelected = async (permanent: boolean) => {
+    const side = activeRef.current;
+    const pane = panesRef.current[side];
+    const names = selectedOrCursor(side);
+    if (!names.length) return;
+    if (!controller.isDesktop && !permanent) {
+      setDialog({ kind: 'message', text: t('drive.desktopOnly') });
+      return;
+    }
+    try {
+      if (pane.zipPath) {
+        if (!isZipName(pane.zipPath)) {
+          setDialog({ kind: 'message', text: t('drive.packInstead') });
+          return;
+        }
+        const inner = names.map((name) => zipFullName(pane.zipPrefix, name, Boolean(entryAt(pane, name)?.directory)));
+        await withJob('zip', names[0] || '', () => controller.driveZipRemove(pane.zipPath!, inner));
+        await openZip(side, pane.zipPath);
+        return;
+      }
+      await withJob('delete', names[0] || '', () => controller.driveDelete(names.map((name) => fullPath(pane, name)), permanent || !controller.isDesktop));
+      await loadDirectory(side, pane.path, 'keep');
+    } catch (error) {
+      showError(error);
+    }
+  };
+
+  const extractSelected = async () => {
+    const side = activeRef.current;
+    const pane = panesRef.current[side];
+    const names = selectedOrCursor(side);
+    if (!names.length) return;
+    try {
+      if (pane.zipPath) {
+        const destSide = otherSide(side);
+        const dest = panesRef.current[destSide];
+        if (!dest.path || dest.zipPath) return;
+        const inner = names.map((name) => zipFullName(pane.zipPrefix, name, Boolean(entryAt(pane, name)?.directory)));
+        let collision: DriveCollision = 'overwrite';
+        const conflict = names.find((name) => dest.entries.some((entry) => entry.name.toLowerCase() === name.replace(/\/$/, '').toLowerCase()));
+        if (conflict) {
+          const choice = await askOverwrite(conflict);
+          if (!choice) return;
+          collision = choice.collision;
+        }
+        await withJob('extract', names[0] || '', async () => {
+          await withArchivePassword(pane.zipPath!, (pw) =>
+            pw !== undefined
+              ? controller.driveArchiveExtract(pane.zipPath!, inner, dest.path, collision, false, pw)
+              : controller.driveArchiveExtract(pane.zipPath!, inner, dest.path, collision, false),
+          );
+        });
+        await loadDirectory(destSide, dest.path, 'keep');
+        return;
+      }
+      if (!pane.path) return;
+      const archives = names.filter((name) => isArchiveName(name));
+      if (!archives.length) {
+        setDialog({ kind: 'message', text: t('drive.selectArchive') });
+        return;
+      }
+      for (const name of archives) {
+        const stem = archiveFolderStem(name);
+        let collision: DriveCollision = 'overwrite';
+        if (pane.entries.some((entry) => entry.name.toLowerCase() === stem.toLowerCase())) {
+          const choice = await askOverwrite(stem);
+          if (!choice) return;
+          if (choice.collision === 'skip') continue;
+          collision = choice.collision;
+        }
+        await withJob('extract', name, async () => {
+          const archiveFull = fullPath(pane, name);
+          await withArchivePassword(archiveFull, (pw) =>
+            pw !== undefined
+              ? controller.driveArchiveExtract(archiveFull, [], pane.path, collision, true, pw)
+              : controller.driveArchiveExtract(archiveFull, [], pane.path, collision, true),
+          );
+        });
+      }
+      await loadDirectory(side, pane.path, 'keep');
+    } catch (error) {
+      showError(error);
+    }
+  };
+
+  const openPack = () => {
+    const pane = panesRef.current[activeRef.current];
+    const names = selectedOrCursor(activeRef.current);
+    if (!pane.path || pane.zipPath || !names.length) {
+      setDialog({ kind: 'message', text: t('drive.selectArchive') });
+      return;
+    }
+    const base = names.length === 1 ? archiveFolderStem(names[0]) : 'archive';
+    setDialog({ kind: 'pack', name: base, format: 'zip', password: '' });
+  };
+
+  const saveArchive = async (name: string, format: string, password?: string) => {
+    const side = activeRef.current;
+    const pane = panesRef.current[side];
+    const names = selectedOrCursor(side);
+    if (!pane.path || pane.zipPath || !names.length) return;
+    const trimmed = name.trim().replace(/[\\/]/g, '');
+    if (!trimmed) return;
+    const fileName = trimmed.toLowerCase().endsWith(`.${format}`) ? trimmed : `${trimmed}.${format}`;
+    if (archiveKind(fileName) === 'rar') {
+      setDialog({ kind: 'message', text: t('drive.rarWrite') });
+      return;
+    }
+    const single = SINGLE_PACK_FORMATS.includes(format as (typeof SINGLE_PACK_FORMATS)[number]);
+    if (single && (names.length !== 1 || entryAt(pane, names[0])?.directory)) {
+      setDialog({ kind: 'message', text: t('drive.oneFile') });
+      return;
+    }
+    try {
+      let finalName = fileName;
+      if (pane.entries.some((entry) => entry.name.toLowerCase() === fileName.toLowerCase())) {
+        const choice = await askOverwrite(fileName);
+        if (!choice || choice.collision === 'skip') return;
+        if (choice.collision === 'rename') {
+          const stem = archiveFolderStem(fileName);
+          finalName = `${stem} (2).${format}`;
+        }
+      }
+      const sources = names.map((item) => fullPath(pane, item));
+      const cleanPassword = password?.trim();
+      await withJob('pack', finalName, () =>
+        cleanPassword
+          ? controller.driveArchivePack(joinPath(pane.path, finalName), sources, cleanPassword)
+          : controller.driveArchivePack(joinPath(pane.path, finalName), sources),
+      );
+      await loadDirectory(side, pane.path, 'keep');
+    } catch (error) {
+      showError(error);
+    }
+  };
+
+  const measure = async (side: Side, name: string) => {
+    const pane = panesRef.current[side];
+    if (pane.zipPath || !pane.path) return;
+    try {
+      await withJob('size', name, async () => {
+        const size = await controller.driveSize(fullPath(pane, name));
+        update(side, (current) => ({
+          ...current,
+          entries: current.entries.map((entry) => (entry.name === name ? { ...entry, size } : entry)),
+        }));
+      });
+    } catch (error) {
+      showError(error);
+    }
+  };
+
+  const onKey = (event: KeyboardEvent) => {
+    const target = event.target as HTMLElement | null;
+    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+    if (dialogRef.current || viewerRef.current) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        if (viewerRef.current?.url) URL.revokeObjectURL(viewerRef.current.url);
+        setViewer(null);
+        if (dialogRef.current?.kind === 'overwrite') finishOverwrite(null);
+        else setDialog(null);
+      }
+      return;
+    }
+    const side = activeRef.current;
+    const pane = panesRef.current[side];
+    const names = rowNames(pane);
+    const moveCursor = (next: number, mode: 'replace' | 'toggle' | 'range' | 'keep') => {
+      const index = Math.max(0, Math.min(names.length - 1, next));
+      if (mode === 'keep') {
+        update(side, (current) => ({ ...current, cursor: index }));
+        return;
+      }
+      const selection = applySelection(names, pane.selected, pane.anchor, index, mode === 'range' ? 'range' : mode);
+      update(side, (current) => ({ ...current, ...selection }));
+    };
+    if (event.key === 'Tab') {
+      event.preventDefault();
+      setActiveSide(otherSide(side));
+      return;
+    }
+    if (event.altKey && event.key === 'ArrowLeft') {
+      event.preventDefault();
+      const next = pane.historyIndex - 1;
+      if (next >= 0) {
+        void loadDirectory(side, pane.history[next], 'jump').then((ok) => {
+          if (ok) update(side, (current) => ({ ...current, historyIndex: next }));
+        });
+      }
+      return;
+    }
+    if (event.altKey && event.key === 'ArrowRight') {
+      event.preventDefault();
+      const next = pane.historyIndex + 1;
+      if (next < pane.history.length) {
+        void loadDirectory(side, pane.history[next], 'jump').then((ok) => {
+          if (ok) update(side, (current) => ({ ...current, historyIndex: next }));
+        });
+      }
+      return;
+    }
+    if (event.ctrlKey && ['F3', 'F4', 'F5', 'F6'].includes(event.key)) {
+      event.preventDefault();
+      const sortKey: SortKey = event.key === 'F4' ? 'ext' : event.key === 'F5' ? 'date' : event.key === 'F6' ? 'size' : 'name';
+      update(side, (current) => ({
+        ...current,
+        sortKey,
+        sortAsc: current.sortKey === sortKey ? !current.sortAsc : true,
+      }));
+      return;
+    }
+    if (event.altKey && event.key === 'F7') {
+      event.preventDefault();
+      setDialog({ kind: 'search', pattern: '*', contentMode: false, matches: [], truncated: false });
+      return;
+    }
+    if (event.key.length === 1 && !event.ctrlKey && !event.altKey && !event.metaKey && event.key !== ' ') {
+      const now = Date.now();
+      const text = now - typed.current.at < 700 ? `${typed.current.text}${event.key}` : event.key;
+      typed.current = { text, at: now };
+      const found = names.findIndex((name) => name !== '..' && name.toLowerCase().startsWith(text.toLowerCase()));
+      if (found >= 0) moveCursor(found, 'replace');
+      return;
+    }
+    switch (event.key) {
+      case 'ArrowDown':
+        event.preventDefault();
+        moveCursor(pane.cursor + 1, event.shiftKey ? 'range' : 'keep');
+        break;
+      case 'ArrowUp':
+        event.preventDefault();
+        moveCursor(pane.cursor - 1, event.shiftKey ? 'range' : 'keep');
+        break;
+      case 'Enter':
+        event.preventDefault();
+        void activate(side, names[pane.cursor] || '');
+        break;
+      case 'Backspace':
+        event.preventDefault();
+        goUp(side);
+        break;
+      case 'Insert':
+        event.preventDefault();
+        moveCursor(pane.cursor, 'toggle');
+        moveCursor(pane.cursor + 1, 'keep');
+        break;
+      case ' ':
+        event.preventDefault();
+        moveCursor(pane.cursor, 'toggle');
+        {
+          const name = names[pane.cursor];
+          const entry = name ? entryAt(pane, name) : undefined;
+          if (name && entry?.directory) void measure(side, name);
+        }
+        break;
+      case 'F2':
+        event.preventDefault();
+        if (pane.zipPath) void openZip(side, pane.zipPath);
+        else if (pane.path) void loadDirectory(side, pane.path, 'keep');
+        break;
+      case 'F3':
+        event.preventDefault();
+        void preview(side);
+        break;
+      case 'F4':
+        event.preventDefault();
+        void activate(side, names[pane.cursor] || '');
+        break;
+      case 'F5':
+        event.preventDefault();
+        void transfer('copy');
+        break;
+      case 'F6':
+        event.preventDefault();
+        void transfer('move');
+        break;
+      case 'F7':
+        event.preventDefault();
+        setDialog({ kind: 'name', mode: 'mkdir', value: '' });
+        break;
+      case 'F8':
+      case 'Delete':
+        event.preventDefault();
+        setDialog({ kind: 'delete', permanent: event.shiftKey || !controller.isDesktop });
+        break;
+      default:
+        break;
+    }
+  };
+
+  useEffect(() => {
+    if (!keysEnabled) return undefined;
+    const listener = (event: KeyboardEvent) => onKey(event);
+    window.addEventListener('keydown', listener);
+    return () => window.removeEventListener('keydown', listener);
+  });
+
+  const runSearch = async (pattern: string, contentMode = false) => {
+    const pane = panesRef.current[activeRef.current];
+    if (!pane.path || pane.zipPath) return;
+    try {
+      await withJob('search', pattern, async () => {
+        if (contentMode) {
+          const hits = await controller.driveContentSearch(pane.path, pattern);
+          setDialog({ kind: 'search', pattern, contentMode: true, matches: hits, truncated: hits.length >= 100 });
+        } else {
+          const result = await controller.driveSearch(pane.path, pattern);
+          setDialog({
+            kind: 'search',
+            pattern,
+            contentMode: false,
+            matches: result.matches.map((path) => ({ path })),
+            truncated: result.truncated,
+          });
+        }
+      });
+    } catch (error) {
+      showError(error);
+    }
+  };
+
+  const openBatchRename = () => {
+    const pane = panesRef.current[activeRef.current];
+    const names = selectedOrCursor(activeRef.current);
+    if (!pane.path || pane.zipPath || !names.length) return;
+    setDialog({
+      kind: 'batchRename',
+      names,
+      existingNames: pane.entries.map((e) => e.name),
+    });
+  };
+
+  const applyBatchRename = async (items: Array<{ from: string; to: string }>) => {
+    const side = activeRef.current;
+    const pane = panesRef.current[side];
+    if (!pane.path || pane.zipPath || !items.length) return;
+    try {
+      await withJob('rename', items[0].to, () =>
+        controller.driveBatchRename(items.map(({ from, to }) => [fullPath(pane, from), to])),
+      );
+      await loadDirectory(side, pane.path, 'keep');
+    } catch (error) {
+      showError(error);
+    }
+  };
+
+  const showChecksum = async () => {
+    const pane = panesRef.current[activeRef.current];
+    const name = selectedOrCursor(activeRef.current)[0];
+    if (!pane.path || pane.zipPath || !name) return;
+    const entry = entryAt(pane, name);
+    if (!entry || entry.directory) return;
+    try {
+      await withJob('checksum', name, async () => {
+        const result = await controller.driveChecksum(fullPath(pane, name));
+        setDialog({ kind: 'checksum', name, ...result });
+      });
+    } catch (error) {
+      showError(error);
+    }
+  };
+
+  const jumpToMatch = (match: string) => {
+    const side = activeRef.current;
+    const parent = parentPath(match);
+    const name = baseName(match);
+    setDialog(null);
+    if (!parent) return;
+    void loadDirectory(side, parent, 'push').then(() => {
+      update(side, (pane) => ({ ...pane, selected: [name], cursor: Math.max(0, rowNames({ ...pane, path: parent }).indexOf(name)) }));
+    });
+  };
+
+  return (
+    <div data-testid="drive-view" style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, background: 'var(--folio-bg)', color: 'var(--folio-ink)' }}>
+      <header style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', borderBottom: '1px solid var(--folio-border)', background: 'var(--folio-ribbon-bg)' }}>
+        <FileDriveButton active onClick={onClose} />
+        <strong style={{ fontSize: 13 }}>{t('drive.title')}</strong>
+        {job && !job.finished && (
+          <span style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center', fontSize: 12 }}>
+            <span>{job.currentName}</span>
+            <button type="button" onClick={() => void controller.driveCancel()} style={quietButton}>{t('drive.cancelJob')}</button>
+          </span>
+        )}
+      </header>
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', flex: 1, minHeight: 0 }}>
+        {(['left', 'right'] as Side[]).map((side) => (
+          <PaneView
+            key={side}
+            side={side}
+            pane={panes[side]}
+            active={activeSide === side}
+            volumes={volumes}
+            desktop={controller.isDesktop}
+            onFocus={() => setActiveSide(side)}
+            onVolume={(path) => void prepareGrant(side, path)}
+            onChoose={() => void chooseFolder(side)}
+            onPath={(path) => void loadDirectory(side, path, 'push', true)}
+            onSort={(sortKey) => update(side, (pane) => ({ ...pane, sortKey, sortAsc: pane.sortKey === sortKey ? !pane.sortAsc : true }))}
+            onRow={(index, mode) => {
+              const names = rowNames(panes[side]);
+              const selection = applySelection(names, panes[side].selected, panes[side].anchor, index, mode);
+              update(side, (pane) => ({ ...pane, ...selection }));
+            }}
+            onOpen={(name) => void activate(side, name)}
+          />
+        ))}
+      </div>
+      <footer style={{ display: 'flex', gap: 6, padding: 8, borderTop: '1px solid var(--folio-border)', background: 'var(--folio-ribbon-bg)' }}>
+        <KeyButton testId="drive-key-f3" label="F3" title={t('drive.view')} onClick={() => void preview(activeSide)} />
+        <KeyButton testId="drive-key-f4" label="F4" title={t('drive.edit')} onClick={() => void activate(activeSide, rowNames(panes[activeSide])[panes[activeSide].cursor] || '')} />
+        <KeyButton testId="drive-key-f5" label="F5" title={t('drive.copy')} onClick={() => void transfer('copy')} />
+        <KeyButton testId="drive-key-f6" label="F6" title={t('drive.move')} onClick={() => void transfer('move')} />
+        <KeyButton testId="drive-key-f7" label="F7" title={t('drive.newFolder')} onClick={() => setDialog({ kind: 'name', mode: 'mkdir', value: '' })} />
+        <KeyButton testId="drive-key-f8" label="F8" title={t('drive.delete')} onClick={() => setDialog({ kind: 'delete', permanent: !controller.isDesktop })} />
+        <KeyButton testId="drive-extract" label={t('drive.extract')} title={t('drive.extract')} onClick={() => void extractSelected()} />
+        <KeyButton testId="drive-pack" label={t('drive.saveArchive')} title={t('drive.saveArchive')} onClick={openPack} />
+        <KeyButton testId="drive-batch-rename" label={t('drive.batchRename')} title={t('drive.batchRename')} onClick={openBatchRename} />
+        <KeyButton testId="drive-checksum" label={t('drive.checksum')} title={t('drive.checksum')} onClick={() => void showChecksum()} />
+        <KeyButton testId="drive-search-btn" label={t('drive.search')} title={t('drive.search')} onClick={() => setDialog({ kind: 'search', pattern: '', contentMode: false, matches: [], truncated: false })} />
+      </footer>
+      {dialog?.kind === 'grant' && (
+        <Modal title={t('drive.grantTitle')} testId="drive-grant">
+          <p style={copyStyle}>{t('drive.grantBody', { path: dialog.path })}</p>
+          <DialogButtons
+            confirm={t('drive.allow')}
+            onCancel={() => setDialog(null)}
+            onConfirm={() => void grantAndOpen(dialog.side, dialog.path)}
+          />
+        </Modal>
+      )}
+      {dialog?.kind === 'name' && (
+        <Modal title={dialog.mode === 'mkdir' ? t('drive.newFolder') : t('drive.rename')} testId="drive-name">
+          <input
+            data-testid="drive-name-input"
+            value={dialog.value}
+            autoFocus
+            onChange={(event) => setDialog({ ...dialog, value: event.target.value })}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault();
+                const value = dialog.value.trim();
+                setDialog(null);
+                void (dialog.mode === 'mkdir' ? createFolder(value) : renameEntry(value)).catch(showError);
+              }
+            }}
+            style={{ ...fieldStyle, width: '100%', marginBottom: 12 }}
+          />
+          <DialogButtons
+            confirm={t('drive.create')}
+            onCancel={() => setDialog(null)}
+            onConfirm={() => {
+              const value = dialog.value.trim();
+              setDialog(null);
+              void (dialog.mode === 'mkdir' ? createFolder(value) : renameEntry(value)).catch(showError);
+            }}
+          />
+        </Modal>
+      )}
+      {dialog?.kind === 'delete' && (
+        <Modal title={t('drive.confirmDelete')} testId="drive-delete">
+          <p style={copyStyle}>{dialog.permanent ? t('drive.deletePermanent', { count: selectedOrCursor(activeSide).length }) : t('drive.deleteBody', { count: selectedOrCursor(activeSide).length })}</p>
+          <DialogButtons confirm={t('drive.delete')} onCancel={() => setDialog(null)} onConfirm={() => { setDialog(null); void removeSelected(dialog.permanent); }} />
+        </Modal>
+      )}
+      {dialog?.kind === 'overwrite' && (
+        <OverwriteDialog name={dialog.name} onChoose={finishOverwrite} />
+      )}
+      {dialog?.kind === 'search' && (
+        <Modal title={t('drive.search')} testId="drive-search">
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              void runSearch(dialog.pattern, dialog.contentMode);
+            }}
+            style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 8 }}
+          >
+            <div style={{ display: 'flex', gap: 8 }}>
+              <input data-testid="drive-search-input" value={dialog.pattern} onChange={(event) => setDialog({ ...dialog, pattern: event.target.value })} style={{ ...fieldStyle, flex: 1 }} />
+              <button type="submit" style={primaryButton}>{t('drive.searchGo')}</button>
+            </div>
+            <label style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 12 }}>
+              <input
+                type="checkbox"
+                checked={dialog.contentMode}
+                onChange={(event) => setDialog({ ...dialog, contentMode: event.target.checked })}
+              />
+              {t('drive.searchInsideFiles')}
+            </label>
+          </form>
+          {dialog.truncated && <p style={copyStyle}>{t('drive.searchTruncated')}</p>}
+          {!dialog.matches.length && <p style={copyStyle}>{t('drive.searchEmpty')}</p>}
+          <div style={{ maxHeight: 220, overflow: 'auto' }}>
+            {dialog.matches.map((match) => (
+              <button key={match.path} type="button" onClick={() => jumpToMatch(match.path)} style={{ ...quietButton, display: 'block', width: '100%', textAlign: 'left', marginBottom: 4 }}>
+                <div>{match.path}</div>
+                {match.snippet && <div style={{ fontSize: 11, color: 'var(--folio-ink-muted)' }}>{match.snippet}</div>}
+              </button>
+            ))}
+          </div>
+          <DialogButtons confirm={t('drive.close')} onCancel={() => setDialog(null)} onConfirm={() => setDialog(null)} />
+        </Modal>
+      )}
+      {dialog?.kind === 'batchRename' && (
+        <BatchRenameDialog
+          names={dialog.names}
+          existingNames={dialog.existingNames}
+          onClose={() => setDialog(null)}
+          onApply={(items) => {
+            setDialog(null);
+            void applyBatchRename(items);
+          }}
+        />
+      )}
+      {dialog?.kind === 'checksum' && (
+        <Modal title={t('drive.checksumTitle')} testId="drive-checksum-dialog">
+          <p style={copyStyle}><strong>{dialog.name}</strong> ({formatBytes(dialog.size)})</p>
+          <div style={{ fontSize: 12, fontFamily: 'monospace', wordBreak: 'break-all', display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <div><strong>SHA-256:</strong> {dialog.sha256}</div>
+            <div><strong>CRC32:</strong> {dialog.crc32}</div>
+          </div>
+          <DialogButtons confirm={t('drive.close')} onCancel={() => setDialog(null)} onConfirm={() => setDialog(null)} />
+        </Modal>
+      )}
+      {dialog?.kind === 'pack' && (
+        <Modal title={t('drive.saveArchive')} testId="drive-pack-dialog">
+          <label style={{ ...copyStyle, display: 'block' }}>{t('drive.packName')}</label>
+          <input
+            data-testid="drive-pack-name"
+            value={dialog.name}
+            autoFocus
+            onChange={(event) => setDialog({ ...dialog, name: event.target.value })}
+            style={{ ...fieldStyle, width: '100%', marginBottom: 12 }}
+          />
+          <label style={{ ...copyStyle, display: 'block' }}>{t('drive.packFormat')}</label>
+          <select
+            data-testid="drive-pack-format"
+            value={dialog.format}
+            onChange={(event) => setDialog({ ...dialog, format: event.target.value })}
+            style={{ ...fieldStyle, width: '100%', marginBottom: 12 }}
+          >
+            {[...PACK_FORMATS, ...SINGLE_PACK_FORMATS].map((format) => (
+              <option key={format} value={format}>{format}</option>
+            ))}
+          </select>
+          {(dialog.format === 'zip' || dialog.format === '7z') && (
+            <>
+              <label style={{ ...copyStyle, display: 'block' }}>{t('drive.packPasswordOptional')}</label>
+              <input
+                type="password"
+                data-testid="drive-pack-password"
+                value={dialog.password}
+                onChange={(event) => setDialog({ ...dialog, password: event.target.value })}
+                style={{ ...fieldStyle, width: '100%', marginBottom: 12 }}
+              />
+            </>
+          )}
+          <DialogButtons
+            confirm={t('drive.packSave')}
+            onCancel={() => setDialog(null)}
+            onConfirm={() => {
+              const { name, format, password } = dialog;
+              setDialog(null);
+              void saveArchive(name, format, password);
+            }}
+          />
+        </Modal>
+      )}
+      {dialog?.kind === 'password' && (
+        <Modal title={t('drive.passwordPromptTitle')} testId="drive-password-dialog">
+          <p style={copyStyle}>{t('drive.passwordPromptBody', { name: baseName(dialog.path) })}</p>
+          {dialog.wrong && <p style={{ ...copyStyle, color: 'var(--folio-danger, #c93c37)' }}>{t('drive.wrongPassword')}</p>}
+          <label style={{ ...copyStyle, display: 'block' }}>{t('drive.passwordLabel')}</label>
+          <input
+            type="password"
+            data-testid="drive-password-input"
+            value={dialog.value}
+            autoFocus
+            onChange={(event) => setDialog({ ...dialog, value: event.target.value })}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault();
+                finishArchivePassword(dialog.value);
+              }
+            }}
+            style={{ ...fieldStyle, width: '100%', marginBottom: 12 }}
+          />
+          <DialogButtons
+            confirm={t('drive.unlock')}
+            onCancel={() => finishArchivePassword(null)}
+            onConfirm={() => finishArchivePassword(dialog.value)}
+          />
+        </Modal>
+      )}
+      {dialog?.kind === 'message' && (
+        <Modal title={t('drive.title')} testId="drive-message">
+          <p style={copyStyle}>{dialog.text}</p>
+          <DialogButtons confirm={t('drive.close')} onCancel={() => setDialog(null)} onConfirm={() => setDialog(null)} />
+        </Modal>
+      )}
+      {viewer && (
+        <Modal title={viewer.name} testId="drive-viewer">
+          {viewer.url ? <img src={viewer.url} alt={viewer.name} style={{ maxWidth: '100%', maxHeight: 360 }} /> : <pre style={{ maxHeight: 360, overflow: 'auto', whiteSpace: 'pre-wrap', fontSize: 12 }}>{viewer.text}</pre>}
+          <DialogButtons confirm={t('drive.close')} onCancel={() => { if (viewer.url) URL.revokeObjectURL(viewer.url); setViewer(null); }} onConfirm={() => { if (viewer.url) URL.revokeObjectURL(viewer.url); setViewer(null); }} />
+        </Modal>
+      )}
+    </div>
+  );
+};
+
+function PaneView({
+  side,
+  pane,
+  active,
+  volumes,
+  desktop,
+  onFocus,
+  onVolume,
+  onChoose,
+  onPath,
+  onSort,
+  onRow,
+  onOpen,
+}: {
+  side: Side;
+  pane: Pane;
+  active: boolean;
+  volumes: DriveVolume[] | null;
+  desktop: boolean;
+  onFocus: () => void;
+  onVolume: (path: string) => void;
+  onChoose: () => void;
+  onPath: (path: string) => void;
+  onSort: (key: SortKey) => void;
+  onRow: (index: number, mode: 'replace' | 'toggle' | 'range') => void;
+  onOpen: (name: string) => void;
+}) {
+  const names = rowNames(pane);
+  const entries = visibleEntries(pane);
+  const byName = new Map(entries.map((entry) => [entry.name, entry]));
+  const [scroll, setScroll] = useState(0);
+  const [height, setHeight] = useState(280);
+  const scroller = useRef<HTMLDivElement>(null);
+  const [draftPath, setDraftPath] = useState(pane.zipPath ? `${pane.zipPath}${pane.zipPrefix ? `/${pane.zipPrefix}` : ''}` : pane.path);
+  useEffect(() => {
+    setDraftPath(pane.zipPath ? `${pane.zipPath}${pane.zipPrefix ? `/${pane.zipPrefix}` : ''}` : pane.path);
+  }, [pane.path, pane.zipPath, pane.zipPrefix]);
+  useEffect(() => {
+    const node = scroller.current;
+    if (!node || typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(() => setHeight(node.clientHeight));
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+  const rowHeight = 28;
+  const start = Math.max(0, Math.floor(scroll / rowHeight) - 4);
+  const end = Math.min(names.length, start + Math.ceil(height / rowHeight) + 8);
+  const selectedBytes = pane.selected.reduce((sum, name) => sum + (byName.get(name)?.size || 0), 0);
+  const volume = volumes?.find((item) => pane.path.toLowerCase().startsWith(item.path.toLowerCase()));
+  return (
+    <section
+      data-testid={`drive-pane-${side}`}
+      onMouseDown={onFocus}
+      style={{ display: 'flex', flexDirection: 'column', minWidth: 0, minHeight: 0, borderRight: side === 'left' ? '1px solid var(--folio-border)' : undefined, outline: active ? '1px solid var(--folio-accent)' : undefined }}
+    >
+      <div style={{ display: 'flex', gap: 4, padding: 6, flexWrap: 'wrap' }}>
+        {desktop && volumes?.map((item) => (
+          <button key={item.path} type="button" title={item.label} onClick={() => onVolume(item.path)} style={quietButton}>{item.path.slice(0, 2)}</button>
+        ))}
+        <button type="button" onClick={onChoose} style={quietButton}>{t('drive.chooseFolder')}</button>
+      </div>
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          onPath(draftPath);
+        }}
+        style={{ padding: '0 6px 6px' }}
+      >
+        <input aria-label={t('drive.path')} value={draftPath} onChange={(event) => setDraftPath(event.target.value)} style={{ ...fieldStyle, width: '100%' }} />
+      </form>
+      <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 0.4fr 0.6fr 1fr', gap: 4, padding: '0 8px 4px', fontSize: 11, color: 'var(--folio-ink-muted)' }}>
+        <button type="button" onClick={() => onSort('name')} style={headerButton}>{t('drive.name')}</button>
+        <button type="button" onClick={() => onSort('ext')} style={headerButton}>{t('drive.ext')}</button>
+        <button type="button" onClick={() => onSort('size')} style={headerButton}>{t('drive.size')}</button>
+        <button type="button" onClick={() => onSort('date')} style={headerButton}>{t('drive.date')}</button>
+      </div>
+      <div ref={scroller} onScroll={(event) => setScroll(event.currentTarget.scrollTop)} style={{ flex: 1, overflow: 'auto', minHeight: 0 }}>
+        <div style={{ height: names.length * rowHeight, position: 'relative' }}>
+          {names.slice(start, end).map((name, offset) => {
+            const index = start + offset;
+            const entry = byName.get(name);
+            const selected = pane.selected.includes(name) || pane.cursor === index;
+            return (
+              <button
+                key={`${name}-${index}`}
+                type="button"
+                data-testid={`drive-row-${side}-${name}`}
+                onClick={(event) => onRow(index, event.shiftKey ? 'range' : event.ctrlKey || event.metaKey ? 'toggle' : 'replace')}
+                onDoubleClick={() => onOpen(name)}
+                style={{
+                  position: 'absolute',
+                  top: index * rowHeight,
+                  left: 0,
+                  right: 0,
+                  height: rowHeight,
+                  display: 'grid',
+                  gridTemplateColumns: '1.4fr 0.4fr 0.6fr 1fr',
+                  gap: 4,
+                  alignItems: 'center',
+                  padding: '0 8px',
+                  border: 'none',
+                  background: selected ? 'var(--folio-accent)' : 'transparent',
+                  color: selected ? 'var(--folio-accent-contrast, white)' : 'var(--folio-ink)',
+                  textAlign: 'left',
+                  fontSize: 12,
+                  cursor: 'pointer',
+                }}
+              >
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{name === '..' ? t('drive.parent') : name}</span>
+                <span>{name === '..' || entry?.directory ? '' : extensionOf(name)}</span>
+                <span>{entry?.directory ? '' : formatBytes(entry?.size)}</span>
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{formatWhen(entry?.modifiedMs ?? null)}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+      <div style={{ padding: '4px 8px', fontSize: 11, color: 'var(--folio-ink-muted)', borderTop: '1px solid var(--folio-border-light)' }}>
+        {t('drive.items', { count: entries.length })}
+        {pane.selected.length ? ` · ${t('drive.selected', { count: pane.selected.length, bytes: formatBytes(selectedBytes) })}` : ''}
+        {volume?.freeBytes != null ? ` · ${t('drive.free', { bytes: formatBytes(volume.freeBytes) })}` : ''}
+      </div>
+    </section>
+  );
+}
+
+function KeyButton({ label, title, onClick, testId }: { label: string; title: string; onClick: () => void; testId: string }) {
+  return (
+    <button type="button" data-testid={testId} title={title} onClick={onClick} style={{ ...quietButton, minWidth: 88 }}>
+      <strong>{label}</strong> {title}
+    </button>
+  );
+}
+
+function Modal({ title, children, testId }: { title: string; children: React.ReactNode; testId: string }) {
+  return (
+    <div role="dialog" aria-modal="true" aria-label={title} data-testid={testId} style={{ position: 'fixed', inset: 0, background: 'rgba(31, 35, 40, 0.35)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 80 }}>
+      <div style={{ width: 'min(480px, calc(100vw - 32px))', background: 'var(--folio-panel)', border: '1px solid var(--folio-border)', borderRadius: 10, padding: 20 }}>
+        <h2 style={{ fontSize: 16, marginBottom: 8 }}>{title}</h2>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function DialogButtons({ confirm, onConfirm, onCancel }: { confirm: string; onConfirm: () => void; onCancel: () => void }) {
+  return (
+    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 12 }}>
+      <button type="button" onClick={onCancel} style={quietButton}>{t('drive.cancel')}</button>
+      <button type="button" onClick={onConfirm} style={primaryButton}>{confirm}</button>
+    </div>
+  );
+}
+
+function OverwriteDialog({ name, onChoose }: { name: string; onChoose: (choice: OverwriteChoice | null) => void }) {
+  const [rest, setRest] = useState(false);
+  return (
+    <Modal title={t('drive.overwriteTitle')} testId="drive-overwrite">
+      <p style={copyStyle}>{t('drive.overwriteBody', { name })}</p>
+      <label style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 12 }}>
+        <input type="checkbox" checked={rest} onChange={(event) => setRest(event.target.checked)} />
+        {t('drive.remaining')}
+      </label>
+      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 12, flexWrap: 'wrap' }}>
+        <button type="button" onClick={() => onChoose(null)} style={quietButton}>{t('drive.cancel')}</button>
+        <button type="button" onClick={() => onChoose({ collision: 'skip', rest })} style={quietButton}>{t('drive.skip')}</button>
+        <button type="button" onClick={() => onChoose({ collision: 'rename', rest })} style={quietButton}>{t('drive.rename')}</button>
+        <button type="button" onClick={() => onChoose({ collision: 'overwrite', rest })} style={primaryButton}>{t('drive.overwrite')}</button>
+      </div>
+    </Modal>
+  );
+}
+
+const quietButton: React.CSSProperties = {
+  padding: '4px 8px',
+  borderRadius: 4,
+  border: '1px solid var(--folio-border)',
+  background: 'var(--folio-bg)',
+  color: 'var(--folio-ink)',
+  fontSize: 12,
+  fontWeight: 500,
+  cursor: 'pointer',
+};
+
+const primaryButton: React.CSSProperties = {
+  ...quietButton,
+  background: 'var(--folio-accent)',
+  color: 'var(--folio-accent-contrast, white)',
+  borderColor: 'var(--folio-accent)',
+};
+
+const fieldStyle: React.CSSProperties = {
+  padding: '4px 8px',
+  borderRadius: 4,
+  border: '1px solid var(--folio-border)',
+  background: 'var(--folio-bg)',
+  color: 'var(--folio-ink)',
+  fontSize: 12,
+};
+
+const headerButton: React.CSSProperties = {
+  background: 'transparent',
+  border: 'none',
+  padding: 0,
+  textAlign: 'left',
+  color: 'inherit',
+  fontSize: 11,
+  fontWeight: 650,
+  cursor: 'pointer',
+};
+
+const copyStyle: React.CSSProperties = { fontSize: 13, lineHeight: 1.5, marginBottom: 8 };

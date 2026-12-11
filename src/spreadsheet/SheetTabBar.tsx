@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Plus, Palette, MoreHorizontal } from 'lucide-react';
+import { Plus } from 'lucide-react';
 import type { FortuneSheetData } from './adapters';
 import { validateSheetName } from './sheetCommands';
 import { t } from '../i18n/instance';

@@ -1,56 +1,19 @@
-import React, { useEffect, useRef, useState } from 'react';
-import type { WorkbookInstance } from '@fortune-sheet/react';
-import { DraftItem, EditorState, DocumentKind, RecentItem, SlideElement } from '../../types';
-import type { SlideCommandState, SlideEditorHandle } from '../../slides/SlideEditor';
-import {
-  autoSumSheet,
-  clearSheetSelection,
-  deleteSheetAxis,
-  fillSheetSelection,
-  freezeSheet,
-  freezeSheetAtSelection,
-  insertSheetAxis,
-  mergeSheetSelection,
-  setSheetBorder,
-  setSheetFill,
-  setSheetNumberFormat,
-  setSheetPrintSetup,
-  setSheetStyle,
-  sortSheetSelection,
-  toggleSheetFilter,
-  toggleSheetMark,
-  toggleSheetWrap,
-  unfreezeSheet,
-  unmergeSheetSelection,
-  addSheetDataValidation,
-} from '../../spreadsheet/sheetCommands';
-import { PrintSetupDialog } from '../../spreadsheet/PrintSetupDialog';
-import { defaultPrintSetup } from '../../spreadsheet/sheetPrint';
+import React, { useEffect, useState } from 'react';
 import { clearFormatting } from '../../document/clearFormatting';
 import { applyDocumentStyle } from '../../document/styles';
 import {
   useFormatPainter,
   formatPainter,
   captureDocumentFormat,
-  captureSheetFormat,
 } from '../formatPainter';
 import { RibbonGroup } from './RibbonGroup';
-import { tabsFor, type RibbonTab } from './tabs';
 import { RibbonButton, ribbonFieldStyle } from './RibbonButton';
-import { LanguageButton } from '../LanguageButton';
 import { i18n, t } from '../../i18n/instance';
 import { clipboardRasterFromFile } from '../../media/clipboardRaster';
-import { Backstage } from '../Backstage';
-import { LinkDialog } from '../LinkDialog';
-import { CommandSearch } from '../CommandSearch';
-import { QuickAccess } from '../QuickAccess';
-import { handleKeyTipKey, TAB_KEY_TIPS, type KeyTipMode } from '../keyTips';
+import { type KeyTipMode } from '../keyTips';
 import type { JSONContent } from '@tiptap/core';
 import { formatMargin, marginUnit, pageSetupFromDoc, parseMargin, type PageSetup } from '../../document/pageSetup';
 import {
-  Save,
-  Printer,
-  X,
   Undo2,
   Redo2,
   Bold,
@@ -68,8 +31,6 @@ import {
   Link as LinkIcon,
   Minus,
   FilePlus,
-  FolderOpen,
-  SaveAll,
   FileText,
   Search,
   Highlighter,
@@ -79,44 +40,18 @@ import {
   Scissors,
   Copy,
   ClipboardPaste,
-  Presentation,
-  Type,
-  Video,
-  Square,
-  Circle,
-  Triangle,
   Trash2,
-  ChevronUp,
-  ChevronDown,
-  WrapText,
-  Eraser,
   Plus,
-  Grid,
-  LayoutGrid,
-  Palette,
-  BringToFront,
-  SendToBack,
-  AlignStartHorizontal,
-  AlignCenterHorizontal,
-  AlignEndHorizontal,
   AlignStartVertical,
   AlignCenterVertical,
   AlignEndVertical,
-  AlignHorizontalDistributeCenter,
-  AlignVerticalDistributeCenter,
   Paintbrush,
   Superscript,
   Subscript,
   RemoveFormatting,
   Merge,
   Split,
-  Grid2x2,
-  Pin,
-  PinOff,
-  ArrowDownAZ,
-  ArrowDownZA,
   ListFilter,
-  Sigma,
   SpellCheck,
 } from 'lucide-react';
 

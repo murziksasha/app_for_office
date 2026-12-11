@@ -1,4 +1,4 @@
-import { getHeadings, type HeadingItem } from './outline';
+import { getHeadings } from './outline';
 import { computeDocumentPagination, getPageAtPosition, type TraversableDoc } from './pagination';
 import { pageSetupFromDoc, type PageSetup } from './pageSetup';
 

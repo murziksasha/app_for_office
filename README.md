@@ -80,6 +80,7 @@ In Chromium-based browsers (Chrome, Edge), Folio uses the **File System Access A
   - Unsaved edits guard (`beforeunload`) to prevent accidental tab closing
   - Local IndexedDB autosave drafts so work is never lost on refresh
   - Security default: DOMPurify sanitizes every HTML fragment before rendering; macro files (`.docm`, `.xlsm`, `.pptm`) never run code; legacy binary files (`.doc`, `.xls`, `.ppt`) are recognized and rejected with guidance to convert to modern Open XML formats.
+  - File drive: two local folders side by side, opened from the start screen or the ribbon. Folio asks before it reads a folder, and that permission lasts until you quit. Copy, move, rename, recycle, zip, and quick view stay on this computer. A link is shown and left where it is. Files Folio already opens, including macro files with the macros removed, open in the usual tabs.
 
 ---
 
