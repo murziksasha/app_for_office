@@ -252,6 +252,7 @@
     "clearConditionalFormatting": "Очистити правила",
     "dataValidation": "Перевірка даних",
     "dropdownList": "Випадний список",
+    "invalidValue": "Недійсне значення",
     "fitWidth": "Підігнати по ширині",
     "repeatHeaderRow": "Повторювати перший рядок",
     "gridlines": "Сітка",

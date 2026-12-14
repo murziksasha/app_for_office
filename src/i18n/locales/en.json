@@ -252,6 +252,7 @@
     "clearConditionalFormatting": "Clear Rules",
     "dataValidation": "Data Validation",
     "dropdownList": "Dropdown List",
+    "invalidValue": "Invalid value",
     "fitWidth": "Fit to Width",
     "repeatHeaderRow": "Repeat Header Row",
     "gridlines": "Gridlines",

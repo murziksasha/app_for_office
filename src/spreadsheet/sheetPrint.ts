@@ -14,6 +14,10 @@ export interface SheetPrintSetup {
   fitPagesTall: number;
   /** Keep scale at 1 and drop columns that start past the right margin. */
   lockColumnWidths: boolean;
+  /** Page orientation stored from the workbook. Print still uses the existing page size. */
+  orientation: 'portrait' | 'landscape';
+  /** Excel paper code as stored in the file (`1` Letter, `9` A4). Absent when the file has none. */
+  paperSize?: number;
 }
 
 export const defaultPrintSetup: SheetPrintSetup = {
@@ -26,6 +30,7 @@ export const defaultPrintSetup: SheetPrintSetup = {
   fitPagesWide: 0,
   fitPagesTall: 0,
   lockColumnWidths: false,
+  orientation: 'portrait',
 };
 
 export const SHEET_CHROME_BAND = 18;
@@ -41,10 +46,15 @@ function oneLine(value: unknown): string {
   return value.replace(/[\r\n]+/g, ' ').trim();
 }
 
+function paperSizeCode(value: unknown): number | undefined {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > 255) return undefined;
+  return value;
+}
+
 /** Fills fields missing from setups saved before header, footer, and page-fit existed. */
 export function normalizePrintSetup(raw?: Partial<SheetPrintSetup> | null): SheetPrintSetup {
   const src = raw || {};
-  return {
+  const setup: SheetPrintSetup = {
     fitWidth: Boolean(src.fitWidth),
     repeatHeaderRow: Boolean(src.repeatHeaderRow),
     gridlines: Boolean(src.gridlines),
@@ -54,7 +64,11 @@ export function normalizePrintSetup(raw?: Partial<SheetPrintSetup> | null): Shee
     fitPagesWide: wholePages(src.fitPagesWide),
     fitPagesTall: wholePages(src.fitPagesTall),
     lockColumnWidths: Boolean(src.lockColumnWidths),
+    orientation: src.orientation === 'landscape' ? 'landscape' : 'portrait',
   };
+  const paperSize = paperSizeCode(src.paperSize);
+  if (paperSize != null) setup.paperSize = paperSize;
+  return setup;
 }
 
 export function sheetContentInsets(

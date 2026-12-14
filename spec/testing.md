@@ -10,6 +10,7 @@ Every file adapter, parser, and platform boundary must have automated test cover
 - `tests/rtf.test.ts`: RTF control-word parsing and font/color table generation.
 - `tests/text_md_html.test.ts`: Markdown, HTML, and plain text bidirectional conversions.
 - `tests/spreadsheet.test.ts`: XLSX workbook parsing, cell formula preservation, CSV/TSV conversions.
+- `tests/spreadsheet_pro.test.ts`: Many sheets, quoted numeric names, cross-sheet formulas, `TEXT`, blank `IF`, number and date formats, list validations, conditional formatting, and landscape fit-to-page. It also checks cross-sheet `SUMIF` that skips blank cells, a three-dimensional reference that keeps its cached value, theme colors taken only from the workbook scheme, an unknown number format that keeps the file display, `paperSize` round-trip, a conditional font color written on the rule rather than the cell, and incremental recalculation of dependent formulas. `tests/compatibility_corpus.test.ts` checks that a private `.xlsx` round trip does not drop sheet, formula, validation, or conditional-format counts.
 - `tests/slides.test.ts`: PowerPoint presentation element extraction and geometric layout.
 - `tests/open_save.test.ts`: Central `loadFileToEditor` pipeline, `DocumentModel` generation, script tag stripping, and platform selection verification.
 - `tests/drop_target.test.ts`: Home drop hit testing in logical and physical pixels, and that a hidden Home surface does not accept a drop.

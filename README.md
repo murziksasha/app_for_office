@@ -33,13 +33,13 @@ In Chromium-based browsers (Chrome, Edge), Folio uses the **File System Access A
 - **Spreadsheets**:
   - Excel-style interactive grid powered by FortuneSheet (MIT)
   - Open & save `.xlsx`, `.csv`, `.tsv`
-  - Formulas (`=SUM`, `=AVERAGE`, etc.), multiple sheets, number formatting, bold/italic, cell background colors, text colors, column widths, freeze rows/columns
+  - Formulas (`=SUM`, `=SUMIF`, `=IF`, `=TEXT`, and other functions), cross-sheet references, multiple sheets, number formatting, bold/italic, cell background colors, text colors, column widths, freeze rows/columns
   - Extended number formats: General, Number (`0.00`), Thousands (`#,##0`), Currency (`#,##0.00`), Percent, Date (`yyyy-MM-dd`), and Time (`hh:mm`)
   - Series & Copy autofill: Automatic sequence completion for numbers and dates
   - Freeze at selection: Multi-directional freeze pane based on active cell position
   - Sheet Tab Bar: Color-coded tabs, double-click inline renaming with validation, drag-and-drop reordering, and XLSX tab color round-trip
-  - Conditional formatting: Highlight greater than, less than, and 3-color heatmap scales
-  - Data validation: In-cell dropdown pickers with validity checking
+  - Conditional formatting: Highlight greater than, less than, equal-to text, font color, and 3-color heatmap scales
+  - Data validation: Dropdown lists, including a list taken from another sheet
   - Print setup & Layout tab: Page Setup group for Fit to Width scaling, Repeat Header Row, and Gridlines on print and PDF export
   - Format painter: Copy cell style and number format onto target cells
   - Right-click context menu: Clean Folio-labeled row/column insertion, deletion, and clearing operations

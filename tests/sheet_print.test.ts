@@ -21,6 +21,7 @@ describe('Spreadsheet Print Setup Math', () => {
       fitPagesWide: 0,
       fitPagesTall: 0,
       lockColumnWidths: false,
+      orientation: 'portrait',
     });
   });
 
