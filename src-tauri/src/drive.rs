@@ -219,7 +219,7 @@ fn path_contains_reparse(path: &Path) -> bool {
 
 /// A lexical path inside an existing grant must not canonicalize outside that grant.
 pub fn confirm_grant(roots: &HashSet<PathBuf>, lexical: &Path, canonical: &Path) -> Result<(), String> {
-    if is_unc(lexical) || is_unc(canonical) || !is_fixed_or_removable(canonical) {
+    if !is_unc(lexical) && !is_unc(canonical) && !is_fixed_or_removable(canonical) {
         return Err(FIXED_ONLY.into());
     }
     if is_under_any(roots, lexical) && !is_under_any(roots, canonical) {
@@ -856,6 +856,10 @@ fn wide(value: &str) -> Vec<u16> {
         .encode_wide()
         .chain(std::iter::once(0))
         .collect()
+}
+
+pub fn resolve_granted_for_state(state: &AppState, path: &Path) -> Result<PathBuf, String> {
+    resolve_granted(&roots_of(state), path)
 }
 
 #[cfg(windows)]

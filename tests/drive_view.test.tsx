@@ -1143,4 +1143,71 @@ describe('File drive', () => {
     await act(async () => { submitUnpack.click(); });
     expect(extract).toHaveBeenCalledWith('C:\\left\\bundle.zip', [], 'C:\\right', 'overwrite', true, undefined);
   });
+
+  it('supports Stage 4 desktop-only FTP/SFTP connect (Ctrl+F), remote listing, disconnect, and hides network UI in browser', async () => {
+    const connect = vi.fn(async () => ({ sessionId: 'rem-1', currentPath: '/pub' }));
+    const remoteList = vi.fn(async () => [
+      { name: 'remote.txt', directory: false, size: 55, modifiedMs: 1000, readOnly: false },
+    ]);
+    const disconnect = vi.fn(async () => {});
+    const saveSecret = vi.fn(async () => {});
+
+    // 1. Browser mode hides FTP/SFTP and Network buttons
+    const browserCtrl = { ...controller(vi.fn()), isDesktop: false } as unknown as PlatformAdapter;
+    act(() => {
+      root.render(
+        <DriveView
+          controller={browserCtrl}
+          keysEnabled
+          onOpenFile={() => {}}
+          onClose={() => {}}
+          initial={{ leftPath: 'root', rightPath: 'root', left: [], right: [] }}
+        />,
+      );
+    });
+    expect(container.querySelector('[data-testid="drive-remote-btn"]')).toBeNull();
+    expect(container.querySelector('[data-testid="drive-network-btn"]')).toBeNull();
+
+    // 2. Desktop mode opens Ctrl+F connect dialog, connects, lists remote, and disconnects with Ctrl+Shift+F
+    const desktopCtrl = {
+      ...controller(vi.fn()),
+      isDesktop: true,
+      driveRemoteConnect: connect,
+      driveRemoteList: remoteList,
+      driveRemoteDisconnect: disconnect,
+      driveRemoteSaveSecret: saveSecret,
+    } as unknown as PlatformAdapter;
+    act(() => {
+      root.render(
+        <DriveView
+          controller={desktopCtrl}
+          keysEnabled
+          onOpenFile={() => {}}
+          onClose={() => {}}
+          initial={{ leftPath: 'C:\\left', rightPath: 'C:\\right', left: [], right: [] }}
+        />,
+      );
+    });
+    expect(container.querySelector('[data-testid="drive-remote-btn"]')).not.toBeNull();
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', ctrlKey: true, bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="drive-remote-dialog"]')).not.toBeNull();
+    const hostInput = container.querySelector('[data-testid="drive-remote-host"]') as HTMLInputElement;
+    const nativeSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    act(() => {
+      nativeSetter.call(hostInput, 'ftp.example.com');
+      hostInput.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const submitBtn = container.querySelector('[data-testid="drive-remote-submit"]') as HTMLButtonElement;
+    await act(async () => { submitBtn.click(); });
+    expect(connect).toHaveBeenCalled();
+    expect(remoteList).toHaveBeenCalledWith('rem-1', '/pub');
+    expect(container.querySelector('[data-testid="drive-row-left-remote.txt"]')).not.toBeNull();
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F', ctrlKey: true, shiftKey: true, bubbles: true }));
+    });
+    expect(disconnect).toHaveBeenCalledWith('rem-1');
+  });
 });

@@ -104,6 +104,27 @@ export interface ArchivePackExOptions {
   volumeBytes?: number;
 }
 
+export interface RemoteProfileConfig {
+  id: string;
+  protocol: 'ftp' | 'ftps' | 'sftp';
+  host: string;
+  port: number;
+  username: string;
+  initialPath: string;
+  passive: boolean;
+}
+
+export interface RemoteConnectResult {
+  sessionId: string;
+  currentPath: string;
+}
+
+export interface NetworkShareInfo {
+  path: string;
+  comment: string;
+  kind: string;
+}
+
 export interface ZipEntryInfo {
   name: string;
   directory: boolean;
@@ -172,6 +193,19 @@ export interface PlatformAdapter {
   driveSetAttributes?(paths: string[], readOnly: boolean | null, modifiedMs: number | null): Promise<void>;
   driveSplitFile?(source: string, destDir: string, chunkBytes: number): Promise<string[]>;
   driveCombineFiles?(sources: string[], destPath: string): Promise<void>;
+  driveRemoteSaveSecret?(profileId: string, password: string): Promise<void>;
+  driveRemoteDeleteSecret?(profileId: string): Promise<void>;
+  driveRemoteConnect?(config: RemoteProfileConfig, password?: string): Promise<RemoteConnectResult>;
+  driveRemoteDisconnect?(sessionId: string): Promise<void>;
+  driveRemoteList?(sessionId: string, path: string): Promise<DriveEntry[]>;
+  driveRemoteMkdir?(sessionId: string, path: string): Promise<void>;
+  driveRemoteDelete?(sessionId: string, path: string, directory: boolean): Promise<void>;
+  driveRemoteRename?(sessionId: string, from: string, to: string): Promise<void>;
+  driveRemoteDownload?(sessionId: string, remotePath: string, localDestPath: string, resume?: boolean): Promise<void>;
+  driveRemoteUpload?(sessionId: string, localSourcePath: string, remoteDestPath: string): Promise<void>;
+  driveNetListShares?(): Promise<NetworkShareInfo[]>;
+  driveNetMapDrive?(letter: string, uncPath: string): Promise<void>;
+  driveNetUnmapDrive?(letter: string): Promise<void>;
   listenDriveProgress(onProgress: (progress: DriveProgress) => void): Promise<() => void>;
 }
 

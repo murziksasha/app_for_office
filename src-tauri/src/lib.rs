@@ -5,6 +5,7 @@ use std::sync::Mutex;
 
 mod archive;
 mod drive;
+mod network;
 use tauri::{Emitter, Manager};
 use tauri_plugin_single_instance::init as single_instance_init;
 
@@ -59,6 +60,7 @@ pub struct AppState {
     pub drive_roots: Mutex<HashSet<PathBuf>>,
     pub drive_busy: AtomicBool,
     pub drive_cancel: AtomicBool,
+    pub remote: network::RemoteState,
 }
 
 #[derive(serde::Serialize)]
@@ -690,7 +692,20 @@ pub fn run() {
             drive::folio_drive_branch_list,
             drive::folio_drive_set_attributes,
             drive::folio_drive_split_file,
-            drive::folio_drive_combine_files
+            drive::folio_drive_combine_files,
+            network::folio_drive_remote_save_secret,
+            network::folio_drive_remote_delete_secret,
+            network::folio_drive_remote_connect,
+            network::folio_drive_remote_disconnect,
+            network::folio_drive_remote_list,
+            network::folio_drive_remote_mkdir,
+            network::folio_drive_remote_delete,
+            network::folio_drive_remote_rename,
+            network::folio_drive_remote_download,
+            network::folio_drive_remote_upload,
+            network::folio_drive_net_list_shares,
+            network::folio_drive_net_map_drive,
+            network::folio_drive_net_unmap_drive
         ])
         .run(context)
         .expect("error while running folio tauri application");

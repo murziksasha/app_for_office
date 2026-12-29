@@ -889,6 +889,25 @@
     "compressedSize": "Стиснено",
     "encryptedLabel": "Зашифровано",
     "archiveTestOk": "Цілісність архіву підтверджено (перевірено файлів: {{count}}).",
-    "archiveTestFailed": "Помилка перевірки архіву: {{error}}"
+    "archiveTestFailed": "Помилка перевірки архіву: {{error}}",
+    "network": "Мережа",
+    "disconnect": "Відключитися",
+    "remoteConnectTitle": "Підключення FTP / FTPS / SFTP",
+    "savedConnections": "Збережені підключення",
+    "noSavedConnections": "Немає збережених підключень.",
+    "saveConnection": "Зберегти профіль",
+    "connectionName": "Назва",
+    "protocol": "Протокол",
+    "host": "Хост",
+    "port": "Порт",
+    "username": "Користувач",
+    "initialPath": "Початковий шлях",
+    "passiveMode": "Пасивний режим (PASV)",
+    "saveInKeychain": "Зберегти пароль у Диспетчері облікових даних ОС",
+    "connect": "Підключитися",
+    "networkNeighborhood": "Мережеве оточення та UNC",
+    "mapDrive": "Підключити диск",
+    "unmapDrive": "Відключити диск",
+    "noNetworkShares": "Мережевих ресурсів не знайдено."
   }
 }
