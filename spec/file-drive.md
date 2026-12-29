@@ -141,101 +141,144 @@ The browser cannot recycle files or see drive letters. The same grant and zip ru
 ## 8. Out of scope
 
 ### The Rule
-File drive has no FTP, no plugins, and no "open with" the operating system. Shell associations for archives are the ones listed in `Agents.md` and `src-tauri/tauri.conf.json`. An archive is browsed inside Folio. It is not a document format. Cab, iso, arj, lzh, and ace are out of scope.
+File drive has no Total Commander binary plugins (WCX/WFX/WLX/WDX). Cab, iso, arj, lzh, and ace are out of scope. ISO and CAB reading was deferred in Stage 3.
+
+Desktop File drive does support explicit, user-initiated network folders and remote sessions: UNC paths and mapped network drives, and FTP, FTPS, and SFTP. Those controls are hidden in the browser build. Desktop File drive can also open a file with the default Windows application (`Shift+Enter`), show the Windows "Open with" dialog, and show the native Explorer context menu (`Shift+F10`). The command line runs a command only after the confirmation dialog.
 
 ### The Reason
-Those features need network access, process execution, or a plugin host. Folio stays local and opens files through its own pipeline.
+Binary plugins are Windows DLLs loaded into the process. Network and shell features are allowed only when the user starts them, and only on the desktop, where the operating system provides the APIs.
 
 ### The Check
-`src-tauri/src/lib.rs` registers only the `folio_drive_*` commands in `drive.rs`. Desktop builds register explicit user-initiated Network/UNC (`folio_drive_net_*`), FTP/FTPS/SFTP (`folio_drive_remote_*`), and confirmed command-line (`folio_drive_run_command`) commands under the session grant model. Binary TC plugins (WCX/WFX) remain out of scope.
+`src-tauri/src/lib.rs` registers `folio_drive_*` commands from `drive.rs`, `archive.rs`, `network.rs`, `win_shell.rs`, and `win_drop.rs`. Browser adapters do not expose the desktop-only network, clipboard, recycle bin, or shell commands.
 
 ---
 
-## 9. Total Commander-lite features & keyboard shortcuts
+## 9. Features added for Total Commander parity
 
-### The Rule
-- **Navigation & cursor**: Virtualized pane lists auto-scroll to keep the cursor visible. `Home`, `End`, `PageUp`, and `PageDown` move the cursor (with `Shift` for range selection). Changing sort order (`Ctrl+F3`–`F6` or column header click) keeps the cursor on the same entry name. Quick-search typing moves the cursor without clearing marked rows.
-- **Folder sizes & row styling**: Pressing `Space` on a folder measures its size and displays the formatted size in the Size column. Cursor-only, marked-only, and cursor+marked rows have distinct visual styling.
-- **In-place rename & new file**: `Shift+F6` renames a single item in place in any folder; `Shift+F4` creates a new empty file (`folio_drive_create_file` on Desktop, File System Access API in Browser).
-- **Wildcard selection**: Numpad `+` / `-` select or deselect by wildcard mask (`wildcardMatch`); Numpad `*` inverts selection; `Ctrl+A` selects all non-`..` entries.
-- **Quick filter & hidden files**: `Ctrl+S` focuses the per-pane live filter (substring or wildcard; `Escape` clears). `Ctrl+H` toggles hidden files (dot-prefixed names on all platforms plus Windows `FILE_ATTRIBUTE_HIDDEN` reported by `folio_drive_list`).
-- **Directory tabs & favorites**: Each pane has its own tab strip (`Ctrl+T` new tab, `Ctrl+W` close tab, `Ctrl+Tab` / `Ctrl+Shift+Tab` switch tab). `Ctrl+D` opens Favorite folders (persisted in `localStorage`; navigating to a favorite uses the standard session grant flow).
-- **Mouse workflow**: Drag-and-drop between panes copies by default and moves when holding `Shift`. Right-clicking a row opens a context menu (Open, View, Copy, Move, Rename, Delete, Pack archive, Properties / Checksum).
-- **F3 viewer**: Supports Text, Image, and Hex dump modes (binary files open directly in Hex mode) and stepping to the previous/next file in the pane (`ArrowLeft`/`ArrowRight` or `P`/`N`, `H`/`3` toggles Hex).
-- **Compare & synchronize**: `Shift+F2` compares left and right panes by name, size, and modification time and marks differences. The Synchronize dialog previews one-way (L→R, R→L) or two-way (newer) plans with per-item checkboxes before copying safely.
-- **Additional tools**: Recursive name and file-content search (`Alt+F7`), batch rename dialog, and SHA-256 / CRC32 checksum properties.
+Stages 1–11 are merged into `likeTotalCommander` (PRs #13–#24). See `spec/total-commander-plan.md`.
 
-### Keyboard Shortcuts
+- **Navigation and UI (Stage 1)**: Back and Forward buttons per pane, history dropdown (`Alt+Down`), root and parent buttons, bottom function-key bar, command line, drive dropdown with free space, view modes Brief / Full / Thumbnails, directory tree, Quick View in the opposite pane, swap panes, file-type icons, selection status ("Selected X of Y"), persisted tabs and paths, pinned tabs, Properties (`Alt+Enter`).
+- **File operations (Stage 2)**: Background transfer queue (F2 in the Copy/Move dialog) with pause, speed, and remaining time; editable destination and masks in F5/F6; multi-rename (`Ctrl+M`) with regex, counters, case changes, preview, and undo; branch view (`Ctrl+B`); attributes and timestamps; file content comparison; split and combine; advanced search (size, date, attributes, regex, inside archives) with results fed to a pane; duplicate finder; sync by content.
+- **Archiver (Stage 3)**: Pack (`Alt+F5`) and unpack (`Alt+F9`); ZIP, 7z, TAR, GZ, BZ2, XZ, ZST for writing; RAR for reading; compression level; multi-volume ZIP; AES-256 and 7z encrypted file names; archive comment; archive test; archive properties with compression ratio. ISO and CAB are not supported.
+- **Network (Stage 4, desktop only)**: UNC paths `\\server\share`, connect and disconnect mapped network drives, FTP / FTPS / SFTP client (`Ctrl+F`, `Ctrl+Shift+F`), saved connections, passive mode. Passwords are stored in Windows Credential Manager, not in plain files.
+- **Viewer and editor (Stage 5)**: F3 modes Text (`1`), Hex (`3` or `H`), Unicode (`6`), wrap (`W`), find (`F7`), encoding choice (UTF-8, UTF-16, Windows-1251, CP866, KOI8-U), images and PDF. F4 opens the built-in plain-text editor, which saves safely and keeps the detected encoding.
+- **Settings (Stage 6)**: `Ctrl+,`. Themes Default (Folio), Classic Commander Blue, Dark Commander, High Contrast; accent color; font and size; column visibility and order; 13 rebindable hotkeys with conflict checks; bottom button bar order and visibility; JSON export and import.
+- **Windows integration (Stage 7, desktop only)**: `Ctrl+C` / `Ctrl+X` / `Ctrl+V` exchange files with Explorer; native Explorer context menu; Recycle Bin dialog (list, restore, empty); `.lnk` shortcuts; open with the default app or "Open with"; drag and drop between File drive and Explorer.
+- **Small TC features (Stage 8)**: `Ctrl+Enter`, `Ctrl+Shift+Enter`, `Ctrl+P` insert names and paths into the command line; copy names, full paths, or details; `Alt+Shift+Enter` calculates all folder sizes; checksum files SFV, MD5, SHA-1, SHA-256 with verification; export or print the file list; Base64 and UUEncode encode/decode.
+- **User buttons, Start menu, columns (Stage 9)**: desktop user button bar and Start menu with `%P`, `%T`, `%N`, `%S` placeholders, run through the command confirmation; per-pane column sets (Standard, Attributes, Photos, Audio, Executables, and custom sets) with lazy metadata (dimensions, EXIF, audio tags, file version).
+- **Debts (Stage 10)**: drag column borders to resize; desktop settings stored in `drive_settings.json` with migration from `localStorage`; FTP/SFTP transfers in the background queue with pause and resume; sync between a local folder and a remote folder.
+- **Reliability (Stage 11)**: listings of about 100,000 entries stay responsive because sorting and filtering are memoized; Playwright e2e for File drive; GitHub Actions CI on Ubuntu and Windows.
+
+The app theme (light or dark) and the File drive theme are separate. File drive sets `data-drive-theme` on its own root and overrides palette variables only inside File drive. The resolved app theme also writes its surface and text tokens inline on `<html>`.
+
+---
+
+## 10. Keyboard shortcuts
+
+Drive shortcuts run only while File drive is visible. Configurable actions use the defaults below unless changed in Settings → Hotkeys.
+
+### Navigation
 
 | Shortcut | Action |
 | --- | --- |
-| `Tab` | Switch active pane (left / right) |
-| `ArrowUp` / `ArrowDown` | Move cursor (`Shift` for range selection) |
-| `Home` / `End` | Jump to first / last row (`Shift` for range) |
-| `PageUp` / `PageDown` | Jump one visible page (`Shift` for range) |
-| `Enter` / `F4` | Open folder, archive, or file in Folio |
-| `Backspace` | Go to parent folder / exit archive |
-| `Alt+Left` / `Alt+Right` | Navigate pane history back / forward |
-| `Insert` | Toggle mark on cursor row and advance |
-| `Space` | Toggle mark; on a folder, measure and show size |
-| `+` (Numpad `+`) | Select by wildcard mask |
-| `-` (Numpad `-`) | Deselect by wildcard mask |
-| `*` (Numpad `*`) | Invert selection |
-| `Ctrl+A` | Select all entries |
-| `F2` | Refresh active pane |
-| `Shift+F2` | Compare left and right folders |
-| `F3` | Quick view (Text / Image / Hex; `←`/`→` prev/next, `H` hex) |
-| `Shift+F4` | Create new empty file |
-| `F5` | Copy to other pane (or into `.zip`) |
-| `F6` | Move to other pane |
-| `Shift+F6` | Rename single item in place |
-| `F7` | Create new folder |
-| `F8` / `Delete` | Recycle (Desktop) or permanent delete (Browser) |
-| `Shift+F8` / `Shift+Delete` | Permanent delete |
-| `Ctrl+F3` / `F4` / `F5` / `F6` | Sort by Name / Extension / Date / Size |
-| `Alt+F7` | Search files by name or content |
-| `Ctrl+S` | Focus per-pane quick filter (`Escape` clears) |
-| `Ctrl+H` | Show / hide hidden files |
-| `Ctrl+T` / `Ctrl+W` | New tab / Close tab in active pane |
-| `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / Previous tab in active pane |
-| `Ctrl+D` | Favorite folders (Directory Hotlist) |
-| `Escape` | Close dialog, viewer, context menu, or clear filter |
-| `Alt+Down` | Open pane folder history dropdown |
-| `Alt+F1` / `Alt+F2` | Focus drive selector for left / right pane |
+| `Tab` | Switch active pane |
+| `ArrowUp` / `ArrowDown` | Move cursor (`Shift` extends the selection) |
+| `Home` / `End` | First / last row (`Shift` extends the selection) |
+| `PageUp` / `PageDown` | One page up / down (`Shift` extends the selection) |
+| `Enter` | Open folder, archive, or file in Folio |
+| `Backspace` / `Ctrl+PageUp` | Parent folder, or leave an archive |
+| `Ctrl+\\` | Go to the drive root |
+| `Alt+Left` / `Alt+Right` | History back / forward |
+| `Alt+Down` | History dropdown |
+| `Alt+F1` / `Alt+F2` | Drive selector of the left / right pane |
+| `Ctrl+Left` / `Ctrl+Right` | Open the folder under the cursor in the left / right pane |
+| Letter keys | Quick search |
+| `Ctrl+T` / `Ctrl+W` | New tab / close tab |
+| `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous tab |
+| `Ctrl+D` | Favorite folders |
+| `Ctrl+U` | Swap panes |
 | `Alt+F4` | Close File drive |
-| `Alt+Enter` | Open Properties dialog for item under cursor |
-| `Ctrl+F1` / `Ctrl+F2` / `Ctrl+Shift+F1` | View mode: Brief / Full / Thumbnails |
-| `Ctrl+F8` | Toggle directory Tree panel |
-| `Ctrl+Q` | Toggle Quick View panel in opposite pane |
-| `Ctrl+U` | Swap left and right panes |
-| `Ctrl+Left` / `Ctrl+Right` | Open folder under cursor in left / right pane |
-| `Ctrl+\\` / `Ctrl+PageUp` | Navigate to root / parent folder |
-| `Ctrl+M` | Multi-rename tool (regex, counters, case, undo) |
-| `Ctrl+B` | Branch view (flat list of all files in subfolders) |
-| `F2` (in Copy/Move dialog) | Send transfer to background queue |
-| `Alt+F5` | Pack selected items to archive (levels, AES-256, volumes, comment, move) |
-| `Alt+F9` | Unpack selected archive(s) (optional separate folder per archive) |
-| `Ctrl+F` | Connect to FTP / FTPS / SFTP server (Desktop only) |
-| `Ctrl+Shift+F` | Disconnect active remote session (Desktop only) |
-| `F3` → `1` / `3` / `6` / `W` / `F7` | Lister: Text / Hex / Unicode / Word wrap / Find in file |
-| `F4` (on text file) | Open built-in plain-text editor (safe save, encoding preserved) |
-| `Ctrl+,` | Open File drive Settings (theme, fonts, columns, hotkeys, button bar, JSON import/export) |
-| Configurable (Settings → Hotkeys) | Defaults: `F3` View, `F4` Edit, `F5` Copy, `F6` Move, `F7` New folder, `F8` Delete, `Alt+F7` Search, `Ctrl+U` Swap panes, `Ctrl+Q` Quick view, `Ctrl+F8` Tree, `Ctrl+B` Branch view, `Ctrl+M` Multi-rename, `Ctrl+F` Remote connect. Rebound keys replace the default; duplicates and reserved navigation keys are rejected. |
 
-### Stage 7 Windows integration shortcuts (desktop only)
+### Selection and view
 
 | Shortcut | Action |
-|---|---|
-| `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | Copy / cut / paste files with Windows Explorer (`CF_HDROP` + `Preferred DropEffect`) |
-| `Shift+Enter` | Open selected file with default OS application (`ShellExecuteW`) |
-| `Shift+F10` | Open native Windows Explorer shell context menu (`IContextMenu`) |
-| `Ctrl+Shift+L` | Create Windows `.lnk` shortcut in opposite (or active) pane |
+| --- | --- |
+| `Insert` | Toggle mark and move down |
+| `Space` | Toggle mark; on a folder, measure and show its size |
+| `+` / `-` | Select / deselect by mask |
+| `*` | Invert selection |
+| `Ctrl+A` | Select all entries except `..` |
+| `Ctrl+S` | Focus the pane filter (`Escape` clears it) |
+| `Ctrl+H` | Show or hide hidden files |
+| `Ctrl+F3` / `Ctrl+F4` / `Ctrl+F5` / `Ctrl+F6` | Sort by name / extension / date / size |
+| `Ctrl+F1` / `Ctrl+F2` / `Ctrl+Shift+F1` | Brief / Full / Thumbnails |
+| `Ctrl+F8` | Directory tree |
+| `Ctrl+Q` | Quick View in the opposite pane |
+| `Ctrl+B` | Branch view |
+| `Alt+Shift+Enter` | Calculate sizes of all folders in the pane |
+| `F2` | Refresh |
+| `Alt+Enter` | Properties |
 
-### Stage 8 TC small features shortcuts
+### File operations
 
 | Shortcut | Action |
-|---|---|
-| `Ctrl+Enter` | Insert cursor filename into command line |
-| `Ctrl+Shift+Enter` | Insert cursor full path into command line |
-| `Ctrl+P` | Insert active pane folder path into command line |
-| `Alt+Shift+Enter` | Calculate sizes of all folders in the active pane |
+| --- | --- |
+| `F3` | View (Lister) |
+| `F4` | Edit text file in the built-in editor |
+| `Shift+F4` | New empty file |
+| `F5` | Copy to the other pane |
+| `F6` | Move to the other pane |
+| `Shift+F6` | Rename in place |
+| `F7` | New folder |
+| `F8` / `Delete` | Recycle (desktop) or delete permanently (browser) |
+| `Shift+F8` / `Shift+Delete` | Delete permanently |
+| `Ctrl+M` | Multi-rename |
+| `Alt+F7` | Search |
+| `Shift+F2` | Compare folders |
+| `F2` in the Copy/Move dialog | Send the transfer to the background queue |
+
+### Archives
+
+| Shortcut | Action |
+| --- | --- |
+| `Alt+F5` | Pack |
+| `Alt+F9` | Unpack |
+
+### Viewer and editor
+
+| Shortcut | Action |
+| --- | --- |
+| `1` / `3` / `6` | Text / Hex / Unicode |
+| `H` | Toggle Hex |
+| `W` | Toggle word wrap |
+| `F7` | Find in the viewed file |
+| `ArrowLeft` / `P`, `ArrowRight` / `N` | Previous / next file |
+| `Ctrl+S` in the F4 editor | Save |
+| `Escape` | Close viewer, editor, dialog, or menu |
+
+### Command line
+
+| Shortcut | Action |
+| --- | --- |
+| `Ctrl+Enter` | Insert the cursor file name |
+| `Ctrl+Shift+Enter` | Insert the cursor full path |
+| `Ctrl+P` | Insert the active pane path |
+
+### Network and Windows (desktop only)
+
+| Shortcut | Action |
+| --- | --- |
+| `Ctrl+F` | Connect to FTP / FTPS / SFTP |
+| `Ctrl+Shift+F` | Disconnect the remote session |
+| `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | Copy / cut / paste files with Explorer |
+| `Shift+Enter` | Open with the default Windows application |
+| `Shift+F10` | Native Explorer context menu |
+| `Ctrl+Shift+L` | Create a `.lnk` shortcut |
+
+### Settings
+
+| Shortcut | Action |
+| --- | --- |
+| `Ctrl+,` | File drive settings |
+
+Configurable actions: View, Edit, Copy, Move, New folder, Delete, Search, Swap panes, Quick View, Tree, Branch view, Multi-rename, Remote connect.

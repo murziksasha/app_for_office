@@ -80,7 +80,17 @@ In Chromium-based browsers (Chrome, Edge), Folio uses the **File System Access A
   - Unsaved edits guard (`beforeunload`) to prevent accidental tab closing
   - Local IndexedDB autosave drafts so work is never lost on refresh
   - Security default: DOMPurify sanitizes every HTML fragment before rendering; macro files (`.docm`, `.xlsm`, `.pptm`) never run code; legacy binary files (`.doc`, `.xls`, `.ppt`) are recognized and rejected with guidance to convert to modern Open XML formats.
-  - File drive (Total Commander-lite): two local folders side by side with per-pane tabs (`Ctrl+T`/`W`/`Tab`), favorite folders (`Ctrl+D`), keyboard navigation (`Home`/`End`/`PgUp`/`PgDn`, auto-scroll, quick-search), wildcard mask selection (`+`/`-`/`*`/`Ctrl+A`), quick folder filter (`Ctrl+S`), hidden files toggle (`Ctrl+H`), folder size measurement (`Space`), safe atomic copy/move (`F5`/`F6`), in-place rename (`Shift+F6`), new file (`Shift+F4`), inter-pane drag-and-drop and right-click context menu, F3 Text/Image/Hex viewer with prev/next stepping, folder compare (`Shift+F2`) and synchronize dialog, batch rename, checksums, search (`Alt+F7`), and archive browsing/packing. Session-only folder grants and symlink safety apply throughout.
+  - **File drive (Total Commander-lite)**: two local folders side by side. Stages 1–11 (PRs #13–#24, merged into `likeTotalCommander`) add:
+  - Navigation and UI: Back/Forward history buttons, history dropdown, root and parent buttons, bottom function-key bar, command line, drive list with free space, Brief / Full / Thumbnails views, tree, Quick View, swap panes, tabs and favorites, pinned tabs, Properties.
+  - File operations: background transfer queue with pause and resume, destination masks, multi-rename, branch view, attributes, file comparison, split and combine, advanced search, duplicate finder, folder compare and sync.
+  - Archiver: pack (`Alt+F5`) and unpack (`Alt+F9`) for ZIP, 7z, TAR, GZ, BZ2, XZ, and ZST; RAR reading; compression levels; multi-volume ZIP; AES passwords and 7z encrypted names; archive test.
+  - Network (desktop only): UNC folders, mapped network drives, FTP / FTPS / SFTP, saved connections, passwords in Windows Credential Manager.
+  - Viewer and editor: F3 text, hex, Unicode, image, and PDF with encoding choice and search; F4 built-in text editor.
+  - Settings (`Ctrl+,`): File drive themes, accent, fonts, columns, rebindable hotkeys, button bar, JSON import/export. Desktop settings are stored in `drive_settings.json`.
+  - Windows integration (desktop only): Explorer clipboard, native context menu, Recycle Bin, `.lnk` shortcuts, open with external programs, drag and drop with Explorer.
+  - Extras: command-line path insertion, copy names, folder sizes, checksum files, file-list export and print, Base64/UUEncode, user buttons, Start menu, custom column sets.
+  - Reliability: large listings stay responsive; Playwright e2e and GitHub Actions CI.
+  - User guide: [English](docs/file-drive-guide.md) and [Ukrainian](docs/file-drive-guide.uk.md). Full shortcut table: `spec/file-drive.md`.
 
 ---
 
@@ -121,7 +131,16 @@ In Chromium-based browsers (Chrome, Edge), Folio uses the **File System Access A
 
 4. **Run End-to-End smoke tests** (Playwright):
    ```bash
+   npx playwright install chromium
    npm run test:e2e
+   ```
+   File drive browser flows are in `e2e/drive.spec.ts`. Desktop WebDriver tests are described in `wdio.tauri.conf.mjs`.
+
+   **CI**: `.github/workflows/ci.yml` runs on pull requests and on pushes to `dev` and `likeTotalCommander`. Ubuntu runs typecheck, lint, unit tests, and the web build on Node 24. Windows runs the frontend build, `cargo check`, `cargo test`, and `cargo build`.
+
+   **Desktop development**:
+   ```bash
+   npm run desktop
    ```
 
    To check private real-world files locally, place at least one `.docx`, `.xlsx`, and `.pptx` in a folder outside the repository, set `FOLIO_COMPAT_DIR` to that folder, and run `npx vitest run tests/compatibility_corpus.test.ts`. The test reads the files in memory and does not upload or rewrite them.
