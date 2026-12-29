@@ -207,6 +207,35 @@ export interface PlatformAdapter {
   driveNetListShares?(): Promise<NetworkShareInfo[]>;
   driveNetMapDrive?(letter: string, uncPath: string): Promise<void>;
   driveNetUnmapDrive?(letter: string): Promise<void>;
+  driveClipboardCopy?(paths: string[], cut: boolean): Promise<void>;
+  driveClipboardRead?(): Promise<ClipboardFilesInfo>;
+  driveClipboardPaste?(destDir: string, collision: DriveCollision): Promise<number>;
+  driveOpenExternal?(path: string): Promise<void>;
+  driveOpenWith?(path: string): Promise<void>;
+  driveCreateShortcut?(target: string, destDir: string, name: string, description?: string): Promise<string>;
+  driveShellContextMenu?(paths: string[]): Promise<void>;
+  driveRecycleList?(): Promise<RecycleBinItem[]>;
+  driveRecycleRestore?(ids: string[]): Promise<number>;
+  driveRecycleEmpty?(): Promise<void>;
+  driveRecycleOpen?(): Promise<void>;
+  driveSetDropActive?(active: boolean): Promise<void>;
+  driveCopyDropped?(paths: string[], destDir: string, collision: DriveCollision): Promise<number>;
+  driveStartDragOut?(paths: string[]): Promise<string>;
+  onDriveExternalDrop?(handler: (paths: string[]) => void): () => void;
   listenDriveProgress(onProgress: (progress: DriveProgress) => void): Promise<() => void>;
+}
+
+export interface ClipboardFilesInfo {
+  paths: string[];
+  mode: 'copy' | 'cut' | 'none';
+}
+
+export interface RecycleBinItem {
+  id: string;
+  originalPath: string;
+  name: string;
+  size: number;
+  deletedMs: number;
+  directory: boolean;
 }
 

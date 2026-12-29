@@ -6,6 +6,7 @@ use std::sync::Mutex;
 mod archive;
 mod drive;
 mod network;
+mod win_shell;
 use tauri::{Emitter, Manager};
 use tauri_plugin_single_instance::init as single_instance_init;
 
@@ -61,6 +62,9 @@ pub struct AppState {
     pub drive_busy: AtomicBool,
     pub drive_cancel: AtomicBool,
     pub remote: network::RemoteState,
+    pub last_dropped_paths: Mutex<HashSet<PathBuf>>,
+    #[cfg(not(windows))]
+    pub clipboard_fallback: Mutex<(Vec<PathBuf>, bool)>,
 }
 
 #[derive(serde::Serialize)]
@@ -657,6 +661,20 @@ pub fn run() {
             folio_take_launch_paths,
             folio_choose,
             folio_user_region,
+            win_shell::folio_drive_clipboard_copy,
+            win_shell::folio_drive_clipboard_read,
+            win_shell::folio_drive_clipboard_paste,
+            win_shell::folio_drive_open_external,
+            win_shell::folio_drive_open_with,
+            win_shell::folio_drive_create_shortcut,
+            win_shell::folio_drive_shell_context_menu,
+            win_shell::folio_drive_recycle_list,
+            win_shell::folio_drive_recycle_restore,
+            win_shell::folio_drive_recycle_empty,
+            win_shell::folio_drive_recycle_open,
+            win_shell::folio_drive_set_drop_active,
+            win_shell::folio_drive_copy_dropped,
+            win_shell::folio_drive_start_drag_out,
             drive::folio_drive_volumes,
             drive::folio_drive_pick_folder,
             drive::folio_drive_prepare,

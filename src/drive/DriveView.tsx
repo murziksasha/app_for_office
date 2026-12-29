@@ -20,6 +20,7 @@ import { NetworkDialog } from './NetworkDialog';
 import { ListerViewer, type ListerMode } from './ListerViewer';
 import { TextEditorModal } from './TextEditorModal';
 import { SettingsDialog } from './SettingsDialog';
+import { RecycleBinDialog } from './RecycleBinDialog';
 import {
   DEFAULT_DRIVE_SETTINGS,
   loadDriveSettings,
@@ -169,6 +170,8 @@ type Dialog =
   | { kind: 'remoteConnect'; side: Side }
   | { kind: 'network'; side: Side }
   | { kind: 'settings' }
+  | { kind: 'recycleBin' }
+  | { kind: 'shortcut'; targetPath: string; value: string; destDir: string }
   | null;
 
 export interface DriveViewProps {
@@ -480,6 +483,152 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
       }
     }
     void loadDirectory(targetSide, srcPane.path, 'push');
+  };
+
+
+  const selectedOrCursorNames = (side: Side, explicitName?: string): string[] => {
+    if (explicitName && explicitName !== '..') return [explicitName];
+    const pane = panesRef.current[side];
+    if (pane.selected.length > 0) return pane.selected.filter((n) => n !== '..');
+    const cur = rowNames(pane, showHiddenRef.current)[pane.cursor];
+    return cur && cur !== '..' ? [cur] : [];
+  };
+
+  const refreshLocalPanes = async () => {
+    const leftPane = panesRef.current.left;
+    const rightPane = panesRef.current.right;
+    if (leftPane.path && !leftPane.zipPath && !leftPane.remoteSessionId) {
+      await loadDirectory('left', leftPane.path, 'keep');
+    }
+    if (rightPane.path && !rightPane.zipPath && !rightPane.remoteSessionId) {
+      await loadDirectory('right', rightPane.path, 'keep');
+    }
+  };
+
+  useEffect(() => {
+    if (!controller.isDesktop) return undefined;
+    void controller.driveSetDropActive?.(true);
+    const unsub = controller.onDriveExternalDrop?.((paths) => {
+      const side = activeRef.current;
+      const pane = panesRef.current[side];
+      if (!pane.path || pane.zipPath || pane.remoteSessionId || !controller.driveCopyDropped) return;
+      void (async () => {
+        try {
+          const count = await controller.driveCopyDropped!(paths, pane.path, 'rename');
+          setDialog({ kind: 'message', text: t('drive.externalDropCopied', { count }) });
+          await refreshLocalPanes();
+        } catch (err) {
+          showError(err);
+        }
+      })();
+    });
+    return () => {
+      unsub?.();
+      void controller.driveSetDropActive?.(false);
+    };
+  }, [controller]);
+
+  const clipboardCopyOrCut = async (side: Side, cut: boolean, explicitName?: string) => {
+    if (!controller.driveClipboardCopy) return;
+    const pane = panesRef.current[side];
+    if (!pane.path || pane.zipPath || pane.remoteSessionId) return;
+    const names = selectedOrCursorNames(side, explicitName);
+    if (names.length === 0) return;
+    try {
+      await controller.driveClipboardCopy(
+        names.map((n) => joinPath(pane.path, n)),
+        cut,
+      );
+      setDialog({
+        kind: 'message',
+        text: t(cut ? 'drive.clipboardCutCount' : 'drive.clipboardCopiedCount', { count: names.length }),
+      });
+    } catch (err) {
+      showError(err);
+    }
+  };
+
+  const clipboardPaste = async (side: Side) => {
+    if (!controller.driveClipboardPaste) return;
+    const pane = panesRef.current[side];
+    if (!pane.path || pane.zipPath || pane.remoteSessionId) return;
+    try {
+      const count = await controller.driveClipboardPaste(pane.path, 'rename');
+      setDialog({ kind: 'message', text: t('drive.clipboardPastedCount', { count }) });
+      await refreshLocalPanes();
+    } catch (err) {
+      showError(err);
+    }
+  };
+
+  const openExternal = async (side: Side, explicitName?: string) => {
+    if (!controller.driveOpenExternal) return;
+    const pane = panesRef.current[side];
+    if (!pane.path || pane.zipPath || pane.remoteSessionId) return;
+    const names = selectedOrCursorNames(side, explicitName);
+    if (names.length === 0) return;
+    try {
+      await controller.driveOpenExternal(joinPath(pane.path, names[0]));
+    } catch (err) {
+      showError(err);
+    }
+  };
+
+  const openWithExternal = async (side: Side, explicitName?: string) => {
+    if (!controller.driveOpenWith) return;
+    const pane = panesRef.current[side];
+    if (!pane.path || pane.zipPath || pane.remoteSessionId) return;
+    const names = selectedOrCursorNames(side, explicitName);
+    if (names.length === 0) return;
+    try {
+      await controller.driveOpenWith(joinPath(pane.path, names[0]));
+    } catch (err) {
+      showError(err);
+    }
+  };
+
+  const openShellContextMenu = async (side: Side, explicitName?: string) => {
+    if (!controller.driveShellContextMenu) return;
+    const pane = panesRef.current[side];
+    if (!pane.path || pane.zipPath || pane.remoteSessionId) return;
+    const names = selectedOrCursorNames(side, explicitName);
+    if (names.length === 0) return;
+    try {
+      await controller.driveShellContextMenu(names.map((n) => joinPath(pane.path, n)));
+    } catch (err) {
+      showError(err);
+    }
+  };
+
+  const openCreateShortcut = (side: Side, explicitName?: string) => {
+    if (!controller.driveCreateShortcut) return;
+    const pane = panesRef.current[side];
+    if (!pane.path || pane.zipPath || pane.remoteSessionId) return;
+    const names = selectedOrCursorNames(side, explicitName);
+    if (names.length === 0) return;
+    const otherPane = panesRef.current[side === 'left' ? 'right' : 'left'];
+    const destDir = otherPane.path && !otherPane.zipPath && !otherPane.remoteSessionId ? otherPane.path : pane.path;
+    const base = names[0].replace(/\.[^.]+$/, '');
+    setDialog({
+      kind: 'shortcut',
+      targetPath: joinPath(pane.path, names[0]),
+      value: `${base}.lnk`,
+      destDir,
+    });
+  };
+
+  const startDragOut = async (side: Side, explicitName?: string) => {
+    if (!controller.driveStartDragOut) return;
+    const pane = panesRef.current[side];
+    if (!pane.path || pane.zipPath || pane.remoteSessionId) return;
+    const names = selectedOrCursorNames(side, explicitName);
+    if (names.length === 0) return;
+    try {
+      const outcome = await controller.driveStartDragOut(names.map((n) => joinPath(pane.path, n)));
+      if (outcome === 'move') await refreshLocalPanes();
+    } catch (err) {
+      showError(err);
+    }
   };
 
   const openProperties = (side: Side, explicitName?: string) => {
@@ -1896,6 +2045,36 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
       openUnpackDialog();
       return;
     }
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'c' && controller.driveClipboardCopy) {
+      event.preventDefault();
+      void clipboardCopyOrCut(side, false);
+      return;
+    }
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'x' && controller.driveClipboardCopy) {
+      event.preventDefault();
+      void clipboardCopyOrCut(side, true);
+      return;
+    }
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'v' && controller.driveClipboardPaste) {
+      event.preventDefault();
+      void clipboardPaste(side);
+      return;
+    }
+    if ((event.ctrlKey || event.metaKey) && event.shiftKey && !event.altKey && event.key.toLowerCase() === 'l' && controller.driveCreateShortcut) {
+      event.preventDefault();
+      openCreateShortcut(side);
+      return;
+    }
+    if (event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey && event.key === 'Enter' && controller.driveOpenExternal) {
+      event.preventDefault();
+      void openExternal(side);
+      return;
+    }
+    if (event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey && event.key === 'F10' && controller.driveShellContextMenu) {
+      event.preventDefault();
+      void openShellContextMenu(side);
+      return;
+    }
     if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'h') {
       event.preventDefault();
       setShowHidden((prev) => !prev);
@@ -2236,6 +2415,16 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
             >
               {t('drive.network')}
             </button>
+            {controller.driveRecycleList && (
+              <button
+                type="button"
+                data-testid="drive-recycle-btn"
+                onClick={() => setDialog({ kind: 'recycleBin' })}
+                style={quietButton}
+              >
+                {t('drive.recycleBin')}
+              </button>
+            )}
           </>
         )}
         <button
@@ -2996,6 +3185,56 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
           />
         </Modal>
       )}
+      {dialog?.kind === 'recycleBin' && controller.driveRecycleList && controller.driveRecycleRestore && controller.driveRecycleEmpty && (
+        <RecycleBinDialog
+          onList={() => controller.driveRecycleList!()}
+          onRestore={async (ids) => {
+            const count = await controller.driveRecycleRestore!(ids);
+            await refreshLocalPanes();
+            return count;
+          }}
+          onEmpty={() => controller.driveRecycleEmpty!()}
+          onOpenExplorer={controller.driveRecycleOpen ? () => controller.driveRecycleOpen!() : undefined}
+          onClose={() => setDialog(null)}
+        />
+      )}
+      {dialog?.kind === 'shortcut' && (
+        <Modal title={t('drive.createShortcutTitle')} testId="drive-shortcut-dialog">
+          <div style={{ fontSize: 12, color: 'var(--folio-ink-muted)', marginBottom: 8, wordBreak: 'break-all' }}>
+            <div><strong>{t('drive.shortcutTarget')}:</strong> {dialog.targetPath}</div>
+            <div><strong>{t('drive.shortcutDest')}:</strong> {dialog.destDir}</div>
+          </div>
+          <input
+            type="text"
+            autoFocus
+            data-testid="drive-shortcut-name"
+            value={dialog.value}
+            onChange={(e) => setDialog({ ...dialog, value: e.target.value })}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && controller.driveCreateShortcut) {
+                const { targetPath, destDir, value } = dialog;
+                setDialog(null);
+                void controller.driveCreateShortcut(targetPath, destDir, value)
+                  .then(() => refreshLocalPanes())
+                  .catch(showError);
+              }
+            }}
+            style={{ width: '100%', padding: '6px 8px', marginBottom: 12 }}
+          />
+          <DialogButtons
+            confirm={t('drive.create')}
+            onCancel={() => setDialog(null)}
+            onConfirm={() => {
+              if (!controller.driveCreateShortcut) return;
+              const { targetPath, destDir, value } = dialog;
+              setDialog(null);
+              void controller.driveCreateShortcut(targetPath, destDir, value)
+                .then(() => refreshLocalPanes())
+                .catch(showError);
+            }}
+          />
+        </Modal>
+      )}
       {dialog?.kind === 'cmdOutput' && (
         <Modal title={`${t('drive.commandOutputTitle')} (${dialog.output.exitCode ?? '—'})`} testId="drive-cmd-output">
           <div style={{ fontSize: 11, fontFamily: 'monospace', color: 'var(--folio-ink-muted)', marginBottom: 6 }}>
@@ -3031,6 +3270,16 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
         >
           {[
             { id: 'open', label: t('drive.open'), run: () => void activate(contextMenu.side, contextMenu.name) },
+            ...(controller.driveOpenExternal ? [{ id: 'openExternal', label: `Shift+Enter · ${t('drive.openExternal')}`, run: () => void openExternal(contextMenu.side, contextMenu.name) }] : []),
+            ...(controller.driveOpenWith ? [{ id: 'openWith', label: t('drive.openWith'), run: () => void openWithExternal(contextMenu.side, contextMenu.name) }] : []),
+            ...(controller.driveClipboardCopy ? [
+              { id: 'clipCopy', label: `Ctrl+C · ${t('drive.clipboardCopy')}`, run: () => void clipboardCopyOrCut(contextMenu.side, false, contextMenu.name) },
+              { id: 'clipCut', label: `Ctrl+X · ${t('drive.clipboardCut')}`, run: () => void clipboardCopyOrCut(contextMenu.side, true, contextMenu.name) },
+            ] : []),
+            ...(controller.driveClipboardPaste ? [{ id: 'clipPaste', label: `Ctrl+V · ${t('drive.clipboardPaste')}`, run: () => void clipboardPaste(contextMenu.side) }] : []),
+            ...(controller.driveCreateShortcut ? [{ id: 'shortcut', label: `Ctrl+Shift+L · ${t('drive.createShortcut')}`, run: () => openCreateShortcut(contextMenu.side, contextMenu.name) }] : []),
+            ...(controller.driveStartDragOut ? [{ id: 'dragOut', label: t('drive.dragToExplorer'), run: () => void startDragOut(contextMenu.side, contextMenu.name) }] : []),
+            ...(controller.driveShellContextMenu ? [{ id: 'shellMenu', label: `Shift+F10 · ${t('drive.explorerMenu')}`, run: () => void openShellContextMenu(contextMenu.side, contextMenu.name) }] : []),
             { id: 'view', label: `F3 · ${t('drive.view')}`, run: () => void preview(contextMenu.side) },
             { id: 'copy', label: `F5 · ${t('drive.copy')}`, run: () => void transfer('copy', contextMenu.side) },
             { id: 'move', label: `F6 · ${t('drive.move')}`, run: () => void transfer('move', contextMenu.side) },
