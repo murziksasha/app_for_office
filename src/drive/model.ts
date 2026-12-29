@@ -359,3 +359,32 @@ export function zipFullName(prefix: string, name: string, directory: boolean): s
   const base = lead ? `${lead}/${name}` : name;
   return directory ? `${base}/` : base;
 }
+
+
+export function selectByMask(
+  names: string[],
+  current: string[],
+  mask: string,
+  mode: 'add' | 'remove',
+): string[] {
+  const pattern = mask.trim();
+  if (!pattern) return current;
+  const set = new Set(current);
+  for (const name of names) {
+    if (name === '..') continue;
+    if (wildcardMatch(pattern, name)) {
+      if (mode === 'add') set.add(name);
+      else set.delete(name);
+    }
+  }
+  return names.filter((name) => name !== '..' && set.has(name));
+}
+
+export function invertSelection(names: string[], current: string[]): string[] {
+  const set = new Set(current);
+  return names.filter((name) => name !== '..' && !set.has(name));
+}
+
+export function selectAllEntries(names: string[]): string[] {
+  return names.filter((name) => name !== '..');
+}

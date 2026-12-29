@@ -26,6 +26,9 @@ import {
   SINGLE_PACK_FORMATS,
   parentPath,
   pushHistory,
+  invertSelection,
+  selectAllEntries,
+  selectByMask,
   sortEntries,
   zipChildEntries,
   zipFullName,
@@ -71,6 +74,7 @@ type Dialog =
   | { kind: 'password'; path: string; value: string; wrong: boolean }
   | { kind: 'batchRename'; names: string[]; existingNames: string[] }
   | { kind: 'checksum'; name: string; sha256: string; crc32: string; size: number }
+  | { kind: 'mask'; mode: 'add' | 'remove'; value: string }
   | null;
 
 export interface DriveViewProps {
@@ -926,6 +930,26 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
       setDialog({ kind: 'search', pattern: '*', contentMode: false, matches: [], truncated: false });
       return;
     }
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'a') {
+      event.preventDefault();
+      update(side, (current) => ({ ...current, selected: selectAllEntries(rowNames(current)) }));
+      return;
+    }
+    if (event.code === 'NumpadAdd' || (!event.ctrlKey && !event.altKey && !event.metaKey && event.key === '+')) {
+      event.preventDefault();
+      setDialog({ kind: 'mask', mode: 'add', value: '*.*' });
+      return;
+    }
+    if (event.code === 'NumpadSubtract' || (!event.ctrlKey && !event.altKey && !event.metaKey && event.key === '-')) {
+      event.preventDefault();
+      setDialog({ kind: 'mask', mode: 'remove', value: '*.*' });
+      return;
+    }
+    if (event.code === 'NumpadMultiply' || (!event.ctrlKey && !event.altKey && !event.metaKey && event.key === '*')) {
+      event.preventDefault();
+      update(side, (current) => ({ ...current, selected: invertSelection(rowNames(current), current.selected) }));
+      return;
+    }
     if (event.key.length === 1 && !event.ctrlKey && !event.altKey && !event.metaKey && event.key !== ' ') {
       const now = Date.now();
       const text = now - typed.current.at < 700 ? `${typed.current.text}${event.key}` : event.key;
@@ -1342,6 +1366,44 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
             confirm={t('drive.unlock')}
             onCancel={() => finishArchivePassword(null)}
             onConfirm={() => finishArchivePassword(dialog.value)}
+          />
+        </Modal>
+      )}
+      {dialog?.kind === 'mask' && (
+        <Modal
+          title={dialog.mode === 'add' ? t('drive.selectMaskTitle') : t('drive.deselectMaskTitle')}
+          testId="drive-mask"
+        >
+          <label style={{ ...copyStyle, display: 'block' }}>{t('drive.maskHint')}</label>
+          <input
+            data-testid="drive-mask-input"
+            value={dialog.value}
+            autoFocus
+            onChange={(event) => setDialog({ ...dialog, value: event.target.value })}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault();
+                const { mode, value } = dialog;
+                setDialog(null);
+                update(activeRef.current, (current) => ({
+                  ...current,
+                  selected: selectByMask(rowNames(current), current.selected, value, mode),
+                }));
+              }
+            }}
+            style={{ ...fieldStyle, width: '100%', marginBottom: 12 }}
+          />
+          <DialogButtons
+            confirm={t('drive.apply')}
+            onCancel={() => setDialog(null)}
+            onConfirm={() => {
+              const { mode, value } = dialog;
+              setDialog(null);
+              update(activeRef.current, (current) => ({
+                ...current,
+                selected: selectByMask(rowNames(current), current.selected, value, mode),
+              }));
+            }}
           />
         </Modal>
       )}

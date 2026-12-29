@@ -446,4 +446,73 @@ describe('File drive', () => {
     await act(async () => (btns2[btns2.length - 1] as HTMLButtonElement).click());
     expect(createFile).toHaveBeenCalledWith('C:\\left', 'draft.md');
   });
+
+  it('supports mask selection (+, -, * invert) and Ctrl+A select all', () => {
+    const entries = [
+      { name: 'a.txt', directory: false, size: 1, modifiedMs: 1, readOnly: false },
+      { name: 'b.md', directory: false, size: 2, modifiedMs: 2, readOnly: false },
+      { name: 'c.txt', directory: false, size: 3, modifiedMs: 3, readOnly: false },
+    ];
+    act(() => {
+      root.render(
+        <DriveView
+          controller={controller(vi.fn())}
+          keysEnabled
+          onOpenFile={() => {}}
+          onClose={() => {}}
+          initial={{ leftPath: 'C:\\left', rightPath: 'C:\\right', left: entries, right: [] }}
+        />,
+      );
+    });
+    const isMarked = (n: string) => container.querySelector(`[data-testid="drive-row-left-${n}"]`)?.getAttribute('data-marked') === 'true';
+
+    // Press + to select *.txt
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: '+', code: 'NumpadAdd', bubbles: true }));
+    });
+    const input = container.querySelector('[data-testid="drive-mask-input"]') as HTMLInputElement;
+    expect(input).not.toBeNull();
+    const nativeSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    act(() => {
+      nativeSetter.call(input, '*.txt');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const applyBtn = Array.from(container.querySelectorAll('[data-testid="drive-mask"] button')).pop() as HTMLButtonElement;
+    act(() => applyBtn.click());
+    expect(isMarked('a.txt')).toBe(true);
+    expect(isMarked('b.md')).toBe(false);
+    expect(isMarked('c.txt')).toBe(true);
+
+    // Press * to invert -> only b.md is marked
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: '*', code: 'NumpadMultiply', bubbles: true }));
+    });
+    expect(isMarked('a.txt')).toBe(false);
+    expect(isMarked('b.md')).toBe(true);
+    expect(isMarked('c.txt')).toBe(false);
+
+    // Press Ctrl+A -> all 3 marked (not ..)
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', ctrlKey: true, bubbles: true }));
+    });
+    expect(isMarked('a.txt')).toBe(true);
+    expect(isMarked('b.md')).toBe(true);
+    expect(isMarked('c.txt')).toBe(true);
+    expect(isMarked('..')).toBe(false);
+
+    // Press - to deselect *.md
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: '-', code: 'NumpadSubtract', bubbles: true }));
+    });
+    const input2 = container.querySelector('[data-testid="drive-mask-input"]') as HTMLInputElement;
+    act(() => {
+      nativeSetter.call(input2, '*.md');
+      input2.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const applyBtn2 = Array.from(container.querySelectorAll('[data-testid="drive-mask"] button')).pop() as HTMLButtonElement;
+    act(() => applyBtn2.click());
+    expect(isMarked('a.txt')).toBe(true);
+    expect(isMarked('b.md')).toBe(false);
+    expect(isMarked('c.txt')).toBe(true);
+  });
 });

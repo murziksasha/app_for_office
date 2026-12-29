@@ -756,6 +756,10 @@
     "checksumTitle": "File checksums",
     "searchInsideFiles": "Search inside files",
     "packPasswordDesktopOnly": "Password-protected archives are available in the Folio desktop app.",
-    "newFile": "New file"
+    "newFile": "New file",
+    "selectMaskTitle": "Select by mask",
+    "deselectMaskTitle": "Deselect by mask",
+    "maskHint": "Wildcard mask (e.g. *.txt, report*):",
+    "apply": "Apply"
   }
 }
