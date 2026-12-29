@@ -11,7 +11,7 @@ Target branch: `feat/total-commander-lite` → PR into `likeTotalCommander`.
 - **Acceptance**: `npm run typecheck`, `npm run lint`, `npm run build`, and `npm test` exit 0.
 
 ### Item 1: Keyboard navigation & cursor stability
-- **Status**: Pending
+- **Status**: Done
 - **Goal**: Smooth keyboard navigation matching Total Commander.
 - **UX / Keys**:
   - Auto-scroll virtualized list container so cursor row stays visible on every cursor move.
@@ -21,7 +21,7 @@ Target branch: `feat/total-commander-lite` → PR into `likeTotalCommander`.
 - **Acceptance**: Cursor stays visible when moving past viewport; Home/End/PgUp/PgDn work; sort change keeps cursor on same item.
 
 ### Item 2: Folder size display & cursor vs. marked row styling
-- **Status**: Pending
+- **Status**: Done
 - **Goal**: Display measured folder sizes and visually distinguish cursor from marked rows.
 - **UX / Keys**:
   - `Space` on a folder measures its size and displays formatted bytes in the Size column (instead of empty).
@@ -30,7 +30,7 @@ Target branch: `feat/total-commander-lite` → PR into `likeTotalCommander`.
 - **Acceptance**: Measured folder size appears in Size column; cursor and marked rows have distinct visual classes.
 
 ### Item 3: Safe overwrite, atomic replace & honest browser archive passwords
-- **Status**: Pending
+- **Status**: Done
 - **Goal**: Never silently overwrite files or lose data on failed overwrite; refresh panes reliably; don't silently ignore archive passwords in browser mode.
 - **UX / Behavior**:
   - Check conflicts against fresh destination listing before copy/move/extract (never trust stale UI state); backend (`drive.rs` & `browserDrive.ts`) also checks conflicts when collision is not `overwrite`.
@@ -41,7 +41,7 @@ Target branch: `feat/total-commander-lite` → PR into `likeTotalCommander`.
 - **Acceptance**: Stale listing still triggers conflict prompt; partial/cancelled transfer refreshes panes; browser pack dialog hides password with note and rejects password at adapter level.
 
 ### Item 4: In-place rename (`Shift+F6`) & new file (`Shift+F4`)
-- **Status**: Pending
+- **Status**: Done
 - **Goal**: Rename a single item in place without needing both panes in the same folder; create a new empty file.
 - **UX / Keys**:
   - `Shift+F6`: opens rename prompt pre-filled with cursor entry's name, calls `driveRename`, keeps cursor on renamed item.
@@ -50,7 +50,7 @@ Target branch: `feat/total-commander-lite` → PR into `likeTotalCommander`.
 - **Acceptance**: `Shift+F6` renames in any folder; `Shift+F4` creates a new file and selects it; i18n in en + uk.
 
 ### Item 5: Select/deselect by mask & Select All
-- **Status**: Pending
+- **Status**: Done
 - **Goal**: Total Commander-style batch selection by wildcard mask.
 - **UX / Keys**:
   - `NumpadAdd` (or `+`): prompt for wildcard mask (default `*.*`), mark matching entries using `wildcardMatch`.
@@ -61,7 +61,7 @@ Target branch: `feat/total-commander-lite` → PR into `likeTotalCommander`.
 - **Acceptance**: Mask add/subtract, invert, and Ctrl+A work and have unit + UI tests.
 
 ### Item 6: Quick filter & show/hide hidden files
-- **Status**: Pending
+- **Status**: Done
 - **Goal**: Filter current folder listing in place and toggle visibility of hidden files.
 - **UX / Keys**:
   - `Ctrl+S` (or filter toolbar button / input): live quick-filter bar per pane (substring or wildcard) with clear button and `Escape` to clear.
@@ -70,7 +70,7 @@ Target branch: `feat/total-commander-lite` → PR into `likeTotalCommander`.
 - **Acceptance**: Quick filter narrows displayed rows without leaving folder; `Ctrl+H` toggles hidden entries; `DriveEntry.hidden` populated in Rust.
 
 ### Item 7: Per-pane directory tabs & favorite folders
-- **Status**: Pending
+- **Status**: Done
 - **Goal**: Multi-tab browsing per pane and quick-jump directory hotlist.
 - **UX / Keys**:
   - `Ctrl+T`: duplicate/open new tab in active pane.
@@ -82,7 +82,7 @@ Target branch: `feat/total-commander-lite` → PR into `likeTotalCommander`.
 - **Acceptance**: Tabs create/switch/close per pane; favorites persist and respect session grant flow.
 
 ### Item 8: Drag-and-drop between panes & right-click context menu
-- **Status**: Pending
+- **Status**: Done
 - **Goal**: Mouse-driven file management matching Total Commander.
 - **UX / Behavior**:
   - Drag rows from one pane and drop onto the other pane: copy by default, hold `Shift` to move. Visual drop-target highlight.
@@ -91,7 +91,7 @@ Target branch: `feat/total-commander-lite` → PR into `likeTotalCommander`.
 - **Acceptance**: Drag-drop triggers copy/move; context menu renders all actions and dispatches them.
 
 ### Item 9: F3 viewer enhancements (Hex mode & Prev/Next file)
-- **Status**: Pending
+- **Status**: Done
 - **Goal**: Make the built-in F3 viewer more capable like Total Commander Lister.
 - **UX / Keys**:
   - Toggle between Text/Image and Hex dump view (offset, 16 hex bytes, ASCII column) for any file up to `DRIVE_PREVIEW_LIMIT`.
@@ -100,7 +100,7 @@ Target branch: `feat/total-commander-lite` → PR into `likeTotalCommander`.
 - **Acceptance**: Hex view renders formatted hex+ASCII; next/prev navigates sibling files cleanly.
 
 ### Item 10: Compare folders & Synchronize dialog
-- **Status**: Pending
+- **Status**: Done
 - **Goal**: Compare left and right panes and synchronize differences safely.
 - **UX / Keys**:
   - Compare Folders (`Shift+F2` or toolbar button): marks entries in each pane that are missing from the other pane or differ in size / newer mtime.
@@ -109,7 +109,7 @@ Target branch: `feat/total-commander-lite` → PR into `likeTotalCommander`.
 - **Acceptance**: Pure comparison/sync logic unit-tested; UI marks diffs and previews/applies sync safely.
 
 ### Item 11: Minor bug fixes
-- **Status**: Pending
+- **Status**: Done
 - **Goal**: Fix remaining rough edges found in audit.
 - **Fixes**:
   - Path bar submit while inside an archive cleanly exits the archive and navigates to the entered path.
@@ -119,7 +119,7 @@ Target branch: `feat/total-commander-lite` → PR into `likeTotalCommander`.
 - **Acceptance**: All three cases covered by tests in `tests/drive_view.test.tsx`.
 
 ### Item 12: Documentation & keyboard shortcut reference
-- **Status**: Pending
+- **Status**: Done
 - **Goal**: Keep `spec/file-drive.md` and `README.md` accurate and complete.
 - **Files**: `spec/file-drive.md`, `README.md`, `spec/total-commander-plan.md`.
 - **Acceptance**: Outdated statements corrected (e.g. archive passwords in browser vs desktop), all new features documented, full keyboard shortcut table included.
