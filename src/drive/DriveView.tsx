@@ -174,6 +174,7 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
   const archivePasswordsRef = useRef<Map<string, string>>(new Map());
   const pendingArchive = useRef<string | null>(null);
   const typed = useRef({ text: '', at: 0 });
+  const paneHeightsRef = useRef<{ left: number; right: number }>({ left: 280, right: 280 });
   panesRef.current = panes;
   activeRef.current = activeSide;
   dialogRef.current = dialog;
@@ -198,6 +199,23 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
 
   const update = (side: Side, recipe: (pane: Pane) => Pane) => {
     setPanes((current) => ({ ...current, [side]: recipe(current[side]) }));
+  };
+
+  const changeSort = (side: Side, sortKey: SortKey) => {
+    update(side, (current) => {
+      const currentName = rowNames(current)[current.cursor];
+      const nextPane: Pane = {
+        ...current,
+        sortKey,
+        sortAsc: current.sortKey === sortKey ? !current.sortAsc : true,
+      };
+      const nextNames = rowNames(nextPane);
+      const nextCursor = currentName ? nextNames.indexOf(currentName) : -1;
+      return {
+        ...nextPane,
+        cursor: nextCursor >= 0 ? nextCursor : Math.min(current.cursor, Math.max(0, nextNames.length - 1)),
+      };
+    });
   };
 
   const showError = (error: unknown) => setDialog({ kind: 'message', text: errorText(error) });
@@ -801,11 +819,7 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
     if (event.ctrlKey && ['F3', 'F4', 'F5', 'F6'].includes(event.key)) {
       event.preventDefault();
       const sortKey: SortKey = event.key === 'F4' ? 'ext' : event.key === 'F5' ? 'date' : event.key === 'F6' ? 'size' : 'name';
-      update(side, (current) => ({
-        ...current,
-        sortKey,
-        sortAsc: current.sortKey === sortKey ? !current.sortAsc : true,
-      }));
+      changeSort(side, sortKey);
       return;
     }
     if (event.altKey && event.key === 'F7') {
@@ -830,6 +844,26 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
         event.preventDefault();
         moveCursor(pane.cursor - 1, event.shiftKey ? 'range' : 'keep');
         break;
+      case 'Home':
+        event.preventDefault();
+        moveCursor(0, event.shiftKey ? 'range' : 'keep');
+        break;
+      case 'End':
+        event.preventDefault();
+        moveCursor(names.length - 1, event.shiftKey ? 'range' : 'keep');
+        break;
+      case 'PageUp': {
+        event.preventDefault();
+        const pageRows = Math.max(1, Math.floor((paneHeightsRef.current[side] || 280) / 28));
+        moveCursor(pane.cursor - pageRows, event.shiftKey ? 'range' : 'keep');
+        break;
+      }
+      case 'PageDown': {
+        event.preventDefault();
+        const pageRows = Math.max(1, Math.floor((paneHeightsRef.current[side] || 280) / 28));
+        moveCursor(pane.cursor + pageRows, event.shiftKey ? 'range' : 'keep');
+        break;
+      }
       case 'Enter':
         event.preventDefault();
         void activate(side, names[pane.cursor] || '');
@@ -995,7 +1029,8 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
             onVolume={(path) => void prepareGrant(side, path)}
             onChoose={() => void chooseFolder(side)}
             onPath={(path) => void loadDirectory(side, path, 'push', true)}
-            onSort={(sortKey) => update(side, (pane) => ({ ...pane, sortKey, sortAsc: pane.sortKey === sortKey ? !pane.sortAsc : true }))}
+            onSort={(sortKey) => changeSort(side, sortKey)}
+            onHeightChange={(h) => { paneHeightsRef.current[side] = h; }}
             onRow={(index, mode) => {
               const names = rowNames(panes[side]);
               const selection = applySelection(names, panes[side].selected, panes[side].anchor, index, mode);
@@ -1220,6 +1255,7 @@ function PaneView({
   onSort,
   onRow,
   onOpen,
+  onHeightChange,
 }: {
   side: Side;
   pane: Pane;
@@ -1233,6 +1269,7 @@ function PaneView({
   onSort: (key: SortKey) => void;
   onRow: (index: number, mode: 'replace' | 'toggle' | 'range') => void;
   onOpen: (name: string) => void;
+  onHeightChange: (height: number) => void;
 }) {
   const names = rowNames(pane);
   const entries = visibleEntries(pane);
@@ -1244,14 +1281,33 @@ function PaneView({
   useEffect(() => {
     setDraftPath(pane.zipPath ? `${pane.zipPath}${pane.zipPrefix ? `/${pane.zipPrefix}` : ''}` : pane.path);
   }, [pane.path, pane.zipPath, pane.zipPrefix]);
+  const rowHeight = 28;
   useEffect(() => {
     const node = scroller.current;
     if (!node || typeof ResizeObserver === 'undefined') return undefined;
-    const observer = new ResizeObserver(() => setHeight(node.clientHeight));
+    const observer = new ResizeObserver(() => {
+      const nextH = node.clientHeight || 280;
+      setHeight(nextH);
+      onHeightChange(nextH);
+    });
     observer.observe(node);
     return () => observer.disconnect();
   }, []);
-  const rowHeight = 28;
+  useEffect(() => {
+    const node = scroller.current;
+    if (!node) return;
+    const top = pane.cursor * rowHeight;
+    const bottom = top + rowHeight;
+    const viewHeight = node.clientHeight || height;
+    if (top < node.scrollTop) {
+      node.scrollTop = top;
+      setScroll(top);
+    } else if (bottom > node.scrollTop + viewHeight) {
+      const next = Math.max(0, bottom - viewHeight);
+      node.scrollTop = next;
+      setScroll(next);
+    }
+  }, [pane.cursor, height]);
   const start = Math.max(0, Math.floor(scroll / rowHeight) - 4);
   const end = Math.min(names.length, start + Math.ceil(height / rowHeight) + 8);
   const selectedBytes = pane.selected.reduce((sum, name) => sum + (byName.get(name)?.size || 0), 0);
@@ -1283,7 +1339,7 @@ function PaneView({
         <button type="button" onClick={() => onSort('size')} style={headerButton}>{t('drive.size')}</button>
         <button type="button" onClick={() => onSort('date')} style={headerButton}>{t('drive.date')}</button>
       </div>
-      <div ref={scroller} onScroll={(event) => setScroll(event.currentTarget.scrollTop)} style={{ flex: 1, overflow: 'auto', minHeight: 0 }}>
+      <div ref={scroller} data-testid={`drive-scroller-${side}`} onScroll={(event) => setScroll(event.currentTarget.scrollTop)} style={{ flex: 1, overflow: 'auto', minHeight: 0 }}>
         <div style={{ height: names.length * rowHeight, position: 'relative' }}>
           {names.slice(start, end).map((name, offset) => {
             const index = start + offset;

@@ -218,4 +218,79 @@ describe('File drive', () => {
     expect(list).not.toHaveBeenCalled();
     expect(container.querySelector('[data-testid="drive-message"]')?.textContent).toContain('That link stays where it is');
   });
+
+  it('supports Home, End, PageUp, PageDown and auto-scrolls the virtualized list', () => {
+    const many = Array.from({ length: 40 }, (_, i) => ({
+      name: `file-${String(i).padStart(2, '0')}.txt`,
+      directory: false,
+      size: i + 1,
+      modifiedMs: i + 1,
+      readOnly: false,
+    }));
+    act(() => {
+      root.render(
+        <DriveView
+          controller={controller(vi.fn())}
+          keysEnabled
+          onOpenFile={() => {}}
+          onClose={() => {}}
+          initial={{ leftPath: 'C:\\left', rightPath: 'C:\\right', left: many, right: [] }}
+        />,
+      );
+    });
+    const scroller = container.querySelector('[data-testid="drive-scroller-left"]') as HTMLDivElement;
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
+    });
+    expect(scroller.scrollTop).toBeGreaterThan(0);
+    expect(container.querySelector('[data-testid="drive-row-left-file-39.txt"]')).not.toBeNull();
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="drive-row-left-file-29.txt"]')).not.toBeNull();
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
+    });
+    expect(scroller.scrollTop).toBe(0);
+    expect(container.querySelector('[data-testid="drive-row-left-.."]')).not.toBeNull();
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageDown', bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="drive-row-left-file-09.txt"]')).not.toBeNull();
+  });
+
+  it('keeps the cursor on the same file after changing sort order', async () => {
+    const entries = [
+      { name: 'alpha.txt', directory: false, size: 300, modifiedMs: 1, readOnly: false },
+      { name: 'beta.txt', directory: false, size: 100, modifiedMs: 2, readOnly: false },
+      { name: 'gamma.txt', directory: false, size: 200, modifiedMs: 3, readOnly: false },
+    ];
+    const copy = vi.fn(async () => {});
+    act(() => {
+      root.render(
+        <DriveView
+          controller={controller(copy)}
+          keysEnabled
+          onOpenFile={() => {}}
+          onClose={() => {}}
+          initial={{ leftPath: 'C:\\left', rightPath: 'C:\\right', left: entries, right: [] }}
+        />,
+      );
+    });
+    // Move cursor to gamma.txt (index 3: .., alpha, beta, gamma)
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
+    });
+    // Sort by size (Ctrl+F6): order becomes .., beta(100), gamma(200), alpha(300)
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F6', ctrlKey: true, bubbles: true }));
+    });
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F5', bubbles: true }));
+    });
+    expect(copy).toHaveBeenCalledWith(['C:\\left\\gamma.txt'], 'C:\\right', expect.any(String), expect.any(Function));
+  });
 });
