@@ -869,6 +869,26 @@
     "caseUpper": "UPPERCASE",
     "caseTitle": "Title Case",
     "caseFirst": "First letter",
-    "syncByContent": "Compare by content (SHA-256)"
+    "syncByContent": "Compare by content (SHA-256)",
+    "compressionLevel": "Compression level",
+    "levelStore": "Store",
+    "levelFastest": "Fastest",
+    "levelFast": "Fast",
+    "levelNormal": "Normal",
+    "levelMax": "Maximum",
+    "splitVolumesMb": "Split to volumes (MB)",
+    "encryptFileNames": "Encrypt file names (7z header)",
+    "archiveComment": "Comment (ZIP)",
+    "packEachSeparate": "Create separate archive per file",
+    "moveToArchive": "Move to archive (delete source files)",
+    "unpackSeparateFolder": "Unpack each archive to a separate folder",
+    "testArchive": "Test archive",
+    "archiveProperties": "Archive properties",
+    "filesCount": "Files",
+    "uncompressedSize": "Uncompressed",
+    "compressedSize": "Compressed",
+    "encryptedLabel": "Encrypted",
+    "archiveTestOk": "Archive integrity OK ({{count}} files verified).",
+    "archiveTestFailed": "Archive test failed: {{error}}"
   }
 }

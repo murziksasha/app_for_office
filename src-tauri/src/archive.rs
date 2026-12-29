@@ -1164,6 +1164,212 @@ fn finish_tar<W: Write>(
     builder.into_inner().map_err(|err| err.to_string())
 }
 
+
+#[derive(Clone, Debug, Default)]
+pub struct PackOptions {
+    pub level: Option<u32>,
+    pub comment: Option<String>,
+    pub encrypt_names: bool,
+}
+
+#[derive(Clone, Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchiveInfo {
+    pub format: String,
+    pub file_count: usize,
+    pub dir_count: usize,
+    pub uncompressed_bytes: u64,
+    pub compressed_bytes: u64,
+    pub ratio_percent: f64,
+    pub comment: String,
+    pub encrypted: bool,
+}
+
+#[derive(Clone, Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchiveTestResult {
+    pub ok: bool,
+    pub entries_checked: usize,
+    pub error: Option<String>,
+}
+
+pub fn archive_info(path: &Path, password: Option<&str>) -> Result<ArchiveInfo, String> {
+    let file_name = file_name_of(path)?;
+    let kind = kind_from_name(&file_name)?;
+    let compressed_bytes = fs::metadata(path).map_err(|e| e.to_string())?.len();
+    let mut comment = String::new();
+    let mut encrypted = false;
+
+    if matches!(kind, ArchiveKind::Zip) {
+        if let Ok(file) = File::open(path) {
+            if let Ok(mut archive) = ZipArchive::new(file) {
+                comment = String::from_utf8_lossy(archive.comment()).into_owned();
+                for i in 0..archive.len() {
+                    if let Ok(entry) = archive.by_index_raw(i) {
+                        if entry.encrypted() {
+                            encrypted = true;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let entries = list(path, password)?;
+    let mut file_count = 0usize;
+    let mut dir_count = 0usize;
+    let mut uncompressed_bytes = 0u64;
+    for e in &entries {
+        if e.directory {
+            dir_count += 1;
+        } else {
+            file_count += 1;
+            uncompressed_bytes = uncompressed_bytes.saturating_add(e.size);
+        }
+    }
+    let ratio_percent = if uncompressed_bytes > 0 {
+        ((compressed_bytes as f64 / uncompressed_bytes as f64) * 1000.0).round() / 10.0
+    } else {
+        100.0
+    };
+    let format = format!("{kind:?}");
+    Ok(ArchiveInfo {
+        format,
+        file_count,
+        dir_count,
+        uncompressed_bytes,
+        compressed_bytes,
+        ratio_percent,
+        comment,
+        encrypted,
+    })
+}
+
+pub fn test_archive(path: &Path, password: Option<&str>, cancel: &AtomicBool) -> Result<ArchiveTestResult, String> {
+    let entries = match list(path, password) {
+        Ok(e) => e,
+        Err(err) => {
+            return Ok(ArchiveTestResult {
+                ok: false,
+                entries_checked: 0,
+                error: Some(err),
+            });
+        }
+    };
+    let mut checked = 0usize;
+    for entry in entries {
+        if cancel.load(Ordering::SeqCst) {
+            return Err("Cancelled.".into());
+        }
+        if entry.directory {
+            continue;
+        }
+        if entry.size > READ_CAP {
+            checked += 1;
+            continue;
+        }
+        if let Err(err) = read_entry(path, &entry.name, READ_CAP as usize, password) {
+            return Ok(ArchiveTestResult {
+                ok: false,
+                entries_checked: checked,
+                error: Some(format!("{}: {}", entry.name, err)),
+            });
+        }
+        checked += 1;
+    }
+    Ok(ArchiveTestResult {
+        ok: true,
+        entries_checked: checked,
+        error: None,
+    })
+}
+
+pub fn pack_with_options(
+    dest: &Path,
+    sources: &[PathBuf],
+    cancel: &AtomicBool,
+    password: Option<&str>,
+    opts: &PackOptions,
+    skip_link: &dyn Fn(&Path) -> bool,
+) -> Result<(), String> {
+    let file_name = file_name_of(dest)?;
+    let kind = kind_from_name(&file_name)?;
+    if matches!(kind, ArchiveKind::Zip) {
+        let file = File::create(dest).map_err(|err| err.to_string())?;
+        let mut writer = ZipWriter::new(file);
+        if let Some(comment) = opts.comment.as_deref().filter(|c| !c.is_empty()) {
+            writer.set_comment(comment);
+        }
+        let level = opts.level.unwrap_or(6).min(9);
+        let mut options = if level == 0 {
+            SimpleFileOptions::default().compression_method(CompressionMethod::Stored)
+        } else {
+            SimpleFileOptions::default()
+                .compression_method(CompressionMethod::Deflated)
+                .compression_level(Some(level as i64))
+        };
+        if let Some(pw) = password.filter(|p| !p.is_empty()) {
+            options = options.with_aes_encryption(zip::AesMode::Aes256, pw);
+        }
+        let result = walk_sources(sources, cancel, skip_link, |path, name, directory| {
+            if directory {
+                writer.add_directory(format!("{name}/"), options).map_err(|err| err.to_string())?;
+            } else {
+                writer.start_file(name, options).map_err(|err| err.to_string())?;
+                let mut input = File::open(path).map_err(|err| err.to_string())?;
+                io::copy(&mut input, &mut writer).map_err(|err| err.to_string())?;
+            }
+            Ok(())
+        });
+        if result.is_err() {
+            drop(writer);
+            let _ = fs::remove_file(dest);
+            return result;
+        }
+        writer.finish().map_err(|err| err.to_string())?;
+        return Ok(());
+    }
+    if matches!(kind, ArchiveKind::SevenZ) {
+        let mut writer = ArchiveWriter::create(dest).map_err(|err| err.to_string())?;
+        let level = opts.level.unwrap_or(5).min(9);
+        let lzma = Lzma2Options::from_level(level);
+        if let Some(pw) = password.filter(|p| !p.is_empty()) {
+            writer.set_content_methods(vec![
+                sevenz_rust2::encoder_options::AesEncoderOptions::new(Password::from(pw)).into(),
+                lzma.into(),
+            ]);
+            if opts.encrypt_names {
+                writer.set_encrypt_header(true);
+            }
+        } else {
+            writer.set_content_methods(vec![lzma.into()]);
+        }
+        let result = walk_sources(sources, cancel, skip_link, |path, name, directory| {
+            cancelled(cancel)?;
+            if directory {
+                writer
+                    .push_archive_entry::<File>(ArchiveEntry::new_directory(name), None)
+                    .map_err(|err| err.to_string())?;
+            } else {
+                let file = File::open(path).map_err(|err| err.to_string())?;
+                writer
+                    .push_archive_entry(ArchiveEntry::from_path(path, name.to_string()), Some(file))
+                    .map_err(|err| err.to_string())?;
+            }
+            Ok(())
+        });
+        if result.is_err() {
+            drop(writer);
+            let _ = fs::remove_file(dest);
+            return result;
+        }
+        writer.finish().map_err(|err| err.to_string())?;
+        return Ok(());
+    }
+    pack(dest, sources, cancel, password, skip_link)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

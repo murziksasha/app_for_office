@@ -213,3 +213,5 @@ Those features need network access, process execution, or a plugin host. Folio s
 | `Ctrl+M` | Multi-rename tool (regex, counters, case, undo) |
 | `Ctrl+B` | Branch view (flat list of all files in subfolders) |
 | `F2` (in Copy/Move dialog) | Send transfer to background queue |
+| `Alt+F5` | Pack selected items to archive (levels, AES-256, volumes, comment, move) |
+| `Alt+F9` | Unpack selected archive(s) (optional separate folder per archive) |

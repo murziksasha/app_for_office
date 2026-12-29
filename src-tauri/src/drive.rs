@@ -1530,6 +1530,104 @@ fn pack_is_inside(source: &Path, dest: &Path) -> bool {
 }
 
 #[tauri::command]
+pub fn folio_drive_archive_test(
+    path: String,
+    password: Option<String>,
+    state: State<AppState>,
+) -> Result<crate::archive::ArchiveTestResult, String> {
+    let _guard = begin_job(&state)?;
+    let resolved = resolve_granted(&roots_of(&state), Path::new(&path))?;
+    crate::archive::test_archive(&resolved, password.as_deref(), &state.drive_cancel)
+}
+
+#[tauri::command]
+pub fn folio_drive_archive_info(
+    path: String,
+    password: Option<String>,
+    state: State<AppState>,
+) -> Result<crate::archive::ArchiveInfo, String> {
+    let _guard = begin_job(&state)?;
+    let resolved = resolve_granted(&roots_of(&state), Path::new(&path))?;
+    crate::archive::archive_info(&resolved, password.as_deref())
+}
+
+#[tauri::command]
+pub fn folio_drive_archive_pack_ex(
+    dest: String,
+    sources: Vec<String>,
+    password: Option<String>,
+    level: Option<u32>,
+    comment: Option<String>,
+    encrypt_names: Option<bool>,
+    volume_bytes: Option<u64>,
+    state: State<AppState>,
+) -> Result<(), String> {
+    let _guard = begin_job(&state)?;
+    let roots = roots_of(&state);
+    let dest_path = resolve_granted(&roots, Path::new(&dest))?;
+    let mut source_paths = Vec::with_capacity(sources.len());
+    for raw in &sources {
+        let src = resolve_granted(&roots, Path::new(raw))?;
+        if src.is_dir() && is_under(&src, &dest_path) {
+            return Err("Folio cannot copy a folder into itself.".into());
+        }
+        source_paths.push(src);
+    }
+    let opts = crate::archive::PackOptions {
+        level,
+        comment,
+        encrypt_names: encrypt_names.unwrap_or(false),
+    };
+    crate::archive::pack_with_options(
+        &dest_path,
+        &source_paths,
+        &state.drive_cancel,
+        password.as_deref(),
+        &opts,
+        &|p| fs::symlink_metadata(p).map(|m| m.file_type().is_symlink()).unwrap_or(true),
+    )?;
+    if let Some(chunk) = volume_bytes.filter(|&v| v >= 1024) {
+        let meta = fs::metadata(&dest_path).map_err(|e| e.to_string())?;
+        if meta.len() > chunk {
+            let parent = dest_path.parent().ok_or_else(|| "Invalid destination path.".to_string())?;
+            let base = dest_path
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .ok_or_else(|| "Invalid archive name.".to_string())?;
+            let mut reader = fs::File::open(&dest_path).map_err(|e| e.to_string())?;
+            let mut buf = vec![0u8; 64 * 1024];
+            let mut part: u32 = 1;
+            loop {
+                let mut rem = chunk;
+                let mut out: Option<fs::File> = None;
+                let part_path = parent.join(format!("{base}.{part:03}"));
+                while rem > 0 {
+                    let want = (buf.len() as u64).min(rem) as usize;
+                    let n = std::io::Read::read(&mut reader, &mut buf[..want]).map_err(|e| e.to_string())?;
+                    if n == 0 {
+                        break;
+                    }
+                    if out.is_none() {
+                        out = Some(fs::File::create(&part_path).map_err(|e| e.to_string())?);
+                    }
+                    if let Some(f) = out.as_mut() {
+                        std::io::Write::write_all(f, &buf[..n]).map_err(|e| e.to_string())?;
+                    }
+                    rem -= n as u64;
+                }
+                if out.is_none() {
+                    break;
+                }
+                part += 1;
+            }
+            drop(reader);
+            let _ = fs::remove_file(&dest_path);
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
 pub fn folio_drive_archive_pack(
     dest: String,
     sources: Vec<String>,

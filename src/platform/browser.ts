@@ -15,6 +15,9 @@ import {
   PlatformFileResult,
   PlatformSaveResult,
   SaveTarget,
+  ArchiveInfo,
+  ArchivePackExOptions,
+  ArchiveTestResult,
   ZipEntryInfo,
 } from './types';
 
@@ -525,6 +528,21 @@ export class BrowserPlatformAdapter implements PlatformAdapter {
 
   driveArchiveExtract(path: string, names: string[], destDir: string, collision: DriveCollision, intoStem: boolean, _password?: string): Promise<void> {
     return browserDrive.archiveExtract(path, names, destDir, collision, intoStem);
+  }
+
+  driveArchivePackEx(destPath: string, sources: string[], options?: ArchivePackExOptions): Promise<void> {
+    if (options?.password?.trim() || options?.volumeBytes || options?.encryptNames) {
+      return Promise.reject(new Error('This archive format is available in the Folio desktop app.'));
+    }
+    return browserDrive.archivePack(destPath, sources);
+  }
+
+  driveArchiveTest(): Promise<ArchiveTestResult> {
+    return Promise.reject(new Error('This action is available in the desktop app.'));
+  }
+
+  driveArchiveInfo(): Promise<ArchiveInfo> {
+    return Promise.reject(new Error('This action is available in the desktop app.'));
   }
 
   driveArchivePack(destPath: string, sources: string[], password?: string): Promise<void> {
