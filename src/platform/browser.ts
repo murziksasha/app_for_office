@@ -456,6 +456,10 @@ export class BrowserPlatformAdapter implements PlatformAdapter {
     return browserDrive.mkdir(path, name);
   }
 
+  driveCreateFile(path: string, name: string): Promise<void> {
+    return browserDrive.createFile(path, name);
+  }
+
   driveRename(path: string, name: string): Promise<void> {
     return browserDrive.rename(path, name);
   }

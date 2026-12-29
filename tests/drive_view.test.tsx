@@ -26,6 +26,7 @@ function controller(copy: ReturnType<typeof vi.fn>): PlatformAdapter {
     drivePickFolder: async () => null,
     driveGrant: async () => {},
     driveMkdir: async () => {},
+    driveCreateFile: async () => {},
     driveRename: async () => {},
     driveMove: async () => {},
     driveCancel: async () => {},
@@ -397,5 +398,52 @@ describe('File drive', () => {
     await expect(browserAdapter.driveArchivePack('browser-drive://1/a.zip', ['browser-drive://1/note.txt'], 'secret')).rejects.toThrow(
       'Password-protected archives are available in the Folio desktop app.',
     );
+  });
+
+  it('renames in place with Shift+F6 and creates a new file with Shift+F4', async () => {
+    const rename = vi.fn(async () => {});
+    const createFile = vi.fn(async () => {});
+    const adapter = {
+      ...controller(vi.fn()),
+      driveRename: rename,
+      driveCreateFile: createFile,
+      driveList: async () => [file, { name: 'renamed.txt', directory: false, size: 4, modifiedMs: 2, readOnly: false }],
+    } as unknown as PlatformAdapter;
+    act(() => {
+      root.render(
+        <DriveView
+          controller={adapter}
+          keysEnabled
+          onOpenFile={() => {}}
+          onClose={() => {}}
+          initial={{ leftPath: 'C:\\left', rightPath: 'C:\\right', left: [file], right: [] }}
+        />,
+      );
+    });
+    const row = container.querySelector('[data-testid="drive-row-left-note.txt"]') as HTMLButtonElement;
+    act(() => row.click());
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F6', shiftKey: true, bubbles: true }));
+    });
+    const input = container.querySelector('[data-testid="drive-name-input"]') as HTMLInputElement;
+    expect(input.value).toBe('note.txt');
+    const btns = Array.from(container.querySelectorAll('[data-testid="drive-name"] button'));
+    await act(async () => (btns[btns.length - 1] as HTMLButtonElement).click());
+    expect(rename).toHaveBeenCalledWith('C:\\left\\note.txt', 'note.txt');
+
+    // Now Shift+F4 for new file
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F4', shiftKey: true, bubbles: true }));
+    });
+    const newInput = container.querySelector('[data-testid="drive-name-input"]') as HTMLInputElement;
+    expect(newInput).not.toBeNull();
+    const nativeSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    act(() => {
+      nativeSetter.call(newInput, 'draft.md');
+      newInput.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const btns2 = Array.from(container.querySelectorAll('[data-testid="drive-name"] button'));
+    await act(async () => (btns2[btns2.length - 1] as HTMLButtonElement).click());
+    expect(createFile).toHaveBeenCalledWith('C:\\left', 'draft.md');
   });
 });

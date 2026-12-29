@@ -110,6 +110,7 @@ export interface PlatformAdapter {
   driveAllowFile(path: string): Promise<string>;
   driveList(path: string): Promise<DriveEntry[]>;
   driveMkdir(path: string, name: string): Promise<void>;
+  driveCreateFile(path: string, name: string): Promise<void>;
   driveRename(path: string, name: string): Promise<void>;
   driveCopy(sources: string[], destDir: string, collision: DriveCollision, onProgress?: (progress: DriveProgress) => void): Promise<void>;
   driveMove(sources: string[], destDir: string, collision: DriveCollision, onProgress?: (progress: DriveProgress) => void): Promise<void>;

@@ -353,6 +353,10 @@ export class DesktopPlatformAdapter implements PlatformAdapter {
     await tauriInvoke('folio_drive_mkdir', { path, name });
   }
 
+  async driveCreateFile(path: string, name: string): Promise<void> {
+    await tauriInvoke('folio_drive_create_file', { path, name });
+  }
+
   async driveRename(path: string, name: string): Promise<void> {
     await tauriInvoke('folio_drive_rename', { path, name });
   }

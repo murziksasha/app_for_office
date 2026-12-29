@@ -1011,6 +1011,29 @@ pub fn folio_drive_mkdir(path: String, name: String, state: State<AppState>) -> 
 }
 
 #[tauri::command]
+pub fn folio_drive_create_file(path: String, name: String, state: State<AppState>) -> Result<(), String> {
+    if !single_name(&name) {
+        return Err("That file name is not usable.".into());
+    }
+    let roots = roots_of(&state);
+    let parent = resolve_granted(&roots, Path::new(&path))?;
+    if !parent.is_dir() {
+        return Err("That path is not a folder.".into());
+    }
+    let created = parent.join(&name);
+    if created.exists() {
+        return Err("That name is already there.".into());
+    }
+    resolve_granted(&roots, &created)?;
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&created)
+        .map_err(|err| err.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
 pub fn folio_drive_rename(path: String, name: String, state: State<AppState>) -> Result<(), String> {
     if !single_name(&name) {
         return Err("That file name is not usable.".into());

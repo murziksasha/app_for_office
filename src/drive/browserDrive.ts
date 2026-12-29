@@ -125,6 +125,14 @@ export class BrowserDrive {
     await directory.getDirectoryHandle(name, { create: true });
   }
 
+  async createFile(path: string, name: string): Promise<void> {
+    const directory = await directoryAt(this.root(path).handle, parse(path).rel);
+    if (await existsIn(directory, name)) throw new Error('That name is already there.');
+    const handle = await directory.getFileHandle(name, { create: true });
+    const writable = await handle.createWritable();
+    await writable.close();
+  }
+
   async rename(path: string, name: string): Promise<void> {
     const parsed = parse(path);
     const parts = parsed.rel.split('/').filter(Boolean);

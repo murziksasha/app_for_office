@@ -755,6 +755,7 @@
     "checksum": "Checksum",
     "checksumTitle": "File checksums",
     "searchInsideFiles": "Search inside files",
-    "packPasswordDesktopOnly": "Password-protected archives are available in the Folio desktop app."
+    "packPasswordDesktopOnly": "Password-protected archives are available in the Folio desktop app.",
+    "newFile": "New file"
   }
 }

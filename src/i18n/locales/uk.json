@@ -755,6 +755,7 @@
     "checksum": "Контрольна сума",
     "checksumTitle": "Контрольні суми файлу",
     "searchInsideFiles": "Шукати всередині файлів",
-    "packPasswordDesktopOnly": "Архіви з паролем доступні в десктопній версії Folio."
+    "packPasswordDesktopOnly": "Архіви з паролем доступні в десктопній версії Folio.",
+    "newFile": "Новий файл"
   }
 }

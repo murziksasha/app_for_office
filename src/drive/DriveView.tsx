@@ -51,7 +51,7 @@ interface Pane {
 
 interface NameDialog {
   kind: 'name';
-  mode: 'mkdir' | 'rename';
+  mode: 'mkdir' | 'rename' | 'newfile';
   value: string;
 }
 
@@ -644,18 +644,44 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
   const createFolder = async (name: string) => {
     const side = activeRef.current;
     const pane = panesRef.current[side];
-    if (!pane.path || pane.zipPath) return;
+    if (!name || !pane.path || pane.zipPath) return;
     await controller.driveMkdir(pane.path, name);
-    await loadDirectory(side, pane.path, 'keep');
+    const ok = await loadDirectory(side, pane.path, 'keep');
+    if (ok) {
+      update(side, (current) => {
+        const idx = rowNames(current).indexOf(name);
+        return idx >= 0 ? { ...current, cursor: idx } : current;
+      });
+    }
+  };
+
+  const createFile = async (name: string) => {
+    const side = activeRef.current;
+    const pane = panesRef.current[side];
+    if (!name || !pane.path || pane.zipPath) return;
+    await controller.driveCreateFile(pane.path, name);
+    const ok = await loadDirectory(side, pane.path, 'keep');
+    if (ok) {
+      update(side, (current) => {
+        const idx = rowNames(current).indexOf(name);
+        return idx >= 0 ? { ...current, cursor: idx } : current;
+      });
+    }
   };
 
   const renameEntry = async (name: string) => {
     const side = activeRef.current;
     const pane = panesRef.current[side];
     const current = selectedOrCursor(side)[0];
-    if (!current || !pane.path || pane.zipPath) return;
+    if (!name || !current || !pane.path || pane.zipPath) return;
     await controller.driveRename(fullPath(pane, current), name);
-    await loadDirectory(side, pane.path, 'keep');
+    const ok = await loadDirectory(side, pane.path, 'keep');
+    if (ok) {
+      update(side, (cur) => {
+        const idx = rowNames(cur).indexOf(name);
+        return idx >= 0 ? { ...cur, cursor: idx } : cur;
+      });
+    }
   };
 
   const removeSelected = async (permanent: boolean) => {
@@ -970,7 +996,11 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
         break;
       case 'F4':
         event.preventDefault();
-        void activate(side, names[pane.cursor] || '');
+        if (event.shiftKey) {
+          if (pane.path && !pane.zipPath) setDialog({ kind: 'name', mode: 'newfile', value: '' });
+        } else {
+          void activate(side, names[pane.cursor] || '');
+        }
         break;
       case 'F5':
         event.preventDefault();
@@ -978,7 +1008,12 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
         break;
       case 'F6':
         event.preventDefault();
-        void transfer('move');
+        if (event.shiftKey) {
+          const current = selectedOrCursor(side)[0];
+          if (current && pane.path && !pane.zipPath) setDialog({ kind: 'name', mode: 'rename', value: current });
+        } else {
+          void transfer('move');
+        }
         break;
       case 'F7':
         event.preventDefault();
@@ -1137,7 +1172,10 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
         </Modal>
       )}
       {dialog?.kind === 'name' && (
-        <Modal title={dialog.mode === 'mkdir' ? t('drive.newFolder') : t('drive.rename')} testId="drive-name">
+        <Modal
+          title={dialog.mode === 'mkdir' ? t('drive.newFolder') : dialog.mode === 'newfile' ? t('drive.newFile') : t('drive.rename')}
+          testId="drive-name"
+        >
           <input
             data-testid="drive-name-input"
             value={dialog.value}
@@ -1147,19 +1185,21 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
               if (event.key === 'Enter') {
                 event.preventDefault();
                 const value = dialog.value.trim();
+                const mode = dialog.mode;
                 setDialog(null);
-                void (dialog.mode === 'mkdir' ? createFolder(value) : renameEntry(value)).catch(showError);
+                void (mode === 'mkdir' ? createFolder(value) : mode === 'newfile' ? createFile(value) : renameEntry(value)).catch(showError);
               }
             }}
             style={{ ...fieldStyle, width: '100%', marginBottom: 12 }}
           />
           <DialogButtons
-            confirm={t('drive.create')}
+            confirm={dialog.mode === 'rename' ? t('drive.rename') : t('drive.create')}
             onCancel={() => setDialog(null)}
             onConfirm={() => {
               const value = dialog.value.trim();
+              const mode = dialog.mode;
               setDialog(null);
-              void (dialog.mode === 'mkdir' ? createFolder(value) : renameEntry(value)).catch(showError);
+              void (mode === 'mkdir' ? createFolder(value) : mode === 'newfile' ? createFile(value) : renameEntry(value)).catch(showError);
             }}
           />
         </Modal>

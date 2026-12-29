@@ -662,6 +662,7 @@ pub fn run() {
             drive::folio_drive_allow_file,
             drive::folio_drive_list,
             drive::folio_drive_mkdir,
+            drive::folio_drive_create_file,
             drive::folio_drive_rename,
             drive::folio_drive_copy,
             drive::folio_drive_move,
