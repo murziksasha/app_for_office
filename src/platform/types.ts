@@ -42,9 +42,10 @@ export interface DriveEntry {
   modifiedMs: number | null;
   readOnly: boolean;
   link?: boolean;
+  hidden?: boolean;
 }
 
-export type DriveCollision = 'overwrite' | 'skip' | 'rename';
+export type DriveCollision = 'overwrite' | 'skip' | 'rename' | 'fail';
 
 export interface DriveProgress {
   jobId: string;
@@ -110,6 +111,7 @@ export interface PlatformAdapter {
   driveAllowFile(path: string): Promise<string>;
   driveList(path: string): Promise<DriveEntry[]>;
   driveMkdir(path: string, name: string): Promise<void>;
+  driveCreateFile(path: string, name: string): Promise<void>;
   driveRename(path: string, name: string): Promise<void>;
   driveCopy(sources: string[], destDir: string, collision: DriveCollision, onProgress?: (progress: DriveProgress) => void): Promise<void>;
   driveMove(sources: string[], destDir: string, collision: DriveCollision, onProgress?: (progress: DriveProgress) => void): Promise<void>;

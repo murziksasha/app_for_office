@@ -90,3 +90,71 @@ describe('drive model', () => {
     expect(canOpenInFolio('deck.pptm')).toBe(true);
   });
 });
+
+
+import {
+  buildSyncPlan,
+  compareFolders,
+  formatHexDump,
+  invertSelection,
+  isHiddenEntry,
+  matchesQuickFilter,
+  selectAllEntries,
+  selectByMask,
+} from '../src/drive/model';
+
+describe('Total Commander-lite model helpers', () => {
+  it('selects, deselects, inverts, and selects all by wildcard mask', () => {
+    const names = ['..', 'a.txt', 'b.md', 'c.txt'];
+    const added = selectByMask(names, [], '*.txt', 'add');
+    expect(added).toEqual(['a.txt', 'c.txt']);
+    expect(invertSelection(names, added)).toEqual(['b.md']);
+    expect(selectByMask(names, added, 'a.*', 'remove')).toEqual(['c.txt']);
+    expect(selectAllEntries(names)).toEqual(['a.txt', 'b.md', 'c.txt']);
+  });
+
+  it('detects hidden entries and matches quick filter (substring and wildcard)', () => {
+    expect(isHiddenEntry({ name: '.git', directory: true, size: null, modifiedMs: null, readOnly: false })).toBe(true);
+    expect(isHiddenEntry({ name: 'sys.dat', directory: false, size: 1, modifiedMs: null, readOnly: false, hidden: true })).toBe(true);
+    expect(isHiddenEntry({ name: 'doc.txt', directory: false, size: 1, modifiedMs: null, readOnly: false })).toBe(false);
+    expect(matchesQuickFilter('Report_2026.xlsx', 'rep')).toBe(true);
+    expect(matchesQuickFilter('Report_2026.xlsx', '*.xlsx')).toBe(true);
+    expect(matchesQuickFilter('Report_2026.xlsx', '*.pdf')).toBe(false);
+  });
+
+  it('formats hex dump with offsets, hex bytes, and ASCII', () => {
+    const dump = formatHexDump(new Uint8Array([0x48, 0x69, 0x00, 0x21]));
+    expect(dump).toContain('00000000');
+    expect(dump).toContain('48 69 00 21');
+    expect(dump).toContain('|Hi.!|');
+  });
+
+  it('compares folders and builds one-way / two-way sync plans', () => {
+    const left = [
+      { name: 'same.txt', directory: false, size: 10, modifiedMs: 10000, readOnly: false },
+      { name: 'left.txt', directory: false, size: 5, modifiedMs: 10000, readOnly: false },
+      { name: 'updated.txt', directory: false, size: 12, modifiedMs: 25000, readOnly: false },
+    ];
+    const right = [
+      { name: 'same.txt', directory: false, size: 10, modifiedMs: 10000, readOnly: false },
+      { name: 'right.txt', directory: false, size: 8, modifiedMs: 10000, readOnly: false },
+      { name: 'updated.txt', directory: false, size: 10, modifiedMs: 10000, readOnly: false },
+    ];
+    const diff = compareFolders(left, right);
+    expect(diff.leftMarked).toEqual(['left.txt', 'updated.txt']);
+    expect(diff.rightMarked).toEqual(['right.txt']);
+
+    const l2r = buildSyncPlan(left, right, 'leftToRight');
+    expect(l2r.map((a) => [a.name, a.direction, a.reason, a.existsAtDest])).toEqual([
+      ['left.txt', 'leftToRight', 'missing', false],
+      ['updated.txt', 'leftToRight', 'newer', true],
+    ]);
+
+    const twoWay = buildSyncPlan(left, right, 'twoWay');
+    expect(twoWay.map((a) => [a.name, a.direction, a.reason])).toEqual([
+      ['left.txt', 'leftToRight', 'missing'],
+      ['updated.txt', 'leftToRight', 'newer'],
+      ['right.txt', 'rightToLeft', 'missing'],
+    ]);
+  });
+});

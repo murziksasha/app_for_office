@@ -26,6 +26,7 @@ function controller(copy: ReturnType<typeof vi.fn>): PlatformAdapter {
     drivePickFolder: async () => null,
     driveGrant: async () => {},
     driveMkdir: async () => {},
+    driveCreateFile: async () => {},
     driveRename: async () => {},
     driveMove: async () => {},
     driveCancel: async () => {},
@@ -91,7 +92,7 @@ describe('File drive', () => {
     await act(async () => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F5', bubbles: true }));
     });
-    expect(copy).toHaveBeenCalledWith(['C:\\left\\note.txt'], 'C:\\right', 'overwrite', expect.any(Function));
+    expect(copy).toHaveBeenCalledWith(['C:\\left\\note.txt'], 'C:\\right', 'fail', expect.any(Function));
   });
 
   it('does not handle F5 while a document is active', () => {
@@ -162,7 +163,7 @@ describe('File drive', () => {
     await act(async () => {
       (container.querySelector('[data-testid="drive-extract"]') as HTMLButtonElement).click();
     });
-    expect(extract).toHaveBeenCalledWith('C:\\left\\Report.tar.gz', [], 'C:\\left', 'overwrite', true);
+    expect(extract).toHaveBeenCalledWith('C:\\left\\Report.tar.gz', [], 'C:\\left', 'fail', true);
   });
 
   it('saves the selected folder as a zip archive', async () => {
@@ -217,5 +218,646 @@ describe('File drive', () => {
     });
     expect(list).not.toHaveBeenCalled();
     expect(container.querySelector('[data-testid="drive-message"]')?.textContent).toContain('That link stays where it is');
+  });
+
+  it('supports Home, End, PageUp, PageDown and auto-scrolls the virtualized list', () => {
+    const many = Array.from({ length: 40 }, (_, i) => ({
+      name: `file-${String(i).padStart(2, '0')}.txt`,
+      directory: false,
+      size: i + 1,
+      modifiedMs: i + 1,
+      readOnly: false,
+    }));
+    act(() => {
+      root.render(
+        <DriveView
+          controller={controller(vi.fn())}
+          keysEnabled
+          onOpenFile={() => {}}
+          onClose={() => {}}
+          initial={{ leftPath: 'C:\\left', rightPath: 'C:\\right', left: many, right: [] }}
+        />,
+      );
+    });
+    const scroller = container.querySelector('[data-testid="drive-scroller-left"]') as HTMLDivElement;
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
+    });
+    expect(scroller.scrollTop).toBeGreaterThan(0);
+    expect(container.querySelector('[data-testid="drive-row-left-file-39.txt"]')).not.toBeNull();
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="drive-row-left-file-29.txt"]')).not.toBeNull();
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
+    });
+    expect(scroller.scrollTop).toBe(0);
+    expect(container.querySelector('[data-testid="drive-row-left-.."]')).not.toBeNull();
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageDown', bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="drive-row-left-file-09.txt"]')).not.toBeNull();
+  });
+
+  it('keeps the cursor on the same file after changing sort order', async () => {
+    const entries = [
+      { name: 'alpha.txt', directory: false, size: 300, modifiedMs: 1, readOnly: false },
+      { name: 'beta.txt', directory: false, size: 100, modifiedMs: 2, readOnly: false },
+      { name: 'gamma.txt', directory: false, size: 200, modifiedMs: 3, readOnly: false },
+    ];
+    const copy = vi.fn(async () => {});
+    act(() => {
+      root.render(
+        <DriveView
+          controller={controller(copy)}
+          keysEnabled
+          onOpenFile={() => {}}
+          onClose={() => {}}
+          initial={{ leftPath: 'C:\\left', rightPath: 'C:\\right', left: entries, right: [] }}
+        />,
+      );
+    });
+    // Move cursor to gamma.txt (index 3: .., alpha, beta, gamma)
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
+    });
+    // Sort by size (Ctrl+F6): order becomes .., beta(100), gamma(200), alpha(300)
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F6', ctrlKey: true, bubbles: true }));
+    });
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F5', bubbles: true }));
+    });
+    expect(copy).toHaveBeenCalledWith(['C:\\left\\gamma.txt'], 'C:\\right', expect.any(String), expect.any(Function));
+  });
+
+  it('displays measured folder size after pressing Space and distinguishes cursor vs marked rows', async () => {
+    const folder = { name: 'docs', directory: true, size: null, modifiedMs: 1, readOnly: false };
+    const adapter = {
+      ...controller(vi.fn()),
+      driveSize: vi.fn(async () => 2048),
+    } as unknown as PlatformAdapter;
+    act(() => {
+      root.render(
+        <DriveView
+          controller={adapter}
+          keysEnabled
+          onOpenFile={() => {}}
+          onClose={() => {}}
+          initial={{ leftPath: 'C:\\left', rightPath: 'C:\\right', left: [folder, file], right: [] }}
+        />,
+      );
+    });
+    // Move cursor to docs (index 1 after ..)
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    });
+    const docsRow = () => container.querySelector('[data-testid="drive-row-left-docs"]') as HTMLButtonElement;
+    const noteRow = () => container.querySelector('[data-testid="drive-row-left-note.txt"]') as HTMLButtonElement;
+    expect(docsRow().getAttribute('data-cursor')).toBe('true');
+    expect(docsRow().getAttribute('data-marked')).toBeNull();
+
+    // Press Space to mark + measure folder
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="drive-size-left-docs"]')?.textContent).toBe('2.0 KB');
+    expect(docsRow().getAttribute('data-marked')).toBe('true');
+
+    // Move cursor down to note.txt: docs stays marked-only, note.txt is cursor-only with distinct styles
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    });
+    expect(docsRow().getAttribute('data-marked')).toBe('true');
+    expect(docsRow().getAttribute('data-cursor')).toBeNull();
+    expect(noteRow().getAttribute('data-cursor')).toBe('true');
+    expect(noteRow().getAttribute('data-marked')).toBeNull();
+    expect(docsRow().style.background).not.toBe(noteRow().style.background);
+  });
+
+  it('asks before overwriting when backend reports DRIVE_CONFLICT on stale listing and refreshes both panes', async () => {
+    let calls = 0;
+    const copy = vi.fn(async (_sources: string[], _dest: string, collision: string) => {
+      calls += 1;
+      if (calls === 1 && collision === 'fail') {
+        throw new Error('DRIVE_CONFLICT:note.txt');
+      }
+    });
+    const list = vi.fn(async () => []);
+    const adapter = { ...controller(copy), driveList: list } as unknown as PlatformAdapter;
+    act(() => {
+      root.render(
+        <DriveView
+          controller={adapter}
+          keysEnabled
+          onOpenFile={() => {}}
+          onClose={() => {}}
+          initial={{ leftPath: 'C:\\left', rightPath: 'C:\\right', left: [file], right: [] }}
+        />,
+      );
+    });
+    const row = container.querySelector('[data-testid="drive-row-left-note.txt"]') as HTMLButtonElement;
+    act(() => row.click());
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F5', bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="drive-overwrite"]')).not.toBeNull();
+    const buttons = Array.from(container.querySelectorAll('[data-testid="drive-overwrite"] button'));
+    const overwriteBtn = buttons[buttons.length - 1] as HTMLButtonElement;
+    await act(async () => overwriteBtn.click());
+    expect(copy).toHaveBeenNthCalledWith(1, ['C:\\left\\note.txt'], 'C:\\right', 'fail', expect.any(Function));
+    expect(copy).toHaveBeenNthCalledWith(2, ['C:\\left\\note.txt'], 'C:\\right', 'overwrite', expect.any(Function));
+    expect(list).toHaveBeenCalledWith('C:\\left');
+    expect(list).toHaveBeenCalledWith('C:\\right');
+  });
+
+  it('hides archive password input in browser mode and rejects password in browser adapter', async () => {
+    act(() => {
+      root.render(
+        <DriveView
+          controller={controller(vi.fn())}
+          keysEnabled
+          onOpenFile={() => {}}
+          onClose={() => {}}
+          initial={{ leftPath: 'C:\\left', rightPath: 'C:\\right', left: [file], right: [] }}
+        />,
+      );
+    });
+    const row = container.querySelector('[data-testid="drive-row-left-note.txt"]') as HTMLButtonElement;
+    act(() => row.click());
+    const packBtn = container.querySelector('[data-testid="drive-pack"]') as HTMLButtonElement;
+    act(() => packBtn.click());
+    expect(container.querySelector('[data-testid="drive-pack-password"]')).toBeNull();
+    expect(container.querySelector('[data-testid="drive-pack-password-note"]')).not.toBeNull();
+
+    const { browserAdapter } = await import('../src/platform/browser');
+    await expect(browserAdapter.driveArchivePack('browser-drive://1/a.zip', ['browser-drive://1/note.txt'], 'secret')).rejects.toThrow(
+      'Password-protected archives are available in the Folio desktop app.',
+    );
+  });
+
+  it('renames in place with Shift+F6 and creates a new file with Shift+F4', async () => {
+    const rename = vi.fn(async () => {});
+    const createFile = vi.fn(async () => {});
+    const adapter = {
+      ...controller(vi.fn()),
+      driveRename: rename,
+      driveCreateFile: createFile,
+      driveList: async () => [file, { name: 'renamed.txt', directory: false, size: 4, modifiedMs: 2, readOnly: false }],
+    } as unknown as PlatformAdapter;
+    act(() => {
+      root.render(
+        <DriveView
+          controller={adapter}
+          keysEnabled
+          onOpenFile={() => {}}
+          onClose={() => {}}
+          initial={{ leftPath: 'C:\\left', rightPath: 'C:\\right', left: [file], right: [] }}
+        />,
+      );
+    });
+    const row = container.querySelector('[data-testid="drive-row-left-note.txt"]') as HTMLButtonElement;
+    act(() => row.click());
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F6', shiftKey: true, bubbles: true }));
+    });
+    const input = container.querySelector('[data-testid="drive-name-input"]') as HTMLInputElement;
+    expect(input.value).toBe('note.txt');
+    const btns = Array.from(container.querySelectorAll('[data-testid="drive-name"] button'));
+    await act(async () => (btns[btns.length - 1] as HTMLButtonElement).click());
+    expect(rename).toHaveBeenCalledWith('C:\\left\\note.txt', 'note.txt');
+
+    // Now Shift+F4 for new file
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F4', shiftKey: true, bubbles: true }));
+    });
+    const newInput = container.querySelector('[data-testid="drive-name-input"]') as HTMLInputElement;
+    expect(newInput).not.toBeNull();
+    const nativeSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    act(() => {
+      nativeSetter.call(newInput, 'draft.md');
+      newInput.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const btns2 = Array.from(container.querySelectorAll('[data-testid="drive-name"] button'));
+    await act(async () => (btns2[btns2.length - 1] as HTMLButtonElement).click());
+    expect(createFile).toHaveBeenCalledWith('C:\\left', 'draft.md');
+  });
+
+  it('supports mask selection (+, -, * invert) and Ctrl+A select all', () => {
+    const entries = [
+      { name: 'a.txt', directory: false, size: 1, modifiedMs: 1, readOnly: false },
+      { name: 'b.md', directory: false, size: 2, modifiedMs: 2, readOnly: false },
+      { name: 'c.txt', directory: false, size: 3, modifiedMs: 3, readOnly: false },
+    ];
+    act(() => {
+      root.render(
+        <DriveView
+          controller={controller(vi.fn())}
+          keysEnabled
+          onOpenFile={() => {}}
+          onClose={() => {}}
+          initial={{ leftPath: 'C:\\left', rightPath: 'C:\\right', left: entries, right: [] }}
+        />,
+      );
+    });
+    const isMarked = (n: string) => container.querySelector(`[data-testid="drive-row-left-${n}"]`)?.getAttribute('data-marked') === 'true';
+
+    // Press + to select *.txt
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: '+', code: 'NumpadAdd', bubbles: true }));
+    });
+    const input = container.querySelector('[data-testid="drive-mask-input"]') as HTMLInputElement;
+    expect(input).not.toBeNull();
+    const nativeSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    act(() => {
+      nativeSetter.call(input, '*.txt');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const applyBtn = Array.from(container.querySelectorAll('[data-testid="drive-mask"] button')).pop() as HTMLButtonElement;
+    act(() => applyBtn.click());
+    expect(isMarked('a.txt')).toBe(true);
+    expect(isMarked('b.md')).toBe(false);
+    expect(isMarked('c.txt')).toBe(true);
+
+    // Press * to invert -> only b.md is marked
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: '*', code: 'NumpadMultiply', bubbles: true }));
+    });
+    expect(isMarked('a.txt')).toBe(false);
+    expect(isMarked('b.md')).toBe(true);
+    expect(isMarked('c.txt')).toBe(false);
+
+    // Press Ctrl+A -> all 3 marked (not ..)
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', ctrlKey: true, bubbles: true }));
+    });
+    expect(isMarked('a.txt')).toBe(true);
+    expect(isMarked('b.md')).toBe(true);
+    expect(isMarked('c.txt')).toBe(true);
+    expect(isMarked('..')).toBe(false);
+
+    // Press - to deselect *.md
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: '-', code: 'NumpadSubtract', bubbles: true }));
+    });
+    const input2 = container.querySelector('[data-testid="drive-mask-input"]') as HTMLInputElement;
+    act(() => {
+      nativeSetter.call(input2, '*.md');
+      input2.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const applyBtn2 = Array.from(container.querySelectorAll('[data-testid="drive-mask"] button')).pop() as HTMLButtonElement;
+    act(() => applyBtn2.click());
+    expect(isMarked('a.txt')).toBe(true);
+    expect(isMarked('b.md')).toBe(false);
+    expect(isMarked('c.txt')).toBe(true);
+  });
+
+  it('filters current folder with quick filter and toggles hidden files with Ctrl+H', () => {
+    const entries = [
+      { name: '.env', directory: false, size: 10, modifiedMs: 1, readOnly: false },
+      { name: 'secret.dat', directory: false, size: 20, modifiedMs: 2, readOnly: false, hidden: true },
+      { name: 'report.txt', directory: false, size: 30, modifiedMs: 3, readOnly: false },
+      { name: 'notes.md', directory: false, size: 40, modifiedMs: 4, readOnly: false },
+    ];
+    act(() => {
+      root.render(
+        <DriveView
+          controller={controller(vi.fn())}
+          keysEnabled
+          onOpenFile={() => {}}
+          onClose={() => {}}
+          initial={{ leftPath: 'C:\\left', rightPath: 'C:\\right', left: entries, right: [] }}
+        />,
+      );
+    });
+    // Hidden files are hidden by default
+    expect(container.querySelector('[data-testid="drive-row-left-.env"]')).toBeNull();
+    expect(container.querySelector('[data-testid="drive-row-left-secret.dat"]')).toBeNull();
+    expect(container.querySelector('[data-testid="drive-row-left-report.txt"]')).not.toBeNull();
+
+    // Ctrl+H shows hidden files
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'h', ctrlKey: true, bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="drive-row-left-.env"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="drive-row-left-secret.dat"]')).not.toBeNull();
+
+    // Quick filter narrows rows
+    const filterInput = container.querySelector('[data-testid="drive-filter-left"]') as HTMLInputElement;
+    const nativeSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    act(() => {
+      nativeSetter.call(filterInput, 'rep');
+      filterInput.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="drive-row-left-report.txt"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="drive-row-left-notes.md"]')).toBeNull();
+
+    // Clear filter restores all visible rows
+    const clearBtn = container.querySelector('[data-testid="drive-filter-clear-left"]') as HTMLButtonElement;
+    act(() => clearBtn.click());
+    expect(container.querySelector('[data-testid="drive-row-left-notes.md"]')).not.toBeNull();
+  });
+
+  it('supports per-pane directory tabs (Ctrl+T, Ctrl+Tab, Ctrl+W) and favorite folders (Ctrl+D) with grant checks', async () => {
+    window.localStorage.removeItem('folio_drive_favorites');
+    const prepare = vi.fn(async (p: string) => p);
+    const list = vi.fn(async (p: string) => {
+      if (p === 'C:\\fav') throw new Error('DRIVE_GRANT_REQUIRED');
+      return [file];
+    });
+    const adapter = {
+      ...controller(vi.fn()),
+      isDesktop: true,
+      driveList: list,
+      drivePrepare: prepare,
+    } as unknown as PlatformAdapter;
+    act(() => {
+      root.render(
+        <DriveView
+          controller={adapter}
+          keysEnabled
+          onOpenFile={() => {}}
+          onClose={() => {}}
+          initial={{ leftPath: 'C:\\left', rightPath: 'C:\\right', left: [file], right: [] }}
+        />,
+      );
+    });
+    // Initially 1 tab on left
+    expect(container.querySelectorAll('[data-testid^="drive-tab-left-"]').length).toBe(1);
+    // Ctrl+T adds a 2nd tab
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 't', ctrlKey: true, bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="drive-tab-left-1"]')).not.toBeNull();
+    // Ctrl+Tab switches back to tab 0
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', ctrlKey: true, bubbles: true }));
+    });
+    // Ctrl+W closes active tab -> back to 1 tab
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'w', ctrlKey: true, bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="drive-tab-left-1"]')).toBeNull();
+
+    // Ctrl+D opens favorites, add current folder, persist in localStorage
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'd', ctrlKey: true, bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="drive-favorites"]')).not.toBeNull();
+    const addFavBtn = container.querySelector('[data-testid="drive-fav-add"]') as HTMLButtonElement;
+    act(() => addFavBtn.click());
+    expect(container.querySelector('[data-testid="drive-fav-item-0"]')?.textContent).toContain('C:\\left');
+    expect(window.localStorage.getItem('folio_drive_favorites')).toContain('left');
+
+    // Jumping to an ungranted favorite triggers session grant dialog (respects session-only grants)
+    window.localStorage.setItem('folio_drive_favorites', JSON.stringify([{ label: 'fav', path: 'C:\\fav' }]));
+    act(() => root.unmount());
+    root = createRoot(container);
+    act(() => {
+      root.render(
+        <DriveView
+          controller={adapter}
+          keysEnabled
+          onOpenFile={() => {}}
+          onClose={() => {}}
+          initial={{ leftPath: 'C:\\left', rightPath: 'C:\\right', left: [file], right: [] }}
+        />,
+      );
+    });
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'd', ctrlKey: true, bubbles: true }));
+    });
+    const favItem = container.querySelector('[data-testid="drive-fav-item-0"]') as HTMLButtonElement;
+    await act(async () => favItem.click());
+    expect(prepare).toHaveBeenCalledWith('C:\\fav');
+    expect(container.querySelector('[data-testid="drive-grant"]')).not.toBeNull();
+    window.localStorage.removeItem('folio_drive_favorites');
+  });
+
+  it('supports drag-and-drop between panes (copy by default, Shift = move) and right-click context menu', async () => {
+    const copy = vi.fn(async () => {});
+    const move = vi.fn(async () => {});
+    const adapter = { ...controller(copy), driveMove: move, driveList: async (p: string) => (p === 'C:\\left' ? [file] : []) } as unknown as PlatformAdapter;
+    act(() => {
+      root.render(
+        <DriveView
+          controller={adapter}
+          keysEnabled
+          onOpenFile={() => {}}
+          onClose={() => {}}
+          initial={{ leftPath: 'C:\\left', rightPath: 'C:\\right', left: [file], right: [] }}
+        />,
+      );
+    });
+    const row = container.querySelector('[data-testid="drive-row-left-note.txt"]') as HTMLButtonElement;
+    const rightPane = container.querySelector('[data-testid="drive-pane-right"]') as HTMLElement;
+
+    // Drag-and-drop copy
+    act(() => {
+      row.dispatchEvent(new Event('dragstart', { bubbles: true }));
+    });
+    await act(async () => {
+      rightPane.dispatchEvent(new MouseEvent('drop', { bubbles: true, cancelable: true, shiftKey: false }));
+    });
+    expect(copy).toHaveBeenCalledWith(['C:\\left\\note.txt'], 'C:\\right', 'fail', expect.any(Function));
+
+    // Drag-and-drop with Shift = move
+    const row2 = container.querySelector('[data-testid="drive-row-left-note.txt"]') as HTMLButtonElement;
+    act(() => {
+      row2.dispatchEvent(new Event('dragstart', { bubbles: true }));
+    });
+    await act(async () => {
+      rightPane.dispatchEvent(new MouseEvent('drop', { bubbles: true, cancelable: true, shiftKey: true }));
+    });
+    expect(move).toHaveBeenCalledWith(['C:\\left\\note.txt'], 'C:\\right', 'fail', expect.any(Function));
+
+    // Right-click context menu
+    const row3 = container.querySelector('[data-testid="drive-row-left-note.txt"]') as HTMLButtonElement;
+    act(() => {
+      row3.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 50, clientY: 60 }));
+    });
+    expect(container.querySelector('[data-testid="drive-context-menu"]')).not.toBeNull();
+    const ctxRename = container.querySelector('[data-testid="drive-ctx-rename"]') as HTMLButtonElement;
+    act(() => ctxRename.click());
+    expect(container.querySelector('[data-testid="drive-context-menu"]')).toBeNull();
+    expect(container.querySelector('[data-testid="drive-name"]')).not.toBeNull();
+  });
+
+  it('supports F3 hex view mode and prev/next file navigation in viewer', async () => {
+    const entries = [
+      { name: 'first.txt', directory: false, size: 5, modifiedMs: 1, readOnly: false },
+      { name: 'second.bin', directory: false, size: 4, modifiedMs: 2, readOnly: false },
+    ];
+    const read = vi.fn(async (p: string) =>
+      p.endsWith('first.txt') ? new TextEncoder().encode('Hello') : new Uint8Array([0xde, 0xad, 0xbe, 0xef]),
+    );
+    const adapter = { ...controller(vi.fn()), driveRead: read } as unknown as PlatformAdapter;
+    act(() => {
+      root.render(
+        <DriveView
+          controller={adapter}
+          keysEnabled
+          onOpenFile={() => {}}
+          onClose={() => {}}
+          initial={{ leftPath: 'C:\\left', rightPath: 'C:\\right', left: entries, right: [] }}
+        />,
+      );
+    });
+    const firstRow = container.querySelector('[data-testid="drive-row-left-first.txt"]') as HTMLButtonElement;
+    act(() => firstRow.click());
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F3', bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="drive-viewer-text-content"]')?.textContent).toBe('Hello');
+
+    // Toggle to Hex view
+    const hexBtn = container.querySelector('[data-testid="drive-viewer-hex"]') as HTMLButtonElement;
+    act(() => hexBtn.click());
+    expect(container.querySelector('[data-testid="drive-viewer-hex-content"]')?.textContent).toContain('48 65 6c 6c 6f');
+
+    // Step to next file (second.bin opens in hex mode)
+    const nextBtn = container.querySelector('[data-testid="drive-viewer-next"]') as HTMLButtonElement;
+    await act(async () => nextBtn.click());
+    expect(container.querySelector('[data-testid="drive-viewer-hex-content"]')?.textContent).toContain('de ad be ef');
+  });
+
+  it('compares folders (Shift+F2) and previews/applies synchronization', async () => {
+    const leftEntries = [
+      { name: 'same.txt', directory: false, size: 10, modifiedMs: 10000, readOnly: false },
+      { name: 'only-left.txt', directory: false, size: 20, modifiedMs: 10000, readOnly: false },
+      { name: 'newer.txt', directory: false, size: 30, modifiedMs: 20000, readOnly: false },
+    ];
+    const rightEntries = [
+      { name: 'same.txt', directory: false, size: 10, modifiedMs: 10000, readOnly: false },
+      { name: 'only-right.txt', directory: false, size: 15, modifiedMs: 10000, readOnly: false },
+      { name: 'newer.txt', directory: false, size: 25, modifiedMs: 10000, readOnly: false },
+    ];
+    const copy = vi.fn(async () => {});
+    const adapter = {
+      ...controller(copy),
+      driveList: async (p: string) => (p === 'C:\\left' ? leftEntries : rightEntries),
+    } as unknown as PlatformAdapter;
+    act(() => {
+      root.render(
+        <DriveView
+          controller={adapter}
+          keysEnabled
+          onOpenFile={() => {}}
+          onClose={() => {}}
+          initial={{ leftPath: 'C:\\left', rightPath: 'C:\\right', left: leftEntries, right: rightEntries }}
+        />,
+      );
+    });
+    // Shift+F2 compares folders
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', shiftKey: true, bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="drive-row-left-only-left.txt"]')?.getAttribute('data-marked')).toBe('true');
+    expect(container.querySelector('[data-testid="drive-row-left-newer.txt"]')?.getAttribute('data-marked')).toBe('true');
+    expect(container.querySelector('[data-testid="drive-row-left-same.txt"]')?.getAttribute('data-marked')).toBeNull();
+    expect(container.querySelector('[data-testid="drive-row-right-only-right.txt"]')?.getAttribute('data-marked')).toBe('true');
+
+    // Open Sync dialog -> two-way mode -> apply
+    const syncBtn = container.querySelector('[data-testid="drive-sync-btn"]') as HTMLButtonElement;
+    act(() => syncBtn.click());
+    expect(container.querySelector('[data-testid="drive-sync"]')).not.toBeNull();
+    const twoWayBtn = container.querySelector('[data-testid="drive-sync-mode-twoWay"]') as HTMLButtonElement;
+    act(() => twoWayBtn.click());
+    // Should preview 3 actions: only-left (L->R), newer (L->R), only-right (R->L)
+    expect(container.querySelectorAll('[data-testid^="drive-sync-row-"]').length).toBe(3);
+
+    const applyBtn = Array.from(container.querySelectorAll('[data-testid="drive-sync"] button')).pop() as HTMLButtonElement;
+    await act(async () => applyBtn.click());
+    expect(copy).toHaveBeenCalledWith(['C:\\left\\only-left.txt'], 'C:\\right', 'fail', expect.any(Function));
+    expect(copy).toHaveBeenCalledWith(['C:\\left\\newer.txt'], 'C:\\right', 'overwrite', expect.any(Function));
+    expect(copy).toHaveBeenCalledWith(['C:\\right\\only-right.txt'], 'C:\\left', 'fail', expect.any(Function));
+  });
+
+  it('fixes minor bugs: quick-search preserves selection, Escape resolves password prompt, path bar works inside archive', async () => {
+    const entries = [
+      { name: 'alpha.txt', directory: false, size: 1, modifiedMs: 1, readOnly: false },
+      { name: 'beta.txt', directory: false, size: 2, modifiedMs: 2, readOnly: false },
+      { name: 'locked.zip', directory: false, size: 3, modifiedMs: 3, readOnly: false },
+    ];
+    let pwAttempts = 0;
+    const archiveList = vi.fn(async (p: string, pw?: string) => {
+      if (p.endsWith('locked.zip') && !pw) {
+        pwAttempts += 1;
+        throw new Error('This archive is password-protected.');
+      }
+      return [{ name: 'sub/inner.txt', directory: false, size: 5 }];
+    });
+    const list = vi.fn(async () => entries);
+    const adapter = {
+      ...controller(vi.fn()),
+      driveList: list,
+      driveArchiveList: archiveList,
+    } as unknown as PlatformAdapter;
+    act(() => {
+      root.render(
+        <DriveView
+          controller={adapter}
+          keysEnabled
+          onOpenFile={() => {}}
+          onClose={() => {}}
+          initial={{ leftPath: 'C:\\left', rightPath: 'C:\\right', left: entries, right: [] }}
+        />,
+      );
+    });
+    // 1. Mark alpha.txt, then quick-search 'b' -> cursor moves to beta.txt without clearing alpha.txt selection
+    const alphaRow = container.querySelector('[data-testid="drive-row-left-alpha.txt"]') as HTMLButtonElement;
+    act(() => alphaRow.click());
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'b', bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="drive-row-left-alpha.txt"]')?.getAttribute('data-marked')).toBe('true');
+    expect(container.querySelector('[data-testid="drive-row-left-beta.txt"]')?.getAttribute('data-cursor')).toBe('true');
+
+    // 2. Open locked.zip -> password dialog opens -> press Escape inside input resolves promise cleanly
+    const zipRow = container.querySelector('[data-testid="drive-row-left-locked.zip"]') as HTMLButtonElement;
+    await act(async () => {
+      zipRow.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    });
+    const pwInput = container.querySelector('[data-testid="drive-password-input"]') as HTMLInputElement;
+    expect(pwInput).not.toBeNull();
+    await act(async () => {
+      pwInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="drive-password-dialog"]')).toBeNull();
+    expect(pwAttempts).toBe(1);
+
+    // 3. Submit path bar to enter archive then navigate to inner folder and back out to real folder
+    const pathInput = container.querySelector('[data-testid="drive-pane-left"] form input') as HTMLInputElement;
+    const form = pathInput.closest('form') as HTMLFormElement;
+    const nativeSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    archiveList.mockResolvedValueOnce([{ name: 'sub/inner.txt', directory: false, size: 5 }]);
+    act(() => {
+      nativeSetter.call(pathInput, 'C:\\left\\data.zip');
+      pathInput.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    expect(container.querySelector('[data-testid="drive-row-left-sub"]')).not.toBeNull();
+    act(() => {
+      nativeSetter.call(pathInput, 'C:\\left\\data.zip/sub');
+      pathInput.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    expect(container.querySelector('[data-testid="drive-row-left-inner.txt"]')).not.toBeNull();
+    act(() => {
+      nativeSetter.call(pathInput, 'C:\\left');
+      pathInput.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    expect(list).toHaveBeenCalledWith('C:\\left');
   });
 });

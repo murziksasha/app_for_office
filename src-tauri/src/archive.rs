@@ -57,6 +57,7 @@ pub enum NameCollision {
     Overwrite,
     Skip,
     Rename,
+    Fail,
 }
 
 #[derive(Clone, Debug)]
@@ -412,6 +413,7 @@ impl Placement {
                     NameCollision::Skip => None,
                     NameCollision::Overwrite => Some(direct),
                     NameCollision::Rename => Some(unique_dest(dest_dir, &top)),
+                    NameCollision::Fail => return Err(format!("DRIVE_CONFLICT:{top}")),
                 }
             };
             self.tops.insert(top.clone(), planned.clone());

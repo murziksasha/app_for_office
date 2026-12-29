@@ -67,7 +67,7 @@ A junction can point at another user's files or at a folder outside the grant. F
 ### The Rule
 One drive job runs at a time. Copy, move, delete, folder size, search, and zip add, remove, and extract take that lock. Cancel sets `drive_cancel`. The page shows Cancel while a job is unfinished.
 
-Copy writes through a sibling temp name `.name.folio-copy`, then renames it into place. A name that already exists asks once: overwrite, skip, or rename (`name (2).ext`). The same answer can apply to the rest of the selection.
+Copy writes through a sibling temp name `.name.folio-copy`, then replaces the destination safely: if a destination file already exists, it is first renamed to a sibling backup `.name.folio-bak`, the temp file is renamed into place, the backup is restored on rename failure, and removed only on success. Transfers check a fresh destination listing and default to `fail` collision mode when no conflict is expected; backends (`drive.rs`, `archive.rs`, `browserDrive.ts`) return `DRIVE_CONFLICT:<name>` rather than silently overwriting a file that appeared on disk. Both panes refresh in `finally` even after partial, failed, or cancelled transfers.
 
 A move deletes a source file only after that file has been copied. After a directory move, Folio removes the source directory only when it is empty. Skip leaves the source in place. On the same volume, a move to a destination that does not exist may `rename` the directory, which keeps internal links as links.
 
@@ -109,7 +109,7 @@ A truncated office package parses as a corrupt file. A preview must not become a
 
 Unsafe entry names are skipped. An entry name is unsafe when it is absolute, contains a drive colon, contains `..`, or contains NUL. Those entries are not written. The rest of the archive is still listed and extracted. Symlinks, hard links, and device entries are skipped. Extract streams to disk. A declared size or an uncompressed total over 8 GiB stops with the existing too-large message. Open and preview stay at 64 MB and 1 MB.
 
-Save as archive writes in the current real folder. One selected folder uses that folder's name. Formats are zip (deflate), 7z (LZMA2), tar, tar.gz, tar.bz2, tar.xz, and tar.zst. `.gz`, `.bz2`, `.xz`, and `.zst` require exactly one file. Folio cannot save a RAR archive. Password-protected archives and multi-volume sets (`.part1.rar`, `.r00`, `.7z.001`, `.zip.001`, `.rar.001`) stop with a clear message. There is no password field.
+Save as archive writes in the current real folder. One selected folder uses that folder's name. Formats are zip (deflate), 7z (LZMA2), tar, tar.gz, tar.bz2, tar.xz, and tar.zst. `.gz`, `.bz2`, `.xz`, and `.zst` require exactly one file. Folio cannot save a RAR archive. Multi-volume sets (`.part1.rar`, `.r00`, `.7z.001`, `.zip.001`, `.rar.001`) stop with a clear message. On Desktop, password-protected `.zip` and `.7z` archives prompt for a password on open/read/extract (pressing `Escape` cancels and resolves the prompt cleanly) and accept an optional password when packing. In the browser build, encrypted archive creation is not supported: the password field is hidden with a desktop-only notice and `BrowserPlatformAdapter.driveArchivePack` rejects non-empty passwords instead of silently writing an unprotected archive.
 
 Add and remove inside an archive stay zip-only. Copy into a zip adds. Copy into any other archive is refused. Move into an archive is refused. Move out of an archive is extract. Packing refuses a destination inside a source folder.
 
@@ -148,3 +148,55 @@ Those features need network access, process execution, or a plugin host. Folio s
 
 ### The Check
 `src-tauri/src/lib.rs` registers only the `folio_drive_*` commands in `drive.rs`. No FTP client, plugin host, or shell-execute command is registered.
+
+---
+
+## 9. Total Commander-lite features & keyboard shortcuts
+
+### The Rule
+- **Navigation & cursor**: Virtualized pane lists auto-scroll to keep the cursor visible. `Home`, `End`, `PageUp`, and `PageDown` move the cursor (with `Shift` for range selection). Changing sort order (`Ctrl+F3`–`F6` or column header click) keeps the cursor on the same entry name. Quick-search typing moves the cursor without clearing marked rows.
+- **Folder sizes & row styling**: Pressing `Space` on a folder measures its size and displays the formatted size in the Size column. Cursor-only, marked-only, and cursor+marked rows have distinct visual styling.
+- **In-place rename & new file**: `Shift+F6` renames a single item in place in any folder; `Shift+F4` creates a new empty file (`folio_drive_create_file` on Desktop, File System Access API in Browser).
+- **Wildcard selection**: Numpad `+` / `-` select or deselect by wildcard mask (`wildcardMatch`); Numpad `*` inverts selection; `Ctrl+A` selects all non-`..` entries.
+- **Quick filter & hidden files**: `Ctrl+S` focuses the per-pane live filter (substring or wildcard; `Escape` clears). `Ctrl+H` toggles hidden files (dot-prefixed names on all platforms plus Windows `FILE_ATTRIBUTE_HIDDEN` reported by `folio_drive_list`).
+- **Directory tabs & favorites**: Each pane has its own tab strip (`Ctrl+T` new tab, `Ctrl+W` close tab, `Ctrl+Tab` / `Ctrl+Shift+Tab` switch tab). `Ctrl+D` opens Favorite folders (persisted in `localStorage`; navigating to a favorite uses the standard session grant flow).
+- **Mouse workflow**: Drag-and-drop between panes copies by default and moves when holding `Shift`. Right-clicking a row opens a context menu (Open, View, Copy, Move, Rename, Delete, Pack archive, Properties / Checksum).
+- **F3 viewer**: Supports Text, Image, and Hex dump modes (binary files open directly in Hex mode) and stepping to the previous/next file in the pane (`ArrowLeft`/`ArrowRight` or `P`/`N`, `H`/`3` toggles Hex).
+- **Compare & synchronize**: `Shift+F2` compares left and right panes by name, size, and modification time and marks differences. The Synchronize dialog previews one-way (L→R, R→L) or two-way (newer) plans with per-item checkboxes before copying safely.
+- **Additional tools**: Recursive name and file-content search (`Alt+F7`), batch rename dialog, and SHA-256 / CRC32 checksum properties.
+
+### Keyboard Shortcuts
+
+| Shortcut | Action |
+| --- | --- |
+| `Tab` | Switch active pane (left / right) |
+| `ArrowUp` / `ArrowDown` | Move cursor (`Shift` for range selection) |
+| `Home` / `End` | Jump to first / last row (`Shift` for range) |
+| `PageUp` / `PageDown` | Jump one visible page (`Shift` for range) |
+| `Enter` / `F4` | Open folder, archive, or file in Folio |
+| `Backspace` | Go to parent folder / exit archive |
+| `Alt+Left` / `Alt+Right` | Navigate pane history back / forward |
+| `Insert` | Toggle mark on cursor row and advance |
+| `Space` | Toggle mark; on a folder, measure and show size |
+| `+` (Numpad `+`) | Select by wildcard mask |
+| `-` (Numpad `-`) | Deselect by wildcard mask |
+| `*` (Numpad `*`) | Invert selection |
+| `Ctrl+A` | Select all entries |
+| `F2` | Refresh active pane |
+| `Shift+F2` | Compare left and right folders |
+| `F3` | Quick view (Text / Image / Hex; `←`/`→` prev/next, `H` hex) |
+| `Shift+F4` | Create new empty file |
+| `F5` | Copy to other pane (or into `.zip`) |
+| `F6` | Move to other pane |
+| `Shift+F6` | Rename single item in place |
+| `F7` | Create new folder |
+| `F8` / `Delete` | Recycle (Desktop) or permanent delete (Browser) |
+| `Shift+F8` / `Shift+Delete` | Permanent delete |
+| `Ctrl+F3` / `F4` / `F5` / `F6` | Sort by Name / Extension / Date / Size |
+| `Alt+F7` | Search files by name or content |
+| `Ctrl+S` | Focus per-pane quick filter (`Escape` clears) |
+| `Ctrl+H` | Show / hide hidden files |
+| `Ctrl+T` / `Ctrl+W` | New tab / Close tab in active pane |
+| `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / Previous tab in active pane |
+| `Ctrl+D` | Favorite folders (Directory Hotlist) |
+| `Escape` | Close dialog, viewer, context menu, or clear filter |

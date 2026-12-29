@@ -40,6 +40,7 @@ pub struct DriveEntry {
     pub modified_ms: Option<u64>,
     pub read_only: bool,
     pub link: bool,
+    pub hidden: bool,
 }
 
 #[derive(serde::Serialize)]
@@ -73,6 +74,7 @@ enum Collision {
     Overwrite,
     Skip,
     Rename,
+    Fail,
 }
 
 struct BusyGuard<'a> {
@@ -180,6 +182,22 @@ fn is_reparse_point(path: &Path) -> bool {
     {
         false
     }
+}
+
+fn is_hidden_entry(name: &str, meta: Option<&fs::Metadata>) -> bool {
+    if name.starts_with('.') {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
+        if let Some(item) = meta {
+            return item.file_attributes() & FILE_ATTRIBUTE_HIDDEN != 0;
+        }
+    }
+    let _ = meta;
+    false
 }
 
 fn path_contains_reparse(path: &Path) -> bool {
@@ -339,6 +357,7 @@ fn parse_collision(value: &str) -> Result<Collision, String> {
         "overwrite" => Ok(Collision::Overwrite),
         "skip" => Ok(Collision::Skip),
         "rename" => Ok(Collision::Rename),
+        "fail" => Ok(Collision::Fail),
         _ => Err("Unknown copy choice.".into()),
     }
 }
@@ -434,6 +453,7 @@ impl<'a> Transfer<'a> {
             return Ok(Some(direct));
         }
         match self.collision {
+            Collision::Fail => Err(format!("DRIVE_CONFLICT:{name}")),
             Collision::Skip => Ok(None),
             Collision::Rename => Ok(Some(unique_dest(directory, &name))),
             Collision::Overwrite => {
@@ -484,10 +504,30 @@ impl<'a> Transfer<'a> {
         }
         output.sync_all().ok();
         drop(output);
+        let mut backup: Option<PathBuf> = None;
         if dest.exists() {
-            fs::remove_file(dest).map_err(|err| err.to_string())?;
+            let bak_name = format!(".{name}.folio-bak");
+            let bak = dest
+                .parent()
+                .ok_or_else(|| "That destination is not a folder.".to_string())?
+                .join(&bak_name);
+            let _ = fs::remove_file(&bak);
+            fs::rename(dest, &bak).map_err(|err| {
+                let _ = fs::remove_file(&tmp);
+                err.to_string()
+            })?;
+            backup = Some(bak);
         }
-        fs::rename(&tmp, dest).map_err(|err| err.to_string())?;
+        if let Err(err) = fs::rename(&tmp, dest) {
+            let _ = fs::remove_file(&tmp);
+            if let Some(bak) = backup {
+                let _ = fs::rename(&bak, dest);
+            }
+            return Err(err.to_string());
+        }
+        if let Some(bak) = backup {
+            let _ = fs::remove_file(&bak);
+        }
         if let Ok(modified) = fs::metadata(source).and_then(|meta| meta.modified()) {
             if let Ok(file) = File::options().write(true).open(dest) {
                 let _ = file.set_modified(modified);
@@ -967,6 +1007,7 @@ pub fn folio_drive_list(path: String, state: State<AppState>) -> Result<Vec<Driv
             modified_ms: meta.as_ref().and_then(modified_ms),
             read_only: meta.as_ref().map(|item| item.permissions().readonly()).unwrap_or(false),
             link,
+            hidden: is_hidden_entry(&name, meta.as_ref()),
         });
     }
     Ok(entries)
@@ -984,6 +1025,29 @@ pub fn folio_drive_mkdir(path: String, name: String, state: State<AppState>) -> 
     let created = parent.join(&name);
     fs::create_dir(&created).map_err(|err| err.to_string())?;
     resolve_granted(&roots_of(&state), &created)?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn folio_drive_create_file(path: String, name: String, state: State<AppState>) -> Result<(), String> {
+    if !single_name(&name) {
+        return Err("That file name is not usable.".into());
+    }
+    let roots = roots_of(&state);
+    let parent = resolve_granted(&roots, Path::new(&path))?;
+    if !parent.is_dir() {
+        return Err("That path is not a folder.".into());
+    }
+    let created = parent.join(&name);
+    if created.exists() {
+        return Err("That name is already there.".into());
+    }
+    resolve_granted(&roots, &created)?;
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&created)
+        .map_err(|err| err.to_string())?;
     Ok(())
 }
 
@@ -1197,6 +1261,7 @@ fn name_collision(collision: Collision) -> crate::archive::NameCollision {
         Collision::Overwrite => crate::archive::NameCollision::Overwrite,
         Collision::Skip => crate::archive::NameCollision::Skip,
         Collision::Rename => crate::archive::NameCollision::Rename,
+        Collision::Fail => crate::archive::NameCollision::Fail,
     }
 }
 
@@ -1234,6 +1299,7 @@ fn stem_destination(archive: &Path, roots: &HashSet<PathBuf>, collision: Collisi
         return Err("A file is already there.".into());
     }
     match collision {
+        Collision::Fail => Err(format!("DRIVE_CONFLICT:{stem}")),
         Collision::Skip => Ok(None),
         Collision::Overwrite => Ok(Some(direct)),
         Collision::Rename => {

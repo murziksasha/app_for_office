@@ -1,4 +1,5 @@
 import type { JSONContent } from '@tiptap/core';
+import type { DefinedName } from '../spreadsheet/names';
 
 export type DocumentKind = 'document' | 'spreadsheet' | 'presentation' | 'pdf' | 'image';
 export type SupportedDocumentKind = 'document' | 'spreadsheet' | 'presentation';
@@ -127,6 +128,8 @@ export interface EditorState {
   // Payload for document, spreadsheet, presentation, pdf, or image
   documentContent?: JSONContent; // Tiptap JSON
   spreadsheetData?: any[]; // FortuneSheet sheets
+  /** Workbook names. Absent means the book has no names, including drafts saved as a sheet array. */
+  spreadsheetNames?: DefinedName[];
   presentationData?: PresentationModel;
   pdfData?: Uint8Array;
   imageData?: Uint8Array;

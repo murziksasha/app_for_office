@@ -82,7 +82,7 @@ export async function saveEditorContent(
           data: [],
         };
         if (format === 'xlsx' || format === 'pmdx') {
-          blob = await exportXlsx(sheets);
+          blob = await exportXlsx(sheets, state.spreadsheetNames);
         } else if (format === 'tsv') {
           blob = new Blob([exportCsvTsv(activeSheet, true)], {
             type: 'text/tab-separated-values;charset=utf-8',

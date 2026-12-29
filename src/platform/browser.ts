@@ -456,6 +456,10 @@ export class BrowserPlatformAdapter implements PlatformAdapter {
     return browserDrive.mkdir(path, name);
   }
 
+  driveCreateFile(path: string, name: string): Promise<void> {
+    return browserDrive.createFile(path, name);
+  }
+
   driveRename(path: string, name: string): Promise<void> {
     return browserDrive.rename(path, name);
   }
@@ -522,7 +526,10 @@ export class BrowserPlatformAdapter implements PlatformAdapter {
     return browserDrive.archiveExtract(path, names, destDir, collision, intoStem);
   }
 
-  driveArchivePack(destPath: string, sources: string[], _password?: string): Promise<void> {
+  driveArchivePack(destPath: string, sources: string[], password?: string): Promise<void> {
+    if (password?.trim()) {
+      return Promise.reject(new Error('Password-protected archives are available in the Folio desktop app.'));
+    }
     return browserDrive.archivePack(destPath, sources);
   }
 

@@ -5,10 +5,12 @@ export interface DriveEntry {
   modifiedMs: number | null;
   readOnly: boolean;
   link?: boolean;
+  hidden?: boolean;
 }
 
 export type SortKey = 'name' | 'ext' | 'size' | 'date';
-export type DriveCollision = 'overwrite' | 'skip' | 'rename';
+export type DriveCollision = 'overwrite' | 'skip' | 'rename' | 'fail';
+export const DRIVE_CONFLICT = 'DRIVE_CONFLICT';
 
 export const DRIVE_GRANT_REQUIRED = 'DRIVE_GRANT_REQUIRED';
 export const DRIVE_LINK_ESCAPE = 'DRIVE_LINK_ESCAPE';
@@ -357,4 +359,175 @@ export function zipFullName(prefix: string, name: string, directory: boolean): s
   const lead = prefix.replace(/^\/+|\/+$/g, '');
   const base = lead ? `${lead}/${name}` : name;
   return directory ? `${base}/` : base;
+}
+
+
+export function selectByMask(
+  names: string[],
+  current: string[],
+  mask: string,
+  mode: 'add' | 'remove',
+): string[] {
+  const pattern = mask.trim();
+  if (!pattern) return current;
+  const set = new Set(current);
+  for (const name of names) {
+    if (name === '..') continue;
+    if (wildcardMatch(pattern, name)) {
+      if (mode === 'add') set.add(name);
+      else set.delete(name);
+    }
+  }
+  return names.filter((name) => name !== '..' && set.has(name));
+}
+
+export function invertSelection(names: string[], current: string[]): string[] {
+  const set = new Set(current);
+  return names.filter((name) => name !== '..' && !set.has(name));
+}
+
+export function selectAllEntries(names: string[]): string[] {
+  return names.filter((name) => name !== '..');
+}
+
+export function isHiddenEntry(entry: DriveEntry): boolean {
+  return Boolean(entry.hidden || entry.name.startsWith('.'));
+}
+
+export function matchesQuickFilter(name: string, filter: string): boolean {
+  const trimmed = filter.trim();
+  if (!trimmed) return true;
+  if (trimmed.includes('*') || trimmed.includes('?')) {
+    return wildcardMatch(trimmed, name);
+  }
+  return name.toLowerCase().includes(trimmed.toLowerCase());
+}
+
+export function formatHexDump(bytes: Uint8Array, maxBytes = 64 * 1024): string {
+  const limit = Math.min(bytes.length, maxBytes);
+  const lines: string[] = [];
+  for (let offset = 0; offset < limit; offset += 16) {
+    const addr = offset.toString(16).padStart(8, '0');
+    let hexPart = '';
+    let asciiPart = '';
+    for (let i = 0; i < 16; i += 1) {
+      if (offset + i < limit) {
+        const b = bytes[offset + i];
+        hexPart += b.toString(16).padStart(2, '0') + ' ';
+        asciiPart += b >= 0x20 && b <= 0x7e ? String.fromCharCode(b) : '.';
+      } else {
+        hexPart += '   ';
+      }
+      if (i === 7) hexPart += ' ';
+    }
+    lines.push(`${addr}  ${hexPart} |${asciiPart}|`);
+  }
+  if (bytes.length > limit) {
+    lines.push(`... (${bytes.length - limit} more bytes)`);
+  }
+  return lines.join('\n');
+}
+
+export interface FolderDiff {
+  leftMarked: string[];
+  rightMarked: string[];
+}
+
+export type SyncDirection = 'leftToRight' | 'rightToLeft' | 'twoWay';
+
+export interface SyncAction {
+  name: string;
+  direction: 'leftToRight' | 'rightToLeft';
+  reason: 'missing' | 'newer' | 'different';
+  existsAtDest: boolean;
+  selected: boolean;
+}
+
+const MTIME_TOLERANCE_MS = 2000;
+
+export function compareFolders(left: DriveEntry[], right: DriveEntry[]): FolderDiff {
+  const leftMap = new Map(left.filter((e) => !e.link).map((e) => [e.name.toLowerCase(), e]));
+  const rightMap = new Map(right.filter((e) => !e.link).map((e) => [e.name.toLowerCase(), e]));
+  const leftMarked: string[] = [];
+  const rightMarked: string[] = [];
+
+  for (const [key, l] of leftMap) {
+    const r = rightMap.get(key);
+    if (!r) {
+      leftMarked.push(l.name);
+      continue;
+    }
+    if (l.directory || r.directory) continue;
+    const lm = l.modifiedMs ?? 0;
+    const rm = r.modifiedMs ?? 0;
+    const diffTime = Math.abs(lm - rm) > MTIME_TOLERANCE_MS;
+    const diffSize = l.size !== r.size;
+    if (diffTime) {
+      if (lm > rm) leftMarked.push(l.name);
+      else rightMarked.push(r.name);
+    } else if (diffSize) {
+      leftMarked.push(l.name);
+      rightMarked.push(r.name);
+    }
+  }
+
+  for (const [key, r] of rightMap) {
+    if (!leftMap.has(key)) {
+      rightMarked.push(r.name);
+    }
+  }
+
+  return { leftMarked, rightMarked };
+}
+
+export function buildSyncPlan(
+  left: DriveEntry[],
+  right: DriveEntry[],
+  mode: SyncDirection,
+): SyncAction[] {
+  const leftMap = new Map(left.filter((e) => !e.link).map((e) => [e.name.toLowerCase(), e]));
+  const rightMap = new Map(right.filter((e) => !e.link).map((e) => [e.name.toLowerCase(), e]));
+  const actions: SyncAction[] = [];
+
+  if (mode === 'leftToRight' || mode === 'twoWay') {
+    for (const [key, l] of leftMap) {
+      const r = rightMap.get(key);
+      if (!r) {
+        actions.push({ name: l.name, direction: 'leftToRight', reason: 'missing', existsAtDest: false, selected: true });
+      } else if (!l.directory && !r.directory) {
+        const lm = l.modifiedMs ?? 0;
+        const rm = r.modifiedMs ?? 0;
+        if (lm - rm > MTIME_TOLERANCE_MS) {
+          actions.push({ name: l.name, direction: 'leftToRight', reason: 'newer', existsAtDest: true, selected: true });
+        } else if (Math.abs(lm - rm) <= MTIME_TOLERANCE_MS && l.size !== r.size) {
+          actions.push({
+            name: l.name,
+            direction: 'leftToRight',
+            reason: 'different',
+            existsAtDest: true,
+            selected: mode === 'leftToRight',
+          });
+        }
+      }
+    }
+  }
+
+  if (mode === 'rightToLeft' || mode === 'twoWay') {
+    for (const [key, r] of rightMap) {
+      const l = leftMap.get(key);
+      if (!l) {
+        actions.push({ name: r.name, direction: 'rightToLeft', reason: 'missing', existsAtDest: false, selected: true });
+      } else if (!l.directory && !r.directory) {
+        const lm = l.modifiedMs ?? 0;
+        const rm = r.modifiedMs ?? 0;
+        if (rm - lm > MTIME_TOLERANCE_MS) {
+          actions.push({ name: r.name, direction: 'rightToLeft', reason: 'newer', existsAtDest: true, selected: true });
+        } else if (mode === 'rightToLeft' && Math.abs(lm - rm) <= MTIME_TOLERANCE_MS && l.size !== r.size) {
+          actions.push({ name: r.name, direction: 'rightToLeft', reason: 'different', existsAtDest: true, selected: true });
+        }
+      }
+    }
+  }
+
+  return actions;
 }

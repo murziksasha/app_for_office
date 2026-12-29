@@ -33,13 +33,13 @@ In Chromium-based browsers (Chrome, Edge), Folio uses the **File System Access A
 - **Spreadsheets**:
   - Excel-style interactive grid powered by FortuneSheet (MIT)
   - Open & save `.xlsx`, `.csv`, `.tsv`
-  - Formulas (`=SUM`, `=AVERAGE`, etc.), multiple sheets, number formatting, bold/italic, cell background colors, text colors, column widths, freeze rows/columns
+  - Formulas (`=SUM`, `=SUMIF`, `=IF`, `=TEXT`, and other functions), cross-sheet references, multiple sheets, number formatting, bold/italic, cell background colors, text colors, column widths, freeze rows/columns
   - Extended number formats: General, Number (`0.00`), Thousands (`#,##0`), Currency (`#,##0.00`), Percent, Date (`yyyy-MM-dd`), and Time (`hh:mm`)
   - Series & Copy autofill: Automatic sequence completion for numbers and dates
   - Freeze at selection: Multi-directional freeze pane based on active cell position
   - Sheet Tab Bar: Color-coded tabs, double-click inline renaming with validation, drag-and-drop reordering, and XLSX tab color round-trip
-  - Conditional formatting: Highlight greater than, less than, and 3-color heatmap scales
-  - Data validation: In-cell dropdown pickers with validity checking
+  - Conditional formatting: Highlight greater than, less than, equal-to text, font color, and 3-color heatmap scales
+  - Data validation: Dropdown lists, including a list taken from another sheet
   - Print setup & Layout tab: Page Setup group for Fit to Width scaling, Repeat Header Row, and Gridlines on print and PDF export
   - Format painter: Copy cell style and number format onto target cells
   - Right-click context menu: Clean Folio-labeled row/column insertion, deletion, and clearing operations
@@ -80,7 +80,7 @@ In Chromium-based browsers (Chrome, Edge), Folio uses the **File System Access A
   - Unsaved edits guard (`beforeunload`) to prevent accidental tab closing
   - Local IndexedDB autosave drafts so work is never lost on refresh
   - Security default: DOMPurify sanitizes every HTML fragment before rendering; macro files (`.docm`, `.xlsm`, `.pptm`) never run code; legacy binary files (`.doc`, `.xls`, `.ppt`) are recognized and rejected with guidance to convert to modern Open XML formats.
-  - File drive: two local folders side by side, opened from the start screen or the ribbon. Folio asks before it reads a folder, and that permission lasts until you quit. Copy, move, rename, recycle, zip, and quick view stay on this computer. A link is shown and left where it is. Files Folio already opens, including macro files with the macros removed, open in the usual tabs.
+  - File drive (Total Commander-lite): two local folders side by side with per-pane tabs (`Ctrl+T`/`W`/`Tab`), favorite folders (`Ctrl+D`), keyboard navigation (`Home`/`End`/`PgUp`/`PgDn`, auto-scroll, quick-search), wildcard mask selection (`+`/`-`/`*`/`Ctrl+A`), quick folder filter (`Ctrl+S`), hidden files toggle (`Ctrl+H`), folder size measurement (`Space`), safe atomic copy/move (`F5`/`F6`), in-place rename (`Shift+F6`), new file (`Shift+F4`), inter-pane drag-and-drop and right-click context menu, F3 Text/Image/Hex viewer with prev/next stepping, folder compare (`Shift+F2`) and synchronize dialog, batch rename, checksums, search (`Alt+F7`), and archive browsing/packing. Session-only folder grants and symlink safety apply throughout.
 
 ---
 
