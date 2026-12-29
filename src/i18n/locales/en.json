@@ -979,6 +979,22 @@
     "recycleOpenExplorer": "Open in Explorer",
     "recycleEmptyState": "The Recycle Bin is empty.",
     "recycleRestored": "Restored {{count}} item(s).",
-    "recycleEmptied": "Recycle Bin emptied."
+    "recycleEmptied": "Recycle Bin emptied.",
+    "copyNames": "Copy names to clipboard",
+    "copyFullPaths": "Copy full paths to clipboard",
+    "copyWithDetails": "Copy names with details",
+    "copiedNamesCount": "Copied {{count}} name(s) to clipboard.",
+    "checksumCreateTitle": "Create checksum file (.sfv/.md5/.sha1/.sha256)",
+    "checksumVerifyTitle": "Verify checksum file",
+    "checksumFormat": "Format",
+    "checksumVerifyRun": "Verify",
+    "exportList": "Export list",
+    "exportListTitle": "Export / Print file list",
+    "exportDownload": "Download",
+    "printList": "Print",
+    "encodeBase64": "Encode Base64 (.b64)",
+    "decodeBase64": "Decode Base64",
+    "encodeUue": "Encode UUE (.uue)",
+    "decodeUue": "Decode UUE"
   }
 }

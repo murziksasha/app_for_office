@@ -979,6 +979,22 @@
     "recycleOpenExplorer": "Відкрити у Провіднику",
     "recycleEmptyState": "Кошик порожній.",
     "recycleRestored": "Відновлено {{count}} об'єкт(ів).",
-    "recycleEmptied": "Кошик очищено."
+    "recycleEmptied": "Кошик очищено.",
+    "copyNames": "Копіювати імена в буфер",
+    "copyFullPaths": "Копіювати повні шляхи в буфер",
+    "copyWithDetails": "Копіювати імена з деталями",
+    "copiedNamesCount": "Скопійовано {{count}} імен(і) у буфер обміну.",
+    "checksumCreateTitle": "Створити файл контрольних сум (.sfv/.md5/.sha1/.sha256)",
+    "checksumVerifyTitle": "Перевірити файл контрольних сум",
+    "checksumFormat": "Формат",
+    "checksumVerifyRun": "Перевірити",
+    "exportList": "Експорт списку",
+    "exportListTitle": "Експорт / Друк списку файлів",
+    "exportDownload": "Завантажити",
+    "printList": "Друк",
+    "encodeBase64": "Кодувати Base64 (.b64)",
+    "decodeBase64": "Декодувати Base64",
+    "encodeUue": "Кодувати UUE (.uue)",
+    "decodeUue": "Декодувати UUE"
   }
 }

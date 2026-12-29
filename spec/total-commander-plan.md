@@ -224,7 +224,8 @@ Target branch: `feat/total-commander-lite` → PR into `likeTotalCommander`.
 | 4. Network & FTP | `feat/tc-stage-4-network-ftp` | #17 | Done |
 | 5. Viewer & editor | `feat/tc-stage-5-viewer-editor` | #18 | Done |
 | 6. Settings | `feat/tc-stage-6-settings` | #19 | Done |
-| 7. Windows integration | `feat/tc-stage-7-windows-integration` | stacked on #19 | Done |
+| 7. Windows integration | `feat/tc-stage-7-windows-integration` | #20 | Done |
+| 8. TC small features | `feat/tc-stage-8-tc-small-features` | stacked on #20 | Done |
 
 ---
 
@@ -239,3 +240,16 @@ Target branch: `feat/total-commander-lite` → PR into `likeTotalCommander`.
   - Drag-and-drop with Explorer: external drops into Drive copy files/folders into the active pane (`win_drop.rs` `DRIVE_DROP_ACTIVE`); OLE drag-out via `DoDragDrop` + `IShellFolder::GetUIObjectOf(IDataObject)`.
 - **Security**: All source/target paths remain gated by `resolve_granted_for_state`; external paste/drop sources are verified directly from the live OS clipboard or OLE drop event and allowed only ephemerally for that transfer into a granted destination folder.
 - **Files**: `src-tauri/src/{win_shell.rs,win_drop.rs,drive.rs,lib.rs}`, `src-tauri/Cargo.toml`, `src/platform/{types.ts,desktop.ts}`, `src/drive/{DriveView.tsx,RecycleBinDialog.tsx}`, `src/i18n/locales/{en,uk}.json`, `tests/drive_stage7_windows.test.tsx`, `spec/{total-commander-plan,file-drive,security}.md`.
+
+---
+
+## Stage 8 — TC small features (`feat/tc-stage-8-tc-small-features`)
+
+- **Scope**:
+  - Command-line insertion shortcuts: `Ctrl+Enter` (filename), `Ctrl+Shift+Enter` (full path), `Ctrl+P` (current folder path), auto-quoting paths with spaces.
+  - Copy names to clipboard menu: names only, full paths, and tab-separated details (name, size, ISO date, attributes).
+  - `Alt+Shift+Enter`: calculate sizes for all folders in the active pane and update the Size column.
+  - Checksum files (`.sfv` CRC32, `.md5`, `.sha1`, `.sha256`): create checksum files from selected files and verify existing checksum files with per-file `OK` / `MISMATCH` / `MISSING` / `ERROR` results.
+  - Export / Print file list: TXT and RFC 4180 CSV (with UTF-8 BOM) export plus browser print preview.
+  - Encode / Decode: Base64 (`.b64`) and UUEncode (`.uue`) encode/decode.
+- **Files**: `src/drive/{checksums.ts,tcUtils.ts,ChecksumFileDialog.tsx,FileListExportDialog.tsx,DriveView.tsx}`, `src/i18n/locales/{en,uk}.json`, `tests/drive_stage8_small_features.test.tsx`, `spec/{total-commander-plan,file-drive}.md`.
