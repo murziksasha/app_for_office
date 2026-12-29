@@ -772,6 +772,8 @@
     "favoritesTitle": "Favorite folders (Ctrl+D)",
     "addFavorite": "Add current folder",
     "noFavorites": "No favorite folders yet.",
-    "remove": "Remove"
+    "remove": "Remove",
+    "open": "Open",
+    "propertiesChecksum": "Properties / Checksum"
   }
 }

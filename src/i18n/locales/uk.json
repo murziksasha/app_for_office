@@ -772,6 +772,8 @@
     "favoritesTitle": "Обрані папки (Ctrl+D)",
     "addFavorite": "Додати поточну папку",
     "noFavorites": "Обраних папок ще немає.",
-    "remove": "Видалити"
+    "remove": "Видалити",
+    "open": "Відкрити",
+    "propertiesChecksum": "Властивості / Контрольна сума"
   }
 }

@@ -229,6 +229,9 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
   const [viewer, setViewer] = useState<{ name: string; text?: string; url?: string } | null>(null);
   const [showHidden, setShowHidden] = useState(false);
   const showHiddenRef = useRef(showHidden);
+  const [contextMenu, setContextMenu] = useState<{ side: Side; name: string; x: number; y: number } | null>(null);
+  const [dropTargetSide, setDropTargetSide] = useState<Side | null>(null);
+  const dragSourceRef = useRef<{ side: Side; names: string[] } | null>(null);
   showHiddenRef.current = showHidden;
   const filterInputRefs = useRef<{ left: HTMLInputElement | null; right: HTMLInputElement | null }>({ left: null, right: null });
   const panesRef = useRef(panes);
@@ -642,12 +645,12 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
 
   const otherSide = (side: Side): Side => (side === 'left' ? 'right' : 'left');
 
-  const transfer = async (kind: 'copy' | 'move') => {
-    const side = activeRef.current;
+  const transfer = async (kind: 'copy' | 'move', overrideSide?: Side, overrideNames?: string[]) => {
+    const side = overrideSide ?? activeRef.current;
     const source = panesRef.current[side];
     const destSide = otherSide(side);
     const dest = panesRef.current[destSide];
-    const names = selectedOrCursor(side);
+    const names = overrideNames && overrideNames.length ? overrideNames : selectedOrCursor(side);
     if (!names.length) return;
     if (source.zipPath && dest.zipPath) {
       setDialog({ kind: 'message', text: t('drive.cannotOpen') });
@@ -986,6 +989,11 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
   const onKey = (event: KeyboardEvent) => {
     const target = event.target as HTMLElement | null;
     if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+    if (event.key === 'Escape' && contextMenu) {
+      event.preventDefault();
+      setContextMenu(null);
+      return;
+    }
     if (dialogRef.current || viewerRef.current) {
       if (event.key === 'Escape') {
         event.preventDefault();
@@ -1203,6 +1211,17 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
   };
 
   useEffect(() => {
+    if (!contextMenu) return undefined;
+    const close = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('[data-testid="drive-context-menu"]')) return;
+      setContextMenu(null);
+    };
+    window.addEventListener('mousedown', close);
+    return () => window.removeEventListener('mousedown', close);
+  }, [contextMenu]);
+
+  useEffect(() => {
     if (!keysEnabled) return undefined;
     const listener = (event: KeyboardEvent) => onKey(event);
     window.addEventListener('keydown', listener);
@@ -1342,6 +1361,44 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
               update(side, (pane) => ({ ...pane, ...selection }));
             }}
             onOpen={(name) => void activate(side, name)}
+            dropTarget={dropTargetSide === side}
+            onDragStartRow={(name) => {
+              const pane = panesRef.current[side];
+              const names = pane.selected.includes(name) ? pane.selected : [name];
+              dragSourceRef.current = { side, names };
+            }}
+            onDragEndRow={() => {
+              dragSourceRef.current = null;
+              setDropTargetSide(null);
+            }}
+            onPaneDragOver={(event) => {
+              if (dragSourceRef.current && dragSourceRef.current.side !== side) {
+                event.preventDefault();
+                if (event.dataTransfer) event.dataTransfer.dropEffect = event.shiftKey ? 'move' : 'copy';
+                if (dropTargetSide !== side) setDropTargetSide(side);
+              }
+            }}
+            onPaneDragLeave={() => {
+              if (dropTargetSide === side) setDropTargetSide(null);
+            }}
+            onPaneDrop={(event) => {
+              const drag = dragSourceRef.current;
+              dragSourceRef.current = null;
+              setDropTargetSide(null);
+              if (!drag || drag.side === side) return;
+              event.preventDefault();
+              setActiveSide(drag.side);
+              void transfer(event.shiftKey ? 'move' : 'copy', drag.side, drag.names);
+            }}
+            onRowContextMenu={(index, name, x, y) => {
+              setActiveSide(side);
+              update(side, (current) => ({
+                ...current,
+                cursor: index,
+                selected: current.selected.includes(name) ? current.selected : current.selected,
+              }));
+              setContextMenu({ side, name, x, y });
+            }}
           />
         ))}
       </div>
@@ -1637,6 +1694,63 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
           <DialogButtons confirm={t('drive.close')} onCancel={() => { if (viewer.url) URL.revokeObjectURL(viewer.url); setViewer(null); }} onConfirm={() => { if (viewer.url) URL.revokeObjectURL(viewer.url); setViewer(null); }} />
         </Modal>
       )}
+      {contextMenu && (
+        <div
+          role="menu"
+          data-testid="drive-context-menu"
+          style={{
+            position: 'fixed',
+            top: Math.min(contextMenu.y, (typeof window !== 'undefined' ? window.innerHeight : 600) - 240),
+            left: Math.min(contextMenu.x, (typeof window !== 'undefined' ? window.innerWidth : 800) - 200),
+            minWidth: 190,
+            background: 'var(--folio-panel)',
+            border: '1px solid var(--folio-border)',
+            borderRadius: 6,
+            boxShadow: '0 6px 20px rgba(0,0,0,0.18)',
+            padding: 4,
+            zIndex: 90,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 2,
+          }}
+        >
+          {[
+            { id: 'open', label: t('drive.open'), run: () => void activate(contextMenu.side, contextMenu.name) },
+            { id: 'view', label: `F3 · ${t('drive.view')}`, run: () => void preview(contextMenu.side) },
+            { id: 'copy', label: `F5 · ${t('drive.copy')}`, run: () => void transfer('copy', contextMenu.side) },
+            { id: 'move', label: `F6 · ${t('drive.move')}`, run: () => void transfer('move', contextMenu.side) },
+            {
+              id: 'rename',
+              label: `Shift+F6 · ${t('drive.rename')}`,
+              run: () => {
+                const p = panesRef.current[contextMenu.side];
+                if (p.path && !p.zipPath) setDialog({ kind: 'name', mode: 'rename', value: contextMenu.name });
+              },
+            },
+            {
+              id: 'delete',
+              label: `F8 · ${t('drive.delete')}`,
+              run: () => setDialog({ kind: 'delete', permanent: !controller.isDesktop }),
+            },
+            { id: 'pack', label: t('drive.saveArchive'), run: () => openPack() },
+            { id: 'checksum', label: t('drive.propertiesChecksum'), run: () => void showChecksum() },
+          ].map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              role="menuitem"
+              data-testid={`drive-ctx-${item.id}`}
+              onClick={() => {
+                setContextMenu(null);
+                item.run();
+              }}
+              style={{ ...quietButton, border: 'none', textAlign: 'left', width: '100%', padding: '5px 8px' }}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 };
@@ -1663,6 +1777,13 @@ function PaneView({
   onRow,
   onOpen,
   onHeightChange,
+  dropTarget,
+  onDragStartRow,
+  onDragEndRow,
+  onPaneDragOver,
+  onPaneDragLeave,
+  onPaneDrop,
+  onRowContextMenu,
 }: {
   side: Side;
   pane: Pane;
@@ -1685,6 +1806,13 @@ function PaneView({
   onRow: (index: number, mode: 'replace' | 'toggle' | 'range') => void;
   onOpen: (name: string) => void;
   onHeightChange: (height: number) => void;
+  dropTarget: boolean;
+  onDragStartRow: (name: string) => void;
+  onDragEndRow: () => void;
+  onPaneDragOver: (event: React.DragEvent) => void;
+  onPaneDragLeave: () => void;
+  onPaneDrop: (event: React.DragEvent) => void;
+  onRowContextMenu: (index: number, name: string, x: number, y: number) => void;
 }) {
   const names = rowNames(pane, showHidden);
   const entries = visibleEntries(pane, showHidden);
@@ -1730,8 +1858,20 @@ function PaneView({
   return (
     <section
       data-testid={`drive-pane-${side}`}
+      data-drop-target={dropTarget ? 'true' : undefined}
       onMouseDown={onFocus}
-      style={{ display: 'flex', flexDirection: 'column', minWidth: 0, minHeight: 0, borderRight: side === 'left' ? '1px solid var(--folio-border)' : undefined, outline: active ? '1px solid var(--folio-accent)' : undefined }}
+      onDragOver={onPaneDragOver}
+      onDragLeave={onPaneDragLeave}
+      onDrop={onPaneDrop}
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        minWidth: 0,
+        minHeight: 0,
+        borderRight: side === 'left' ? '1px solid var(--folio-border)' : undefined,
+        outline: dropTarget ? '2px dashed var(--folio-accent)' : active ? '1px solid var(--folio-accent)' : undefined,
+        background: dropTarget ? 'color-mix(in srgb, var(--folio-accent) 8%, transparent)' : undefined,
+      }}
     >
       <div
         data-testid={`drive-tabs-${side}`}
@@ -1871,6 +2011,21 @@ function PaneView({
                 data-testid={`drive-row-${side}-${name}`}
                 data-cursor={isCursor ? 'true' : undefined}
                 data-marked={isMarked ? 'true' : undefined}
+                draggable={name !== '..'}
+                onDragStart={(event) => {
+                  if (name === '..') return;
+                  if (event.dataTransfer) {
+                    event.dataTransfer.setData('application/x-folio-drive', JSON.stringify({ side, name }));
+                    event.dataTransfer.effectAllowed = 'copyMove';
+                  }
+                  onDragStartRow(name);
+                }}
+                onDragEnd={onDragEndRow}
+                onContextMenu={(event) => {
+                  if (name === '..') return;
+                  event.preventDefault();
+                  onRowContextMenu(index, name, event.clientX, event.clientY);
+                }}
                 onClick={(event) => onRow(index, event.shiftKey ? 'range' : event.ctrlKey || event.metaKey ? 'toggle' : 'replace')}
                 onDoubleClick={() => onOpen(name)}
                 style={{

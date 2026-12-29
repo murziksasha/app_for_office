@@ -637,4 +637,53 @@ describe('File drive', () => {
     expect(container.querySelector('[data-testid="drive-grant"]')).not.toBeNull();
     window.localStorage.removeItem('folio_drive_favorites');
   });
+
+  it('supports drag-and-drop between panes (copy by default, Shift = move) and right-click context menu', async () => {
+    const copy = vi.fn(async () => {});
+    const move = vi.fn(async () => {});
+    const adapter = { ...controller(copy), driveMove: move, driveList: async (p: string) => (p === 'C:\\left' ? [file] : []) } as unknown as PlatformAdapter;
+    act(() => {
+      root.render(
+        <DriveView
+          controller={adapter}
+          keysEnabled
+          onOpenFile={() => {}}
+          onClose={() => {}}
+          initial={{ leftPath: 'C:\\left', rightPath: 'C:\\right', left: [file], right: [] }}
+        />,
+      );
+    });
+    const row = container.querySelector('[data-testid="drive-row-left-note.txt"]') as HTMLButtonElement;
+    const rightPane = container.querySelector('[data-testid="drive-pane-right"]') as HTMLElement;
+
+    // Drag-and-drop copy
+    act(() => {
+      row.dispatchEvent(new Event('dragstart', { bubbles: true }));
+    });
+    await act(async () => {
+      rightPane.dispatchEvent(new MouseEvent('drop', { bubbles: true, cancelable: true, shiftKey: false }));
+    });
+    expect(copy).toHaveBeenCalledWith(['C:\\left\\note.txt'], 'C:\\right', 'fail', expect.any(Function));
+
+    // Drag-and-drop with Shift = move
+    const row2 = container.querySelector('[data-testid="drive-row-left-note.txt"]') as HTMLButtonElement;
+    act(() => {
+      row2.dispatchEvent(new Event('dragstart', { bubbles: true }));
+    });
+    await act(async () => {
+      rightPane.dispatchEvent(new MouseEvent('drop', { bubbles: true, cancelable: true, shiftKey: true }));
+    });
+    expect(move).toHaveBeenCalledWith(['C:\\left\\note.txt'], 'C:\\right', 'fail', expect.any(Function));
+
+    // Right-click context menu
+    const row3 = container.querySelector('[data-testid="drive-row-left-note.txt"]') as HTMLButtonElement;
+    act(() => {
+      row3.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 50, clientY: 60 }));
+    });
+    expect(container.querySelector('[data-testid="drive-context-menu"]')).not.toBeNull();
+    const ctxRename = container.querySelector('[data-testid="drive-ctx-rename"]') as HTMLButtonElement;
+    act(() => ctxRename.click());
+    expect(container.querySelector('[data-testid="drive-context-menu"]')).toBeNull();
+    expect(container.querySelector('[data-testid="drive-name"]')).not.toBeNull();
+  });
 });
