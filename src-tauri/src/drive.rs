@@ -1000,6 +1000,7 @@ pub fn folio_drive_list(path: String, state: State<AppState>) -> Result<Vec<Driv
         let child = entry.path();
         let link = is_reparse_point(&child);
         let meta = fs::symlink_metadata(&child).ok();
+        let hidden = is_hidden_entry(&name, meta.as_ref());
         entries.push(DriveEntry {
             name,
             directory: meta.as_ref().map(|item| item.is_dir() && !link).unwrap_or(false),
@@ -1007,7 +1008,7 @@ pub fn folio_drive_list(path: String, state: State<AppState>) -> Result<Vec<Driv
             modified_ms: meta.as_ref().and_then(modified_ms),
             read_only: meta.as_ref().map(|item| item.permissions().readonly()).unwrap_or(false),
             link,
-            hidden: is_hidden_entry(&name, meta.as_ref()),
+            hidden,
         });
     }
     Ok(entries)
