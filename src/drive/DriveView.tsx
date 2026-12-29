@@ -1344,12 +1344,34 @@ function PaneView({
           {names.slice(start, end).map((name, offset) => {
             const index = start + offset;
             const entry = byName.get(name);
-            const selected = pane.selected.includes(name) || pane.cursor === index;
+            const isMarked = pane.selected.includes(name);
+            const isCursor = pane.cursor === index;
+            const rowBg = isMarked && isCursor
+              ? 'var(--folio-accent)'
+              : isMarked
+                ? 'color-mix(in srgb, var(--folio-accent) 22%, transparent)'
+                : isCursor && active
+                  ? 'var(--folio-hover, rgba(128, 128, 128, 0.16))'
+                  : 'transparent';
+            const rowColor = isMarked && isCursor
+              ? 'var(--folio-accent-contrast, white)'
+              : isMarked
+                ? 'var(--folio-accent)'
+                : 'var(--folio-ink)';
+            const rowOutline = isCursor
+              ? isMarked
+                ? '2px solid var(--folio-ink)'
+                : active
+                  ? '1px solid var(--folio-accent)'
+                  : '1px dashed var(--folio-border)'
+              : 'none';
             return (
               <button
                 key={`${name}-${index}`}
                 type="button"
                 data-testid={`drive-row-${side}-${name}`}
+                data-cursor={isCursor ? 'true' : undefined}
+                data-marked={isMarked ? 'true' : undefined}
                 onClick={(event) => onRow(index, event.shiftKey ? 'range' : event.ctrlKey || event.metaKey ? 'toggle' : 'replace')}
                 onDoubleClick={() => onOpen(name)}
                 style={{
@@ -1364,8 +1386,11 @@ function PaneView({
                   alignItems: 'center',
                   padding: '0 8px',
                   border: 'none',
-                  background: selected ? 'var(--folio-accent)' : 'transparent',
-                  color: selected ? 'var(--folio-accent-contrast, white)' : 'var(--folio-ink)',
+                  outline: rowOutline,
+                  outlineOffset: isMarked && isCursor ? -2 : -1,
+                  background: rowBg,
+                  color: rowColor,
+                  fontWeight: isMarked ? 600 : 400,
                   textAlign: 'left',
                   fontSize: 12,
                   cursor: 'pointer',
@@ -1373,7 +1398,7 @@ function PaneView({
               >
                 <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{name === '..' ? t('drive.parent') : name}</span>
                 <span>{name === '..' || entry?.directory ? '' : extensionOf(name)}</span>
-                <span>{entry?.directory ? '' : formatBytes(entry?.size)}</span>
+                <span data-testid={`drive-size-${side}-${name}`}>{name === '..' ? '' : entry?.directory ? (entry.size != null ? formatBytes(entry.size) : '') : formatBytes(entry?.size)}</span>
                 <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{formatWhen(entry?.modifiedMs ?? null)}</span>
               </button>
             );

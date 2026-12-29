@@ -293,4 +293,48 @@ describe('File drive', () => {
     });
     expect(copy).toHaveBeenCalledWith(['C:\\left\\gamma.txt'], 'C:\\right', expect.any(String), expect.any(Function));
   });
+
+  it('displays measured folder size after pressing Space and distinguishes cursor vs marked rows', async () => {
+    const folder = { name: 'docs', directory: true, size: null, modifiedMs: 1, readOnly: false };
+    const adapter = {
+      ...controller(vi.fn()),
+      driveSize: vi.fn(async () => 2048),
+    } as unknown as PlatformAdapter;
+    act(() => {
+      root.render(
+        <DriveView
+          controller={adapter}
+          keysEnabled
+          onOpenFile={() => {}}
+          onClose={() => {}}
+          initial={{ leftPath: 'C:\\left', rightPath: 'C:\\right', left: [folder, file], right: [] }}
+        />,
+      );
+    });
+    // Move cursor to docs (index 1 after ..)
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    });
+    const docsRow = () => container.querySelector('[data-testid="drive-row-left-docs"]') as HTMLButtonElement;
+    const noteRow = () => container.querySelector('[data-testid="drive-row-left-note.txt"]') as HTMLButtonElement;
+    expect(docsRow().getAttribute('data-cursor')).toBe('true');
+    expect(docsRow().getAttribute('data-marked')).toBeNull();
+
+    // Press Space to mark + measure folder
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="drive-size-left-docs"]')?.textContent).toBe('2.0 KB');
+    expect(docsRow().getAttribute('data-marked')).toBe('true');
+
+    // Move cursor down to note.txt: docs stays marked-only, note.txt is cursor-only with distinct styles
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    });
+    expect(docsRow().getAttribute('data-marked')).toBe('true');
+    expect(docsRow().getAttribute('data-cursor')).toBeNull();
+    expect(noteRow().getAttribute('data-cursor')).toBe('true');
+    expect(noteRow().getAttribute('data-marked')).toBeNull();
+    expect(docsRow().style.background).not.toBe(noteRow().style.background);
+  });
 });
