@@ -392,6 +392,10 @@ export class DesktopPlatformAdapter implements PlatformAdapter {
     return tauriInvoke<number>('folio_drive_size', { path });
   }
 
+  async driveWriteFile(path: string, bytes: Uint8Array): Promise<void> {
+    await tauriInvoke('folio_drive_write_file', { path, bytes: Array.from(bytes) });
+  }
+
   async driveRead(path: string, maxBytes: number): Promise<Uint8Array> {
     const bytes = await tauriInvoke<ArrayBuffer | number[]>('folio_drive_read', { path, maxBytes });
     return bytesFromInvoke(bytes);

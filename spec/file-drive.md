@@ -217,3 +217,5 @@ Those features need network access, process execution, or a plugin host. Folio s
 | `Alt+F9` | Unpack selected archive(s) (optional separate folder per archive) |
 | `Ctrl+F` | Connect to FTP / FTPS / SFTP server (Desktop only) |
 | `Ctrl+Shift+F` | Disconnect active remote session (Desktop only) |
+| `F3` → `1` / `3` / `6` / `W` / `F7` | Lister: Text / Hex / Unicode / Word wrap / Find in file |
+| `F4` (on text file) | Open built-in plain-text editor (safe save, encoding preserved) |

@@ -1210,4 +1210,67 @@ describe('File drive', () => {
     });
     expect(disconnect).toHaveBeenCalledWith('rem-1');
   });
+
+  it('supports Stage 5: F3 Lister (text/hex/unicode, encoding, search, wrap) and F4 built-in plain-text editor', async () => {
+    const readBytes = vi.fn(async () => new TextEncoder().encode('Hello world\nSecond hello'));
+    const writeBytes = vi.fn(async (_p: string, _b: Uint8Array) => {});
+    const adapter = {
+      ...controller(vi.fn()),
+      isDesktop: true,
+      driveRead: readBytes,
+      driveWriteFile: writeBytes,
+      driveList: async () => [{ name: 'notes.txt', directory: false, size: 24, modifiedMs: 1000, readOnly: false }],
+    } as unknown as PlatformAdapter;
+
+    act(() => {
+      root.render(
+        <DriveView
+          controller={adapter}
+          keysEnabled
+          onOpenFile={() => {}}
+          onClose={() => {}}
+          initial={{
+            leftPath: 'C:\\docs',
+            rightPath: 'C:\\other',
+            left: [{ name: 'notes.txt', directory: false, size: 24, modifiedMs: 1000, readOnly: false }],
+            right: [],
+          }}
+        />,
+      );
+    });
+
+    const row = container.querySelector('[data-testid="drive-row-left-notes.txt"]') as HTMLButtonElement;
+    act(() => row.click());
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F3', bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="drive-viewer"]')).not.toBeNull();
+    const searchInput = container.querySelector('[data-testid="drive-viewer-search"]') as HTMLInputElement;
+    const nativeSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    act(() => {
+      nativeSetter.call(searchInput, 'hello');
+      searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="drive-viewer-match-count"]')?.textContent).toBe('1/2');
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="drive-viewer"]')).toBeNull();
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F4', bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="drive-text-editor"]')).not.toBeNull();
+    const textarea = container.querySelector('[data-testid="drive-editor-textarea"]') as HTMLTextAreaElement;
+    const taSetter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
+    act(() => {
+      taSetter.call(textarea, 'Updated text');
+      textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const saveBtn = container.querySelector('[data-testid="drive-editor-save"]') as HTMLButtonElement;
+    await act(async () => { saveBtn.click(); });
+    expect(writeBytes).toHaveBeenCalledTimes(1);
+    expect(writeBytes.mock.calls[0][0]).toBe('C:\\docs\\notes.txt');
+    expect(new TextDecoder().decode(writeBytes.mock.calls[0][1])).toBe('Updated text');
+  });
 });

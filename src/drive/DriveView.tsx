@@ -17,6 +17,8 @@ import { ArchivePackDialog, type PackSubmitPayload } from './ArchivePackDialog';
 import { ArchiveUnpackDialog } from './ArchiveUnpackDialog';
 import { RemoteConnectDialog } from './RemoteConnectDialog';
 import { NetworkDialog } from './NetworkDialog';
+import { ListerViewer, type ListerMode } from './ListerViewer';
+import { TextEditorModal } from './TextEditorModal';
 import { loadDriveState, saveDriveState } from './persistence';
 import {
   applySelection,
@@ -29,7 +31,6 @@ import {
   DRIVE_PREVIEW_LIMIT,
   extensionOf,
   formatBytes,
-  formatHexDump,
   formatWhen,
   imageMime,
   isBrowserDrivePath,
@@ -287,10 +288,15 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
   const [viewer, setViewer] = useState<{
     side: Side;
     name: string;
-    mode: 'text' | 'image' | 'hex';
-    text?: string;
+    mode: ListerMode;
+    bytes: Uint8Array;
     url?: string;
-    hex: string;
+  } | null>(null);
+  const [textEditor, setTextEditor] = useState<{
+    side: Side;
+    name: string;
+    fullPath: string;
+    bytes: Uint8Array;
   } | null>(null);
   const [showHidden, setShowHidden] = useState(() => persistedInit.current?.showHidden ?? false);
   const [treeVisible, setTreeVisible] = useState(() => persistedInit.current?.treeVisible ?? false);
@@ -1130,6 +1136,30 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
     setViewer(next);
   };
 
+  const editTextFile = async (side: Side, explicitName?: string) => {
+    const pane = panesRef.current[side];
+    const name = explicitName ?? rowNames(pane, showHiddenRef.current)[pane.cursor];
+    if (!name || name === '..') return;
+    const entry = entryAt(pane, name);
+    if (!entry) return;
+    if (entry.link) {
+      setDialog({ kind: 'message', text: t('drive.linkEscape') });
+      return;
+    }
+    if (!entry.directory && !pane.zipPath && !pane.remoteSessionId && isTextName(name) && controller.driveWriteFile) {
+      try {
+        const targetPath = fullPath(pane, name);
+        const bytes = await controller.driveRead(targetPath, DRIVE_PREVIEW_LIMIT);
+        setTextEditor({ side, name, fullPath: targetPath, bytes });
+        return;
+      } catch (error) {
+        showError(error);
+        return;
+      }
+    }
+    await activate(side, name);
+  };
+
   const preview = async (side: Side, explicitName?: string) => {
     const pane = panesRef.current[side];
     const name = explicitName ?? selectedOrCursor(side)[0];
@@ -1150,17 +1180,20 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
           })()
         : await controller.driveRead(fullPath(pane, name), DRIVE_PREVIEW_LIMIT);
       if (!bytes) return;
-      const hex = formatHexDump(bytes);
+      if (extensionOf(name) === 'pdf') {
+        showViewer({ side, name, mode: 'pdf', bytes });
+        return;
+      }
       if (isImageName(name)) {
         const url = URL.createObjectURL(new Blob([bytes.slice().buffer], { type: imageMime(name) }));
-        showViewer({ side, name, mode: 'image', url, hex });
+        showViewer({ side, name, mode: 'image', bytes, url });
         return;
       }
       if (isTextName(name)) {
-        showViewer({ side, name, mode: 'text', text: new TextDecoder().decode(bytes), hex });
+        showViewer({ side, name, mode: 'text', bytes });
         return;
       }
-      showViewer({ side, name, mode: 'hex', hex });
+      showViewer({ side, name, mode: 'hex', bytes });
     } catch (error) {
       showError(error);
     }
@@ -1630,6 +1663,7 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
       setContextMenu(null);
       return;
     }
+    if (textEditor) return;
     if (dialogRef.current || viewerRef.current) {
       if (event.key === 'Escape') {
         event.preventDefault();
@@ -1639,26 +1673,6 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
         else if (dialogRef.current?.kind === 'password') finishArchivePassword(null);
         else setDialog(null);
         return;
-      }
-      if (viewerRef.current && !dialogRef.current) {
-        if (event.key === 'ArrowLeft' || event.key.toLowerCase() === 'p') {
-          event.preventDefault();
-          stepViewer(-1);
-        } else if (event.key === 'ArrowRight' || event.key.toLowerCase() === 'n') {
-          event.preventDefault();
-          stepViewer(1);
-        } else if (event.key === '3' || event.key.toLowerCase() === 'h') {
-          event.preventDefault();
-          setViewer((cur) => {
-            if (!cur) return cur;
-            if (cur.mode === 'hex') {
-              if (cur.url) return { ...cur, mode: 'image' };
-              if (cur.text !== undefined) return { ...cur, mode: 'text' };
-              return cur;
-            }
-            return { ...cur, mode: 'hex' };
-          });
-        }
       }
       return;
     }
@@ -1941,7 +1955,7 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
         if (event.shiftKey) {
           if (pane.path && !pane.zipPath) setDialog({ kind: 'name', mode: 'newfile', value: '' });
         } else {
-          void activate(side, names[pane.cursor] || '');
+          void editTextFile(side, names[pane.cursor] || '');
         }
         break;
       case 'F5':
@@ -2355,7 +2369,7 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
       )}
       <footer style={{ display: 'flex', gap: 6, padding: 8, flexWrap: 'wrap', borderTop: '1px solid var(--folio-border)', background: 'var(--folio-ribbon-bg)' }}>
         <KeyButton testId="drive-key-f3" label="F3" title={t('drive.view')} onClick={() => void preview(activeSide)} />
-        <KeyButton testId="drive-key-f4" label="F4" title={t('drive.edit')} onClick={() => void activate(activeSide, rowNames(panes[activeSide], showHidden)[panes[activeSide].cursor] || '')} />
+        <KeyButton testId="drive-key-f4" label="F4" title={t('drive.edit')} onClick={() => void editTextFile(activeSide, rowNames(panes[activeSide], showHidden)[panes[activeSide].cursor] || '')} />
         <KeyButton testId="drive-key-f5" label="F5" title={t('drive.copy')} onClick={() => openTransferDialog('copy')} />
         <KeyButton testId="drive-key-f6" label="F6" title={t('drive.move')} onClick={() => openTransferDialog('move')} />
         <KeyButton testId="drive-key-f7" label="F7" title={t('drive.newFolder')} onClick={() => setDialog({ kind: 'name', mode: 'mkdir', value: '' })} />
@@ -2721,61 +2735,36 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
         </Modal>
       )}
       {viewer && (
-        <Modal title={viewer.name} testId="drive-viewer">
-          <div style={{ display: 'flex', gap: 6, marginBottom: 8, alignItems: 'center' }}>
-            <button type="button" data-testid="drive-viewer-prev" onClick={() => stepViewer(-1)} style={quietButton}>
-              ← {t('drive.viewerPrev')}
-            </button>
-            <button type="button" data-testid="drive-viewer-next" onClick={() => stepViewer(1)} style={quietButton}>
-              {t('drive.viewerNext')} →
-            </button>
-            <button
-              type="button"
-              data-testid="drive-viewer-hex"
-              onClick={() =>
-                setViewer((cur) => {
-                  if (!cur) return cur;
-                  if (cur.mode === 'hex') {
-                    if (cur.url) return { ...cur, mode: 'image' };
-                    if (cur.text !== undefined) return { ...cur, mode: 'text' };
-                    return cur;
-                  }
-                  return { ...cur, mode: 'hex' };
-                })
-              }
-              style={{
-                ...quietButton,
-                marginLeft: 'auto',
-                background: viewer.mode === 'hex' ? 'var(--folio-accent)' : quietButton.background,
-                color: viewer.mode === 'hex' ? 'var(--folio-accent-contrast, white)' : quietButton.color,
-              }}
-            >
-              {viewer.mode === 'hex'
-                ? viewer.url
-                  ? t('drive.viewerImage')
-                  : viewer.text !== undefined
-                    ? t('drive.viewerText')
-                    : t('drive.viewerHex')
-                : t('drive.viewerHex')}
-            </button>
-          </div>
-          {viewer.mode === 'image' && viewer.url ? (
-            <img src={viewer.url} alt={viewer.name} style={{ maxWidth: '100%', maxHeight: 360 }} />
-          ) : viewer.mode === 'hex' ? (
-            <pre data-testid="drive-viewer-hex-content" style={{ maxHeight: 360, overflow: 'auto', whiteSpace: 'pre', fontFamily: 'monospace', fontSize: 11 }}>
-              {viewer.hex}
-            </pre>
-          ) : (
-            <pre data-testid="drive-viewer-text-content" style={{ maxHeight: 360, overflow: 'auto', whiteSpace: 'pre-wrap', fontSize: 12 }}>
-              {viewer.text}
-            </pre>
-          )}
-          <DialogButtons
-            confirm={t('drive.close')}
-            onCancel={() => { if (viewer.url) URL.revokeObjectURL(viewer.url); setViewer(null); }}
-            onConfirm={() => { if (viewer.url) URL.revokeObjectURL(viewer.url); setViewer(null); }}
-          />
-        </Modal>
+        <ListerViewer
+          name={viewer.name}
+          bytes={viewer.bytes}
+          imageUrl={viewer.url}
+          initialMode={viewer.mode}
+          onStep={(delta) => stepViewer(delta)}
+          onClose={() => {
+            if (viewer.url) URL.revokeObjectURL(viewer.url);
+            setViewer(null);
+          }}
+        />
+      )}
+      {textEditor && (
+        <TextEditorModal
+          name={textEditor.name}
+          fullPath={textEditor.fullPath}
+          initialBytes={textEditor.bytes}
+          onSave={async (bytes) => {
+            if (!controller.driveWriteFile) throw new Error(t('drive.failed'));
+            await controller.driveWriteFile(textEditor.fullPath, bytes);
+            const p = panesRef.current[textEditor.side];
+            if (p.path) await loadDirectory(textEditor.side, p.path, 'keep');
+          }}
+          onOpenInFolio={() => {
+            const { side, name } = textEditor;
+            setTextEditor(null);
+            void activate(side, name);
+          }}
+          onClose={() => setTextEditor(null)}
+        />
       )}
       {dialog?.kind === 'transfer' && (
         <TransferDialog

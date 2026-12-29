@@ -494,6 +494,10 @@ export class BrowserPlatformAdapter implements PlatformAdapter {
     return browserDrive.size(path);
   }
 
+  driveWriteFile(path: string, bytes: Uint8Array): Promise<void> {
+    return browserDrive.writeFile(path, bytes);
+  }
+
   driveRead(path: string, maxBytes: number): Promise<Uint8Array> {
     return browserDrive.read(path, maxBytes);
   }

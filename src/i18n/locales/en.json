@@ -908,6 +908,10 @@
     "networkNeighborhood": "Network Neighborhood & UNC",
     "mapDrive": "Map drive",
     "unmapDrive": "Disconnect drive",
-    "noNetworkShares": "No network shares detected."
+    "noNetworkShares": "No network shares detected.",
+    "encoding": "Encoding",
+    "wordWrap": "Word wrap",
+    "openInFolio": "Open in Folio",
+    "unsavedCloseConfirm": "You have unsaved changes. Close without saving?"
   }
 }
