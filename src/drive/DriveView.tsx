@@ -1,8 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { t } from '../i18n/instance';
-import type { DriveCollision, DriveEntry, DriveProgress, DriveVolume, PlatformAdapter, PlatformFileResult, ZipEntryInfo } from '../platform';
+import type { DriveCollision, DriveCommandOutput, DriveEntry, DriveProgress, DriveVolume, PlatformAdapter, PlatformFileResult, ZipEntryInfo } from '../platform';
 import { FileDriveButton } from './FileDriveButton';
 import { BatchRenameDialog } from './BatchRenameDialog';
+import { FileTypeIcon } from './FileTypeIcon';
+import { QuickViewPanel } from './QuickViewPanel';
+import { TreePanel } from './TreePanel';
+import { PropertiesDialog } from './PropertiesDialog';
+import { loadDriveState, saveDriveState } from './persistence';
 import {
   applySelection,
   baseName,
@@ -31,6 +36,8 @@ import {
   SINGLE_PACK_FORMATS,
   parentPath,
   pushHistory,
+  rootPath,
+  formatVolumeOption,
   invertSelection,
   selectAllEntries,
   selectByMask,
@@ -38,6 +45,7 @@ import {
   zipChildEntries,
   zipFullName,
   type SortKey,
+  type ViewMode,
   type SyncAction,
   type SyncDirection,
 } from './model';
@@ -58,6 +66,8 @@ interface Pane {
   history: string[];
   historyIndex: number;
   filter: string;
+  locked: boolean;
+  viewMode: ViewMode;
 }
 
 interface PaneTabs {
@@ -120,6 +130,9 @@ type Dialog =
   | { kind: 'mask'; mode: 'add' | 'remove'; value: string }
   | { kind: 'favorites' }
   | { kind: 'sync'; mode: SyncDirection; actions: SyncAction[] }
+  | { kind: 'properties'; side: Side; entry: DriveEntry; fullPath: string }
+  | { kind: 'cmdConfirm'; cwd: string; command: string }
+  | { kind: 'cmdOutput'; cwd: string; command: string; output: DriveCommandOutput }
   | null;
 
 export interface DriveViewProps {
@@ -152,6 +165,8 @@ function emptyPane(path = '', entries: DriveEntry[] = []): Pane {
     history: path ? [path] : [],
     historyIndex: path ? 0 : -1,
     filter: '',
+    locked: false,
+    viewMode: 'full',
   };
 }
 
@@ -219,10 +234,26 @@ function sameDirectory(left: string, right: string): boolean {
 }
 
 export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, onOpenFile, onClose, initial, archivePath, archiveNonce = 0 }) => {
-  const [tabState, setTabState] = useState<{ left: PaneTabs; right: PaneTabs }>(() => ({
-    left: { tabs: [emptyPane(initial?.leftPath || '', initial?.left || [])], activeTab: 0 },
-    right: { tabs: [emptyPane(initial?.rightPath || '', initial?.right || [])], activeTab: 0 },
-  }));
+  const persistedInit = useRef(initial ? null : loadDriveState());
+  const [tabState, setTabState] = useState<{ left: PaneTabs; right: PaneTabs }>(() => {
+    const p = persistedInit.current;
+    if (p) {
+      return {
+        left: {
+          tabs: p.left.tabs.map((tab) => ({ ...emptyPane(tab.path), locked: tab.locked, sortKey: tab.sortKey, sortAsc: tab.sortAsc, viewMode: tab.viewMode })),
+          activeTab: p.left.activeTab,
+        },
+        right: {
+          tabs: p.right.tabs.map((tab) => ({ ...emptyPane(tab.path), locked: tab.locked, sortKey: tab.sortKey, sortAsc: tab.sortAsc, viewMode: tab.viewMode })),
+          activeTab: p.right.activeTab,
+        },
+      };
+    }
+    return {
+      left: { tabs: [emptyPane(initial?.leftPath || '', initial?.left || [])], activeTab: 0 },
+      right: { tabs: [emptyPane(initial?.rightPath || '', initial?.right || [])], activeTab: 0 },
+    };
+  });
   const panes = {
     left: tabState.left.tabs[tabState.left.activeTab] || tabState.left.tabs[0],
     right: tabState.right.tabs[tabState.right.activeTab] || tabState.right.tabs[0],
@@ -240,8 +271,29 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
     url?: string;
     hex: string;
   } | null>(null);
-  const [showHidden, setShowHidden] = useState(false);
+  const [showHidden, setShowHidden] = useState(() => persistedInit.current?.showHidden ?? false);
+  const [treeVisible, setTreeVisible] = useState(() => persistedInit.current?.treeVisible ?? false);
+  const [quickView, setQuickView] = useState(() => persistedInit.current?.quickView ?? false);
+  const [historyMenu, setHistoryMenu] = useState<Side | null>(null);
+  const [cmdInput, setCmdInput] = useState('');
+  const driveSelectRefs = useRef<{ left: HTMLSelectElement | null; right: HTMLSelectElement | null }>({ left: null, right: null });
   const showHiddenRef = useRef(showHidden);
+  useEffect(() => {
+    if (initial) return;
+    saveDriveState({
+      left: {
+        tabs: tabState.left.tabs.map((tab) => ({ path: tab.path, locked: tab.locked, sortKey: tab.sortKey, sortAsc: tab.sortAsc, viewMode: tab.viewMode })),
+        activeTab: tabState.left.activeTab,
+      },
+      right: {
+        tabs: tabState.right.tabs.map((tab) => ({ path: tab.path, locked: tab.locked, sortKey: tab.sortKey, sortAsc: tab.sortAsc, viewMode: tab.viewMode })),
+        activeTab: tabState.right.activeTab,
+      },
+      showHidden,
+      treeVisible,
+      quickView,
+    });
+  }, [initial, tabState, showHidden, treeVisible, quickView]);
   const [contextMenu, setContextMenu] = useState<{ side: Side; name: string; x: number; y: number } | null>(null);
   const [dropTargetSide, setDropTargetSide] = useState<Side | null>(null);
   const dragSourceRef = useRef<{ side: Side; names: string[] } | null>(null);
@@ -308,10 +360,85 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
       const group = current[side];
       if (group.tabs.length <= 1) return current;
       const target = index ?? group.activeTab;
+      if (group.tabs[target]?.locked) return current;
       const nextTabs = group.tabs.filter((_, idx) => idx !== target);
       const nextActive = Math.min(group.activeTab >= target && group.activeTab > 0 ? group.activeTab - 1 : group.activeTab, nextTabs.length - 1);
       return { ...current, [side]: { tabs: nextTabs, activeTab: nextActive } };
     });
+  };
+
+  const toggleLockTab = (side: Side, index: number) => {
+    setTabState((current) => {
+      const group = current[side];
+      const nextTabs = group.tabs.map((tab, idx) => (idx === index ? { ...tab, locked: !tab.locked } : tab));
+      return { ...current, [side]: { ...group, tabs: nextTabs } };
+    });
+  };
+
+  const swapPanes = () => {
+    setTabState((current) => ({ left: current.right, right: current.left }));
+  };
+
+  const navigateHistory = (side: Side, targetIndex: number) => {
+    const pane = panesRef.current[side];
+    if (targetIndex < 0 || targetIndex >= pane.history.length) return;
+    setHistoryMenu(null);
+    void loadDirectory(side, pane.history[targetIndex], 'jump').then((ok) => {
+      if (ok) update(side, (current) => ({ ...current, historyIndex: targetIndex }));
+    });
+  };
+
+  const goRoot = (side: Side) => {
+    const pane = panesRef.current[side];
+    if (pane.zipPath) {
+      update(side, (current) => ({ ...current, zipPrefix: '', cursor: 0, anchor: 0, selected: [] }));
+      return;
+    }
+    const root = rootPath(pane.path);
+    if (root && !sameDirectory(root, pane.path)) {
+      void loadDirectory(side, root, 'push');
+    }
+  };
+
+  const openCursorInTargetSide = (targetSide: Side) => {
+    const srcSide = activeRef.current;
+    const srcPane = panesRef.current[srcSide];
+    const names = rowNames(srcPane, showHiddenRef.current);
+    const name = names[srcPane.cursor];
+    if (!srcPane.path) return;
+    if (name && name !== '..') {
+      const entry = entryAt(srcPane, name);
+      if (entry?.directory && !entry.link && !srcPane.zipPath) {
+        void loadDirectory(targetSide, joinPath(srcPane.path, name), 'push');
+        return;
+      }
+      if (!entry?.directory && !srcPane.zipPath && isArchiveName(name)) {
+        void openZip(targetSide, joinPath(srcPane.path, name));
+        return;
+      }
+    }
+    void loadDirectory(targetSide, srcPane.path, 'push');
+  };
+
+  const openProperties = (side: Side, explicitName?: string) => {
+    const pane = panesRef.current[side];
+    const name = explicitName || rowNames(pane, showHiddenRef.current)[pane.cursor];
+    if (!name || name === '..') return;
+    const entry = entryAt(pane, name);
+    if (!entry) return;
+    const targetFull = pane.zipPath ? `${pane.zipPath}/${zipFullName(pane.zipPrefix, name, entry.directory)}` : fullPath(pane, name);
+    setDialog({ kind: 'properties', side, entry, fullPath: targetFull });
+  };
+
+  const runShellCommand = async (cwd: string, command: string) => {
+    if (!controller.driveRunCommand) return;
+    try {
+      const output = await controller.driveRunCommand(cwd, command);
+      setDialog({ kind: 'cmdOutput', cwd, command, output });
+      void loadDirectory(activeRef.current, cwd, 'keep');
+    } catch (error) {
+      showError(error);
+    }
   };
 
   const switchTab = (side: Side, index: number) => {
@@ -1178,7 +1305,82 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
       }
       return;
     }
-    if (event.altKey && event.key === 'ArrowRight') {
+    if (event.altKey && event.key === 'ArrowDown') {
+      event.preventDefault();
+      setHistoryMenu((prev) => (prev === side ? null : side));
+      return;
+    }
+    if (event.altKey && event.key === 'F1') {
+      event.preventDefault();
+      driveSelectRefs.current.left?.focus();
+      return;
+    }
+    if (event.altKey && event.key === 'F2') {
+      event.preventDefault();
+      driveSelectRefs.current.right?.focus();
+      return;
+    }
+    if (event.altKey && event.key === 'F4') {
+      event.preventDefault();
+      onClose();
+      return;
+    }
+    if (event.altKey && event.key === 'Enter') {
+      event.preventDefault();
+      openProperties(side);
+      return;
+    }
+    if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key === 'F1') {
+      event.preventDefault();
+      update(side, (current) => ({ ...current, viewMode: 'thumbnails' }));
+      return;
+    }
+    if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key === 'F1') {
+      event.preventDefault();
+      update(side, (current) => ({ ...current, viewMode: 'brief' }));
+      return;
+    }
+    if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key === 'F2') {
+      event.preventDefault();
+      update(side, (current) => ({ ...current, viewMode: 'full' }));
+      return;
+    }
+    if ((event.ctrlKey || event.metaKey) && event.key === 'F8') {
+      event.preventDefault();
+      setTreeVisible((prev) => !prev);
+      return;
+    }
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'q') {
+      event.preventDefault();
+      setQuickView((prev) => !prev);
+      return;
+    }
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'u') {
+      event.preventDefault();
+      swapPanes();
+      return;
+    }
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key === 'ArrowLeft') {
+      event.preventDefault();
+      openCursorInTargetSide('left');
+      return;
+    }
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key === 'ArrowRight') {
+      event.preventDefault();
+      openCursorInTargetSide('right');
+      return;
+    }
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key === '\\') {
+      event.preventDefault();
+      goRoot(side);
+      return;
+    }
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key === 'PageUp') {
+      event.preventDefault();
+      goUp(side);
+      return;
+    }
+        if (event.altKey && event.key === 'ArrowRight') {
       event.preventDefault();
       const next = pane.historyIndex + 1;
       if (next < pane.history.length) {
@@ -1466,6 +1668,60 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
         >
           {t('drive.sync')}
         </button>
+        <button
+          type="button"
+          data-testid="drive-swap-btn"
+          title="Ctrl+U"
+          onClick={swapPanes}
+          style={quietButton}
+        >
+          ⇄
+        </button>
+        <button
+          type="button"
+          data-testid="drive-view-brief"
+          title="Ctrl+F1"
+          onClick={() => update(activeSide, (cur) => ({ ...cur, viewMode: 'brief' }))}
+          style={{ ...quietButton, background: panes[activeSide].viewMode === 'brief' ? 'var(--folio-accent)' : quietButton.background, color: panes[activeSide].viewMode === 'brief' ? 'var(--folio-accent-contrast, white)' : quietButton.color }}
+        >
+          {t('drive.viewBrief')}
+        </button>
+        <button
+          type="button"
+          data-testid="drive-view-full"
+          title="Ctrl+F2"
+          onClick={() => update(activeSide, (cur) => ({ ...cur, viewMode: 'full' }))}
+          style={{ ...quietButton, background: panes[activeSide].viewMode === 'full' ? 'var(--folio-accent)' : quietButton.background, color: panes[activeSide].viewMode === 'full' ? 'var(--folio-accent-contrast, white)' : quietButton.color }}
+        >
+          {t('drive.viewFull')}
+        </button>
+        <button
+          type="button"
+          data-testid="drive-view-thumbs"
+          title="Ctrl+Shift+F1"
+          onClick={() => update(activeSide, (cur) => ({ ...cur, viewMode: 'thumbnails' }))}
+          style={{ ...quietButton, background: panes[activeSide].viewMode === 'thumbnails' ? 'var(--folio-accent)' : quietButton.background, color: panes[activeSide].viewMode === 'thumbnails' ? 'var(--folio-accent-contrast, white)' : quietButton.color }}
+        >
+          {t('drive.viewThumbnails')}
+        </button>
+        <button
+          type="button"
+          data-testid="drive-tree-toggle"
+          title="Ctrl+F8"
+          onClick={() => setTreeVisible((prev) => !prev)}
+          style={{ ...quietButton, background: treeVisible ? 'var(--folio-accent)' : quietButton.background, color: treeVisible ? 'var(--folio-accent-contrast, white)' : quietButton.color }}
+        >
+          {t('drive.treeView')}
+        </button>
+        <button
+          type="button"
+          data-testid="drive-quickview-toggle"
+          title="Ctrl+Q"
+          onClick={() => setQuickView((prev) => !prev)}
+          style={{ ...quietButton, background: quickView ? 'var(--folio-accent)' : quietButton.background, color: quickView ? 'var(--folio-accent-contrast, white)' : quietButton.color }}
+        >
+          {t('drive.quickView')}
+        </button>
         {job && !job.finished && (
           <span style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center', fontSize: 12 }}>
             <span>{job.currentName}</span>
@@ -1473,8 +1729,34 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
           </span>
         )}
       </header>
+      <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>
+        {treeVisible && (
+          <TreePanel
+            controller={controller}
+            currentPath={panes[activeSide].path}
+            onSelectPath={(path) => void loadDirectory(activeSide, path, 'push')}
+            onClose={() => setTreeVisible(false)}
+          />
+        )}
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', flex: 1, minHeight: 0 }}>
-        {(['left', 'right'] as Side[]).map((side) => (
+        {(['left', 'right'] as Side[]).map((side) => {
+          if (quickView && side !== activeSide) {
+            const srcPane = panes[activeSide];
+            const srcName = rowNames(srcPane, showHidden)[srcPane.cursor];
+            const srcEntry = srcName ? entryAt(srcPane, srcName) ?? null : null;
+            return (
+              <QuickViewPanel
+                key={side}
+                controller={controller}
+                path={srcPane.path}
+                entry={srcEntry}
+                zipPath={srcPane.zipPath}
+                zipPrefix={srcPane.zipPrefix}
+                onClose={() => setQuickView(false)}
+              />
+            );
+          }
+          return (
           <PaneView
             key={side}
             side={side}
@@ -1484,6 +1766,16 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
             onAddTab={() => addTab(side)}
             onCloseTab={(idx) => closeTab(side, idx)}
             onSwitchTab={(idx) => switchTab(side, idx)}
+            onToggleLockTab={(idx) => toggleLockTab(side, idx)}
+            onBack={() => navigateHistory(side, panes[side].historyIndex - 1)}
+            onForward={() => navigateHistory(side, panes[side].historyIndex + 1)}
+            onRoot={() => goRoot(side)}
+            onUp={() => goUp(side)}
+            historyOpen={historyMenu === side}
+            onToggleHistory={() => setHistoryMenu((prev) => (prev === side ? null : side))}
+            onJumpHistory={(idx) => navigateHistory(side, idx)}
+            driveSelectRef={(el) => { driveSelectRefs.current[side] = el; }}
+            controller={controller}
             active={activeSide === side}
             volumes={volumes}
             desktop={controller.isDesktop}
@@ -1541,15 +1833,47 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
               setContextMenu({ side, name, x, y });
             }}
           />
-        ))}
+          );
+        })}
       </div>
-      <footer style={{ display: 'flex', gap: 6, padding: 8, borderTop: '1px solid var(--folio-border)', background: 'var(--folio-ribbon-bg)' }}>
+      </div>
+      {controller.isDesktop && (
+        <form
+          data-testid="drive-cmdline-form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const cmd = cmdInput.trim();
+            const cwd = panes[activeSide].path;
+            if (!cmd || !cwd) return;
+            setDialog({ kind: 'cmdConfirm', cwd, command: cmd });
+          }}
+          style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '4px 8px', borderTop: '1px solid var(--folio-border-light)', background: 'var(--folio-bg)' }}
+        >
+          <span
+            title={panes[activeSide].path}
+            style={{ fontSize: 11, fontFamily: 'monospace', color: 'var(--folio-ink-muted)', maxWidth: 260, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+          >
+            {panes[activeSide].path || '.'}&gt;
+          </span>
+          <input
+            data-testid="drive-cmdline-input"
+            aria-label={t('drive.commandLine')}
+            placeholder={t('drive.commandLinePlaceholder')}
+            value={cmdInput}
+            onChange={(event) => setCmdInput(event.target.value)}
+            style={{ ...fieldStyle, flex: 1, fontFamily: 'monospace', fontSize: 12 }}
+          />
+          <button type="submit" data-testid="drive-cmdline-run" style={quietButton}>{t('drive.run')}</button>
+        </form>
+      )}
+      <footer style={{ display: 'flex', gap: 6, padding: 8, flexWrap: 'wrap', borderTop: '1px solid var(--folio-border)', background: 'var(--folio-ribbon-bg)' }}>
         <KeyButton testId="drive-key-f3" label="F3" title={t('drive.view')} onClick={() => void preview(activeSide)} />
         <KeyButton testId="drive-key-f4" label="F4" title={t('drive.edit')} onClick={() => void activate(activeSide, rowNames(panes[activeSide], showHidden)[panes[activeSide].cursor] || '')} />
         <KeyButton testId="drive-key-f5" label="F5" title={t('drive.copy')} onClick={() => void transfer('copy')} />
         <KeyButton testId="drive-key-f6" label="F6" title={t('drive.move')} onClick={() => void transfer('move')} />
         <KeyButton testId="drive-key-f7" label="F7" title={t('drive.newFolder')} onClick={() => setDialog({ kind: 'name', mode: 'mkdir', value: '' })} />
         <KeyButton testId="drive-key-f8" label="F8" title={t('drive.delete')} onClick={() => setDialog({ kind: 'delete', permanent: !controller.isDesktop })} />
+        <KeyButton testId="drive-key-exit" label="Alt+F4" title={t('drive.exit')} onClick={onClose} />
         <KeyButton testId="drive-extract" label={t('drive.extract')} title={t('drive.extract')} onClick={() => void extractSelected()} />
         <KeyButton testId="drive-pack" label={t('drive.saveArchive')} title={t('drive.saveArchive')} onClick={openPack} />
         <KeyButton testId="drive-batch-rename" label={t('drive.batchRename')} title={t('drive.batchRename')} onClick={openBatchRename} />
@@ -1949,6 +2273,49 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
           />
         </Modal>
       )}
+      {dialog?.kind === 'properties' && (
+        <PropertiesDialog
+          entry={dialog.entry}
+          fullPath={dialog.fullPath}
+          onClose={() => setDialog(null)}
+          onChecksum={!dialog.entry.directory ? () => {
+            setDialog(null);
+            void showChecksum();
+          } : undefined}
+        />
+      )}
+      {dialog?.kind === 'cmdConfirm' && (
+        <Modal title={t('drive.commandConfirmTitle')} testId="drive-cmd-confirm">
+          <p style={copyStyle}>{t('drive.commandConfirmBody')}</p>
+          <div style={{ fontSize: 12, fontFamily: 'monospace', background: 'var(--folio-bg)', border: '1px solid var(--folio-border)', borderRadius: 4, padding: 8, marginBottom: 12, wordBreak: 'break-all' }}>
+            <div><strong>{t('drive.path')}:</strong> {dialog.cwd}</div>
+            <div><strong>{t('drive.commandLine')}:</strong> {dialog.command}</div>
+          </div>
+          <DialogButtons
+            confirm={t('drive.run')}
+            onCancel={() => setDialog(null)}
+            onConfirm={() => {
+              const { cwd, command } = dialog;
+              setDialog(null);
+              setCmdInput('');
+              void runShellCommand(cwd, command);
+            }}
+          />
+        </Modal>
+      )}
+      {dialog?.kind === 'cmdOutput' && (
+        <Modal title={`${t('drive.commandOutputTitle')} (${dialog.output.exitCode ?? '—'})`} testId="drive-cmd-output">
+          <div style={{ fontSize: 11, fontFamily: 'monospace', color: 'var(--folio-ink-muted)', marginBottom: 6 }}>
+            {dialog.cwd}&gt; {dialog.command}
+          </div>
+          <pre style={{ maxHeight: 260, overflow: 'auto', fontSize: 11, fontFamily: 'monospace', background: 'var(--folio-bg)', border: '1px solid var(--folio-border)', borderRadius: 4, padding: 8, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
+            {dialog.output.stdout || dialog.output.stderr || t('drive.commandNoOutput')}
+            {dialog.output.stdout && dialog.output.stderr ? `\n--- stderr ---\n${dialog.output.stderr}` : ''}
+            {dialog.output.truncated ? '\n[output truncated]' : ''}
+          </pre>
+          <DialogButtons confirm={t('drive.close')} onCancel={() => setDialog(null)} onConfirm={() => setDialog(null)} />
+        </Modal>
+      )}
       {contextMenu && (
         <div
           role="menu"
@@ -1988,6 +2355,7 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
               run: () => setDialog({ kind: 'delete', permanent: !controller.isDesktop }),
             },
             { id: 'pack', label: t('drive.saveArchive'), run: () => openPack() },
+            { id: 'properties', label: `Alt+Enter · ${t('drive.propertiesTitle')}`, run: () => openProperties(contextMenu.side, contextMenu.name) },
             { id: 'checksum', label: t('drive.propertiesChecksum'), run: () => void showChecksum() },
           ].map((item) => (
             <button
@@ -2018,6 +2386,16 @@ function PaneView({
   onAddTab,
   onCloseTab,
   onSwitchTab,
+  onToggleLockTab,
+  onBack,
+  onForward,
+  onRoot,
+  onUp,
+  historyOpen,
+  onToggleHistory,
+  onJumpHistory,
+  driveSelectRef,
+  controller,
   active,
   volumes,
   desktop,
@@ -2047,6 +2425,16 @@ function PaneView({
   onAddTab: () => void;
   onCloseTab: (index: number) => void;
   onSwitchTab: (index: number) => void;
+  onToggleLockTab: (index: number) => void;
+  onBack: () => void;
+  onForward: () => void;
+  onRoot: () => void;
+  onUp: () => void;
+  historyOpen: boolean;
+  onToggleHistory: () => void;
+  onJumpHistory: (index: number) => void;
+  driveSelectRef: (el: HTMLSelectElement | null) => void;
+  controller: PlatformAdapter;
   active: boolean;
   volumes: DriveVolume[] | null;
   desktop: boolean;
@@ -2109,6 +2497,34 @@ function PaneView({
   const start = Math.max(0, Math.floor(scroll / rowHeight) - 4);
   const end = Math.min(names.length, start + Math.ceil(height / rowHeight) + 8);
   const selectedBytes = pane.selected.reduce((sum, name) => sum + (byName.get(name)?.size || 0), 0);
+  const totalBytes = entries.reduce((sum, entry) => sum + (entry.size || 0), 0);
+  const [thumbs, setThumbs] = useState<Record<string, string>>({});
+  useEffect(() => {
+    if (pane.viewMode !== 'thumbnails' || !pane.path || pane.zipPath) return undefined;
+    let alive = true;
+    const urls: string[] = [];
+    const imageEntries = entries.filter((e) => !e.directory && isImageName(e.name)).slice(0, 30);
+    void (async () => {
+      for (const img of imageEntries) {
+        if (!alive) break;
+        try {
+          const bytes = await controller.driveRead(joinPath(pane.path, img.name), 512 * 1024);
+          if (!alive) break;
+          const copy = new Uint8Array(bytes.byteLength);
+          copy.set(bytes);
+          const url = URL.createObjectURL(new Blob([copy]));
+          urls.push(url);
+          setThumbs((prev) => ({ ...prev, [`${pane.path}::${img.name}`]: url }));
+        } catch {
+          // ignore unreadable thumbnails
+        }
+      }
+    })();
+    return () => {
+      alive = false;
+      for (const u of urls) URL.revokeObjectURL(u);
+    };
+  }, [pane.viewMode, pane.path, pane.zipPath, entries.length]);
   const volume = volumes?.find((item) => pane.path.toLowerCase().startsWith(item.path.toLowerCase()));
   return (
     <section
@@ -2153,13 +2569,22 @@ function PaneView({
             >
               <button
                 type="button"
+                data-testid={`drive-tab-lock-${side}-${idx}`}
+                title={tab.locked ? t('drive.unlockTab') : t('drive.lockTab')}
+                onClick={() => onToggleLockTab(idx)}
+                style={{ background: 'transparent', border: 'none', padding: 0, color: tab.locked ? 'var(--folio-accent)' : 'var(--folio-ink-muted)', cursor: 'pointer', fontSize: 10 }}
+              >
+                {tab.locked ? '🔒' : '🔓'}
+              </button>
+              <button
+                type="button"
                 data-testid={`drive-tab-${side}-${idx}`}
                 onClick={() => onSwitchTab(idx)}
                 style={{ background: 'transparent', border: 'none', padding: 0, color: 'inherit', font: 'inherit', cursor: 'pointer', maxWidth: 120, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
               >
                 {label}
               </button>
-              {tabs.length > 1 && (
+              {tabs.length > 1 && !tab.locked && (
                 <button
                   type="button"
                   data-testid={`drive-tab-close-${side}-${idx}`}
@@ -2183,11 +2608,127 @@ function PaneView({
           +
         </button>
       </div>
-      <div style={{ display: 'flex', gap: 4, padding: 6, flexWrap: 'wrap' }}>
-        {desktop && volumes?.map((item) => (
-          <button key={item.path} type="button" title={item.label} onClick={() => onVolume(item.path)} style={quietButton}>{item.path.slice(0, 2)}</button>
-        ))}
+      <div style={{ display: 'flex', gap: 4, padding: 6, flexWrap: 'wrap', alignItems: 'center', position: 'relative' }}>
+        <button
+          type="button"
+          data-testid={`drive-back-${side}`}
+          title={`${t('drive.back')} (Alt+←)`}
+          disabled={pane.historyIndex <= 0}
+          onClick={onBack}
+          onContextMenu={(e) => { e.preventDefault(); onToggleHistory(); }}
+          style={{ ...quietButton, opacity: pane.historyIndex <= 0 ? 0.45 : 1, padding: '3px 7px' }}
+        >
+          ←
+        </button>
+        <button
+          type="button"
+          data-testid={`drive-forward-${side}`}
+          title={`${t('drive.forward')} (Alt+→)`}
+          disabled={pane.historyIndex < 0 || pane.historyIndex >= pane.history.length - 1}
+          onClick={onForward}
+          onContextMenu={(e) => { e.preventDefault(); onToggleHistory(); }}
+          style={{ ...quietButton, opacity: pane.historyIndex < 0 || pane.historyIndex >= pane.history.length - 1 ? 0.45 : 1, padding: '3px 7px' }}
+        >
+          →
+        </button>
+        <button
+          type="button"
+          data-testid={`drive-history-${side}`}
+          title={`${t('drive.history')} (Alt+↓)`}
+          disabled={pane.history.length === 0}
+          onClick={onToggleHistory}
+          style={{ ...quietButton, opacity: pane.history.length === 0 ? 0.45 : 1, padding: '3px 6px' }}
+        >
+          ▾
+        </button>
+        <button
+          type="button"
+          data-testid={`drive-root-${side}`}
+          title={`${t('drive.root')} (Ctrl+\\)`}
+          disabled={!pane.path}
+          onClick={onRoot}
+          style={{ ...quietButton, opacity: !pane.path ? 0.45 : 1, padding: '3px 7px', fontFamily: 'monospace' }}
+        >
+          \
+        </button>
+        <button
+          type="button"
+          data-testid={`drive-up-${side}`}
+          title={`${t('drive.parent')} (Ctrl+PgUp)`}
+          disabled={!pane.zipPath && !parentPath(pane.path)}
+          onClick={onUp}
+          style={{ ...quietButton, opacity: !pane.zipPath && !parentPath(pane.path) ? 0.45 : 1, padding: '3px 7px', fontFamily: 'monospace' }}
+        >
+          ..
+        </button>
+        {desktop && volumes && volumes.length > 0 && (
+          <select
+            ref={driveSelectRef}
+            data-testid={`drive-volume-select-${side}`}
+            aria-label={t('drive.driveSelect')}
+            value={volume?.path || ''}
+            onChange={(event) => {
+              if (event.target.value) onVolume(event.target.value);
+            }}
+            style={{ ...fieldStyle, maxWidth: 210, fontSize: 11, padding: '3px 6px' }}
+          >
+            <option value="">{t('drive.driveSelect')}</option>
+            {volumes.map((item) => (
+              <option key={item.path} value={item.path}>
+                {formatVolumeOption(item.path, item.label, item.freeBytes, item.freeBytes != null ? t('drive.free', { bytes: formatBytes(item.freeBytes) }) : '')}
+              </option>
+            ))}
+          </select>
+        )}
         <button type="button" onClick={onChoose} style={quietButton}>{t('drive.chooseFolder')}</button>
+        {historyOpen && (
+          <div
+            data-testid={`drive-history-menu-${side}`}
+            style={{
+              position: 'absolute',
+              top: '100%',
+              left: 6,
+              zIndex: 60,
+              minWidth: 240,
+              maxWidth: 380,
+              maxHeight: 220,
+              overflow: 'auto',
+              background: 'var(--folio-panel, var(--folio-bg))',
+              border: '1px solid var(--folio-border)',
+              borderRadius: 6,
+              boxShadow: '0 6px 18px rgba(0,0,0,0.18)',
+              padding: 4,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 2,
+            }}
+          >
+            {pane.history.length === 0 ? (
+              <div style={{ padding: '4px 8px', fontSize: 11, color: 'var(--folio-ink-muted)' }}>{t('drive.historyEmpty')}</div>
+            ) : (
+              pane.history.map((histPath, idx) => (
+                <button
+                  key={`${idx}-${histPath}`}
+                  type="button"
+                  data-testid={`drive-history-item-${side}-${idx}`}
+                  onClick={() => onJumpHistory(idx)}
+                  style={{
+                    ...quietButton,
+                    border: 'none',
+                    textAlign: 'left',
+                    fontWeight: idx === pane.historyIndex ? 700 : 400,
+                    background: idx === pane.historyIndex ? 'color-mix(in srgb, var(--folio-accent) 16%, transparent)' : 'transparent',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  {histPath}
+                </button>
+              ))
+            )}
+          </div>
+        )}
       </div>
       <form
         onSubmit={(event) => {
@@ -2227,13 +2768,122 @@ function PaneView({
           </button>
         )}
       </div>
-      <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 0.4fr 0.6fr 1fr', gap: 4, padding: '0 8px 4px', fontSize: 11, color: 'var(--folio-ink-muted)' }}>
-        <button type="button" onClick={() => onSort('name')} style={headerButton}>{t('drive.name')}</button>
-        <button type="button" onClick={() => onSort('ext')} style={headerButton}>{t('drive.ext')}</button>
-        <button type="button" onClick={() => onSort('size')} style={headerButton}>{t('drive.size')}</button>
-        <button type="button" onClick={() => onSort('date')} style={headerButton}>{t('drive.date')}</button>
-      </div>
-      <div ref={scroller} data-testid={`drive-scroller-${side}`} onScroll={(event) => setScroll(event.currentTarget.scrollTop)} style={{ flex: 1, overflow: 'auto', minHeight: 0 }}>
+      {pane.viewMode === 'full' && (
+        <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 0.4fr 0.6fr 1fr', gap: 4, padding: '0 8px 4px', fontSize: 11, color: 'var(--folio-ink-muted)' }}>
+          <button type="button" onClick={() => onSort('name')} style={headerButton}>{t('drive.name')}</button>
+          <button type="button" onClick={() => onSort('ext')} style={headerButton}>{t('drive.ext')}</button>
+          <button type="button" onClick={() => onSort('size')} style={headerButton}>{t('drive.size')}</button>
+          <button type="button" onClick={() => onSort('date')} style={headerButton}>{t('drive.date')}</button>
+        </div>
+      )}
+      <div ref={scroller} data-testid={`drive-scroller-${side}`} data-view-mode={pane.viewMode} onScroll={(event) => setScroll(event.currentTarget.scrollTop)} style={{ flex: 1, overflow: 'auto', minHeight: 0 }}>
+        {pane.viewMode === 'brief' ? (
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: 2, padding: 4 }}>
+            {names.map((name, index) => {
+              const entry = byName.get(name);
+              const isMarked = pane.selected.includes(name);
+              const isCursor = pane.cursor === index;
+              const rowBg = isMarked && isCursor
+                ? 'var(--folio-accent)'
+                : isMarked
+                  ? 'color-mix(in srgb, var(--folio-accent) 22%, transparent)'
+                  : isCursor && active
+                    ? 'var(--folio-hover, rgba(128, 128, 128, 0.16))'
+                    : 'transparent';
+              const rowColor = isMarked && isCursor
+                ? 'var(--folio-accent-contrast, white)'
+                : isMarked
+                  ? 'var(--folio-accent)'
+                  : 'var(--folio-ink)';
+              return (
+                <button
+                  key={name}
+                  type="button"
+                  data-testid={`drive-row-${side}-${name}`}
+                  data-cursor={isCursor ? 'true' : undefined}
+                  data-marked={isMarked ? 'true' : undefined}
+                  onClick={(event) => onRow(index, event.shiftKey ? 'range' : event.ctrlKey || event.metaKey ? 'toggle' : 'replace')}
+                  onDoubleClick={() => onOpen(name)}
+                  onContextMenu={(event) => {
+                    if (name === '..') return;
+                    event.preventDefault();
+                    onRowContextMenu(index, name, event.clientX, event.clientY);
+                  }}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    height: 26,
+                    padding: '0 6px',
+                    border: 'none',
+                    borderRadius: 3,
+                    outline: isCursor && active ? '1px solid var(--folio-accent)' : 'none',
+                    background: rowBg,
+                    color: rowColor,
+                    fontWeight: isMarked ? 600 : 400,
+                    fontSize: 12,
+                    cursor: 'pointer',
+                    textAlign: 'left',
+                    overflow: 'hidden',
+                  }}
+                >
+                  <FileTypeIcon name={name} directory={Boolean(entry?.directory)} size={14} />
+                  <span style={{ display: 'flex', alignItems: 'center', gap: 6, overflow: 'hidden' }}><FileTypeIcon name={name} directory={Boolean(entry?.directory)} size={14} /><span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{name === '..' ? t('drive.parent') : name}</span></span>
+                </button>
+              );
+            })}
+          </div>
+        ) : pane.viewMode === 'thumbnails' ? (
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(108px, 1fr))', gap: 8, padding: 8 }}>
+            {names.map((name, index) => {
+              const entry = byName.get(name);
+              const isMarked = pane.selected.includes(name);
+              const isCursor = pane.cursor === index;
+              const thumbUrl = thumbs[`${pane.path}::${name}`];
+              return (
+                <button
+                  key={name}
+                  type="button"
+                  data-testid={`drive-row-${side}-${name}`}
+                  data-cursor={isCursor ? 'true' : undefined}
+                  data-marked={isMarked ? 'true' : undefined}
+                  onClick={(event) => onRow(index, event.shiftKey ? 'range' : event.ctrlKey || event.metaKey ? 'toggle' : 'replace')}
+                  onDoubleClick={() => onOpen(name)}
+                  onContextMenu={(event) => {
+                    if (name === '..') return;
+                    event.preventDefault();
+                    onRowContextMenu(index, name, event.clientX, event.clientY);
+                  }}
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 6,
+                    padding: 8,
+                    height: 100,
+                    borderRadius: 6,
+                    border: isCursor && active ? '1px solid var(--folio-accent)' : '1px solid var(--folio-border-light)',
+                    background: isMarked ? 'color-mix(in srgb, var(--folio-accent) 22%, transparent)' : 'var(--folio-panel, var(--folio-bg))',
+                    color: 'var(--folio-ink)',
+                    fontSize: 11,
+                    cursor: 'pointer',
+                    overflow: 'hidden',
+                  }}
+                >
+                  {thumbUrl ? (
+                    <img src={thumbUrl} alt={name} style={{ width: 64, height: 52, objectFit: 'cover', borderRadius: 4 }} />
+                  ) : (
+                    <FileTypeIcon name={name} directory={Boolean(entry?.directory)} size={28} />
+                  )}
+                  <span style={{ maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {name === '..' ? t('drive.parent') : name}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        ) : (
         <div style={{ height: names.length * rowHeight, position: 'relative' }}>
           {names.slice(start, end).map((name, offset) => {
             const index = start + offset;
@@ -2313,10 +2963,10 @@ function PaneView({
             );
           })}
         </div>
+        )}
       </div>
-      <div style={{ padding: '4px 8px', fontSize: 11, color: 'var(--folio-ink-muted)', borderTop: '1px solid var(--folio-border-light)' }}>
-        {t('drive.items', { count: entries.length })}
-        {pane.selected.length ? ` · ${t('drive.selected', { count: pane.selected.length, bytes: formatBytes(selectedBytes) })}` : ''}
+      <div data-testid={`drive-status-${side}`} style={{ padding: '4px 8px', fontSize: 11, color: 'var(--folio-ink-muted)', borderTop: '1px solid var(--folio-border-light)' }}>
+        {t('drive.statusSelected', { selected: pane.selected.length, total: entries.length, bytes: formatBytes(pane.selected.length ? selectedBytes : totalBytes) })}
         {volume?.freeBytes != null ? ` · ${t('drive.free', { bytes: formatBytes(volume.freeBytes) })}` : ''}
       </div>
     </section>

@@ -1762,6 +1762,62 @@ pub fn folio_drive_batch_rename(items: Vec<(String, String)>, state: State<AppSt
     batch_rename_paths(&roots_of(&state), &items)
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DriveCommandOutput {
+    pub exit_code: Option<i32>,
+    pub stdout: String,
+    pub stderr: String,
+    pub truncated: bool,
+}
+
+const MAX_COMMAND_OUTPUT: usize = 64 * 1024;
+
+fn truncate_utf8_bytes(bytes: &[u8]) -> (String, bool) {
+    if bytes.len() <= MAX_COMMAND_OUTPUT {
+        (String::from_utf8_lossy(bytes).into_owned(), false)
+    } else {
+        (String::from_utf8_lossy(&bytes[..MAX_COMMAND_OUTPUT]).into_owned(), true)
+    }
+}
+
+#[tauri::command]
+pub fn folio_drive_run_command(
+    cwd: String,
+    command: String,
+    state: State<AppState>,
+) -> Result<DriveCommandOutput, String> {
+    let trimmed = command.trim();
+    if trimmed.is_empty() {
+        return Err("Enter a command to run.".into());
+    }
+    let dir = resolve_granted(&roots_of(&state), Path::new(&cwd))?;
+    if !dir.is_dir() {
+        return Err("Choose an existing folder.".into());
+    }
+    #[cfg(windows)]
+    let output = std::process::Command::new("cmd")
+        .args(["/C", trimmed])
+        .current_dir(&dir)
+        .output()
+        .map_err(|err| format!("Failed to run command: {err}"))?;
+    #[cfg(not(windows))]
+    let output = std::process::Command::new("sh")
+        .args(["-c", trimmed])
+        .current_dir(&dir)
+        .output()
+        .map_err(|err| format!("Failed to run command: {err}"))?;
+
+    let (stdout, out_trunc) = truncate_utf8_bytes(&output.stdout);
+    let (stderr, err_trunc) = truncate_utf8_bytes(&output.stderr);
+    Ok(DriveCommandOutput {
+        exit_code: output.status.code(),
+        stdout,
+        stderr,
+        truncated: out_trunc || err_trunc,
+    })
+}
+
 #[tauri::command]
 pub fn folio_drive_content_search(root: String, query: String, state: State<AppState>) -> Result<Vec<ContentSearchMatch>, String> {
     let _guard = begin_job(&state)?;

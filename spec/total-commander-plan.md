@@ -123,3 +123,19 @@ Target branch: `feat/total-commander-lite` → PR into `likeTotalCommander`.
 - **Goal**: Keep `spec/file-drive.md` and `README.md` accurate and complete.
 - **Files**: `spec/file-drive.md`, `README.md`, `spec/total-commander-plan.md`.
 - **Acceptance**: Outdated statements corrected (e.g. archive passwords in browser vs desktop), all new features documented, full keyboard shortcut table included.
+
+---
+
+## Stage 1: Navigation & UI Parity (`feat/tc-stage-1-navigation`)
+- **Status**: Done
+- **Goal**: Match Total Commander navigation chrome, view modes, tab locking/persistence, file-type icons, properties dialog, and bottom command line.
+- **UX / Keys**:
+  - Per-pane Back (`←`), Forward (`→`), History dropdown (`▾` / right-click / `Alt+Down`), Root (`\`, `Ctrl+\`), and Parent (`..`, `Ctrl+PgUp`) controls.
+  - Drive selector dropdown per pane showing path, label, and free space (`Alt+F1` left, `Alt+F2` right).
+  - Bottom function-key bar (`F3 View`, `F4 Edit`, `F5 Copy`, `F6 Move`, `F7 MkDir`, `F8 Delete`, `Alt+F4 Exit`).
+  - Desktop-only command line at bottom executing in active pane's cwd after confirmation modal (`folio_drive_run_command`, checks session grant).
+  - View modes: Brief (`Ctrl+F1`), Full (`Ctrl+F2`), Thumbnails (`Ctrl+Shift+F1`), Tree panel (`Ctrl+F8`), Quick View (`Ctrl+Q`).
+  - `Ctrl+U` swap panes, `Ctrl+Left`/`Ctrl+Right` open folder under cursor in left/right pane, `Alt+Enter` properties dialog.
+  - File-type icons, `Selected X of Y, size` status bar, persisted tabs/paths/view mode across restarts, and lockable tabs.
+- **Files**: `src/drive/model.ts`, `src/drive/persistence.ts`, `src/drive/FileTypeIcon.tsx`, `src/drive/QuickViewPanel.tsx`, `src/drive/TreePanel.tsx`, `src/drive/PropertiesDialog.tsx`, `src/drive/DriveView.tsx`, `src/platform/{types,desktop,browser}.ts`, `src-tauri/src/{drive,lib}.rs`, `src/i18n/locales/{en,uk}.json`, `tests/drive_{model,view}.test.*`.
+- **Acceptance**: Typecheck, lint, vitest, Vite build, and Rust `cargo check` (Linux + Windows GNU) + `cargo test` all pass.

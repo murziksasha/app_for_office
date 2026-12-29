@@ -200,3 +200,13 @@ Those features need network access, process execution, or a plugin host. Folio s
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / Previous tab in active pane |
 | `Ctrl+D` | Favorite folders (Directory Hotlist) |
 | `Escape` | Close dialog, viewer, context menu, or clear filter |
+| `Alt+Down` | Open pane folder history dropdown |
+| `Alt+F1` / `Alt+F2` | Focus drive selector for left / right pane |
+| `Alt+F4` | Close File drive |
+| `Alt+Enter` | Open Properties dialog for item under cursor |
+| `Ctrl+F1` / `Ctrl+F2` / `Ctrl+Shift+F1` | View mode: Brief / Full / Thumbnails |
+| `Ctrl+F8` | Toggle directory Tree panel |
+| `Ctrl+Q` | Toggle Quick View panel in opposite pane |
+| `Ctrl+U` | Swap left and right panes |
+| `Ctrl+Left` / `Ctrl+Right` | Open folder under cursor in left / right pane |
+| `Ctrl+\\` / `Ctrl+PageUp` | Navigate to root / parent folder |
