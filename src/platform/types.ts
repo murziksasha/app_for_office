@@ -222,6 +222,8 @@ export interface PlatformAdapter {
   driveCopyDropped?(paths: string[], destDir: string, collision: DriveCollision): Promise<number>;
   driveStartDragOut?(paths: string[]): Promise<string>;
   onDriveExternalDrop?(handler: (paths: string[]) => void): () => void;
+  driveSettingsRead?(): Promise<string | null>;
+  driveSettingsWrite?(json: string): Promise<void>;
   listenDriveProgress(onProgress: (progress: DriveProgress) => void): Promise<() => void>;
 }
 

@@ -226,7 +226,8 @@ Target branch: `feat/total-commander-lite` → PR into `likeTotalCommander`.
 | 6. Settings | `feat/tc-stage-6-settings` | #19 | Done |
 | 7. Windows integration | `feat/tc-stage-7-windows-integration` | #20 | Done |
 | 8. TC small features | `feat/tc-stage-8-tc-small-features` | #21 | Done |
-| 9. User buttons, Start menu & custom columns | `feat/tc-stage-9-user-buttons-columns` | stacked on #21 | Done |
+| 9. User buttons, Start menu & custom columns | `feat/tc-stage-9-user-buttons-columns` | #22 | Done |
+| 10. Debts (drag-resize, disk settings, remote queue, remote sync) | `feat/tc-stage-10-debts` | stacked on #22 | Done |
 
 ---
 
@@ -265,3 +266,14 @@ Target branch: `feat/total-commander-lite` → PR into `likeTotalCommander`.
   - Custom column sets per pane: built-in presets (`Standard`, `Attributes`, `Photos`, `Audio`, `Executables`) plus user-defined sets choosing from `name`, `ext`, `size`, `date`, `attributes`, `dimensions`, `exifDate`, `exifCamera`, `audioTitle`, `audioArtist`, `audioDuration`, `fileVersion`. Extended fields load lazily in the background (reading up to 64 KB per file).
   - All user buttons, Start menu items, and custom column sets persist in `DriveSettings` and round-trip through JSON import/export.
 - **Files**: `src/drive/{metadata.ts,userCommands.ts,settings.ts,SettingsDialog.tsx,DriveView.tsx}`, `src/i18n/locales/{en,uk}.json`, `tests/drive_stage9_user_buttons_columns.test.tsx`, `spec/{total-commander-plan,file-drive}.md`.
+
+---
+
+## Stage 10 — Debts (`feat/tc-stage-10-debts`)
+
+- **Scope**:
+  - **Drag-to-resize column headers**: vertical resize handles between standard column headers adjust widths live and persist them to settings.
+  - **Desktop disk settings storage**: `folio_drive_settings_read` / `folio_drive_settings_write` store `drive_settings.json` atomically in `folio_data_dir` (respecting portable mode), automatically migrating existing `localStorage` settings on first run while keeping `localStorage` for the browser build.
+  - **FTP/SFTP background queue**: remote downloads/uploads run through the background queue with per-file progress (`done/total`), pause/resume, cancel, and retry-with-resume (`resume: true`).
+  - **Local ↔ Remote directory sync**: `applySync` reuses the existing Sync dialog to upload local→remote (`driveRemoteUpload`) and download remote→local (`driveRemoteDownload`).
+- **Files**: `src-tauri/src/lib.rs`, `src/platform/{types.ts,desktop.ts}`, `src/drive/DriveView.tsx`, `tests/drive_stage10_debts.test.tsx`, `spec/total-commander-plan.md`.
