@@ -1273,4 +1273,158 @@ describe('File drive', () => {
     expect(writeBytes.mock.calls[0][0]).toBe('C:\\docs\\notes.txt');
     expect(new TextDecoder().decode(writeBytes.mock.calls[0][1])).toBe('Updated text');
   });
+
+  it('supports Stage 6 settings: theme, button bar customization, and JSON import/export', () => {
+    const adapter = { ...controller(vi.fn()), isDesktop: true } as unknown as PlatformAdapter;
+    act(() => {
+      root.render(
+        <DriveView
+          controller={adapter}
+          keysEnabled
+          onOpenFile={() => {}}
+          onClose={() => {}}
+          initial={{ leftPath: 'C:\\left', rightPath: 'C:\\right', left: [], right: [] }}
+        />,
+      );
+    });
+
+    const settingsBtn = container.querySelector('[data-testid="drive-settings-btn"]') as HTMLButtonElement;
+    act(() => settingsBtn.click());
+    expect(container.querySelector('[data-testid="drive-settings-dialog"]')).not.toBeNull();
+
+    // Switch theme to classic-blue
+    const themeSelect = container.querySelector('[data-testid="drive-settings-theme"]') as HTMLSelectElement;
+    act(() => {
+      themeSelect.value = 'classic-blue';
+      themeSelect.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+
+    // Save settings and verify theme applied on root container
+    const saveBtn = container.querySelector('[data-testid="drive-settings-save"]') as HTMLButtonElement;
+    act(() => saveBtn.click());
+    expect(container.querySelector('[data-testid="drive-view"]')?.getAttribute('data-theme')).toBe('classic-blue');
+  });
+
+  const renderDrive = (desktop = false) => {
+    const adapter = { ...controller(vi.fn()), isDesktop: desktop } as unknown as PlatformAdapter;
+    act(() => {
+      root.render(
+        <DriveView
+          controller={adapter}
+          keysEnabled
+          onOpenFile={() => {}}
+          onClose={() => {}}
+          initial={{ leftPath: 'C:\\left', rightPath: 'C:\\right', left: [file], right: [] }}
+        />,
+      );
+    });
+  };
+  const press = (init: KeyboardEventInit) => {
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, ...init }));
+    });
+  };
+  const q = <T extends Element = HTMLElement>(sel: string) => container.querySelector(sel) as T | null;
+  const click = (sel: string) => {
+    const el = q<HTMLButtonElement>(sel);
+    expect(el, sel).not.toBeNull();
+    act(() => el!.click());
+  };
+  const recordHotkey = (action: string, init: KeyboardEventInit) => {
+    const input = q<HTMLInputElement>(`[data-testid="drive-hotkey-${action}"]`)!;
+    act(() => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }));
+    });
+  };
+
+  it('opens settings with Ctrl+, and rebinds a hotkey, suppressing the old default', () => {
+    renderDrive();
+    press({ key: ',', ctrlKey: true });
+    expect(q('[data-testid="drive-settings-dialog"]')).not.toBeNull();
+    click('[data-testid="drive-settings-tab-hotkeys"]');
+    recordHotkey('copy', { key: 'F9' });
+    expect(q<HTMLInputElement>('[data-testid="drive-hotkey-copy"]')!.value).toBe('F9');
+    click('[data-testid="drive-settings-save"]');
+    expect(q('[data-testid="drive-settings-dialog"]')).toBeNull();
+    expect(q('[data-testid="drive-key-f5"]')?.textContent).toContain('F9');
+
+    press({ key: 'F5' });
+    expect(q('[data-testid="drive-transfer-ok"]')).toBeNull();
+    act(() => (q('[data-testid="drive-row-left-note.txt"]') as HTMLButtonElement).click());
+    press({ key: 'F9' });
+    expect(q('[data-testid="drive-transfer-ok"]')).not.toBeNull();
+  });
+
+  it('detects duplicate and reserved hotkeys and blocks saving', () => {
+    renderDrive();
+    click('[data-testid="drive-settings-btn"]');
+    click('[data-testid="drive-settings-tab-hotkeys"]');
+    recordHotkey('view', { key: 'F5' });
+    expect(q('[data-testid="drive-hotkey-issue-view"]')).not.toBeNull();
+    expect(q<HTMLButtonElement>('[data-testid="drive-settings-save"]')!.disabled).toBe(true);
+    recordHotkey('view', { key: 'Enter' });
+    expect(q('[data-testid="drive-hotkey-issue-view"]')?.textContent).toContain('reserved');
+    recordHotkey('view', { key: 'F3' });
+    expect(q('[data-testid="drive-hotkey-issue-view"]')).toBeNull();
+    expect(q<HTMLButtonElement>('[data-testid="drive-settings-save"]')!.disabled).toBe(false);
+  });
+
+  it('customizes columns (hide, reorder) and the bottom button bar', () => {
+    renderDrive();
+    const headerLabels = () =>
+      Array.from(q('[data-testid="drive-scroller-left"]')!.parentElement!.querySelectorAll('button'))
+        .map((b) => b.textContent);
+    click('[data-testid="drive-settings-btn"]');
+    click('[data-testid="drive-settings-tab-columns"]');
+    click('[data-testid="drive-column-visible-ext"]');
+    click('[data-testid="drive-column-up-date"]');
+    click('[data-testid="drive-settings-tab-buttons"]');
+    click('[data-testid="drive-btnbar-checksum"]');
+    click('[data-testid="drive-btnbar-up-exit"]');
+    click('[data-testid="drive-settings-save"]');
+
+    expect(q('[data-testid="drive-checksum"]')).toBeNull();
+    const footer = q('[data-testid="drive-key-exit"]')!.parentElement!;
+    const ids = Array.from(footer.querySelectorAll('button')).map((b) => b.getAttribute('data-testid'));
+    expect(ids.indexOf('drive-key-exit')).toBeLessThan(ids.indexOf('drive-key-f8'));
+
+    const row = q('[data-testid="drive-row-left-note.txt"]')!;
+    const cells = Array.from(row.children).map((c) => c.textContent ?? '');
+    expect(cells).toHaveLength(3);
+    expect(cells[0]).toBe('note.txt');
+    expect(cells).not.toContain('txt'); // ext column hidden
+    expect(cells[2]).toBe('4 B'); // date moved before size
+    expect(headerLabels().filter((l) => l === 'Ext')).toHaveLength(0);
+  });
+
+  it('imports settings JSON, reports invalid JSON, and resets to defaults', () => {
+    renderDrive();
+    click('[data-testid="drive-settings-btn"]');
+    click('[data-testid="drive-settings-tab-importExport"]');
+    const area = q<HTMLTextAreaElement>('[data-testid="drive-settings-json"]')!;
+    const setArea = (value: string) => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
+      act(() => {
+        setter.call(area, value);
+        area.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    };
+    setArea('{broken');
+    click('[data-testid="drive-settings-import"]');
+    expect(q('[data-testid="drive-settings-import-error"]')).not.toBeNull();
+
+    setArea(JSON.stringify({ format: 'folio-drive-settings', version: 1, theme: 'high-contrast', buttonBar: ['f5'] }));
+    click('[data-testid="drive-settings-import"]');
+    expect(q('[data-testid="drive-settings-import-error"]')).toBeNull();
+    click('[data-testid="drive-settings-save"]');
+    expect(q('[data-testid="drive-view"]')?.getAttribute('data-theme')).toBe('high-contrast');
+    expect(q('[data-testid="drive-key-f5"]')).not.toBeNull();
+    expect(q('[data-testid="drive-key-f3"]')).toBeNull();
+
+    click('[data-testid="drive-settings-btn"]');
+    click('[data-testid="drive-settings-reset"]');
+    click('[data-testid="drive-settings-save"]');
+    expect(q('[data-testid="drive-view"]')?.getAttribute('data-theme')).toBe('default');
+    expect(q('[data-testid="drive-key-f3"]')).not.toBeNull();
+  });
 });

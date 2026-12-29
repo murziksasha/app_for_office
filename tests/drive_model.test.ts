@@ -1,3 +1,18 @@
+import {
+  DEFAULT_DRIVE_SETTINGS,
+  SETTINGS_STORAGE_KEY,
+  SettingsImportError,
+  exportSettingsJson,
+  findHotkeyAction,
+  hotkeyFromEvent,
+  importSettingsJson,
+  loadDriveSettings,
+  matchesHotkey,
+  normalizeHotkey,
+  sanitizeDriveSettings,
+  saveDriveSettings,
+  validateHotkeys,
+} from '../src/drive/settings';
 import { decodeText, detectEncoding, encodeText } from '../src/drive/encoding';
 import { computeBinaryDiff, computeTextDiff } from '../src/drive/diff';
 import { buildBatchRenamePlan } from '../src/drive/BatchRenameDialog';
@@ -220,5 +235,69 @@ describe('Total Commander-lite model helpers', () => {
     expect(detectEncoding(new Uint8Array([0xff, 0xfe, 0x41, 0x00]))).toBe('utf-16le');
     expect(detectEncoding(new Uint8Array([0xfe, 0xff, 0x00, 0x41]))).toBe('utf-16be');
     expect(detectEncoding(new Uint8Array([0x41, 0x42]))).toBe('utf-8');
+  });
+
+  it('exports, imports, and sanitizes File drive settings JSON and matches hotkeys', () => {
+    const custom = { ...DEFAULT_DRIVE_SETTINGS, theme: 'classic-blue' as const, fontSize: 15 };
+    const json = exportSettingsJson(custom);
+    const parsed = importSettingsJson(json);
+    expect(parsed.theme).toBe('classic-blue');
+    expect(parsed.fontSize).toBe(15);
+
+    const sanitized = importSettingsJson(JSON.stringify({ theme: 'bogus', fontSize: 999 }));
+    expect(sanitized.theme).toBe('default');
+    expect(sanitized.fontSize).toBe(12);
+
+    const ev = new KeyboardEvent('keydown', { key: 'u', ctrlKey: true });
+    expect(matchesHotkey(ev, 'Ctrl+U')).toBe(true);
+    expect(matchesHotkey(ev, 'Alt+U')).toBe(false);
+  });
+
+  it('normalizes hotkey combos and reports invalid, duplicate, and reserved bindings', () => {
+    expect(normalizeHotkey('shift+ctrl+f')).toBe('Ctrl+Shift+F');
+    expect(normalizeHotkey('control+k')).toBe('Ctrl+K');
+    expect(normalizeHotkey('alt+pgdn')).toBe('Alt+PageDown');
+    expect(normalizeHotkey('Ctrl+')).toBeNull();
+    expect(normalizeHotkey('Hyper+K')).toBeNull();
+    expect(hotkeyFromEvent(new KeyboardEvent('keydown', { key: 'Control', ctrlKey: true }))).toBeNull();
+    expect(hotkeyFromEvent(new KeyboardEvent('keydown', { key: 'F9', shiftKey: true }))).toBe('Shift+F9');
+
+    expect(validateHotkeys(DEFAULT_DRIVE_SETTINGS.hotkeys)).toEqual([]);
+    const dup = { ...DEFAULT_DRIVE_SETTINGS.hotkeys, view: 'F5' };
+    expect(validateHotkeys(dup).some((i) => i.kind === 'duplicate')).toBe(true);
+    const reserved = { ...DEFAULT_DRIVE_SETTINGS.hotkeys, copy: 'Enter' };
+    expect(validateHotkeys(reserved)).toContainEqual({ kind: 'reserved', action: 'copy', combo: 'Enter' });
+    expect(findHotkeyAction(new KeyboardEvent('keydown', { key: 'F9' }), { ...DEFAULT_DRIVE_SETTINGS.hotkeys, view: 'F9' })).toBe('view');
+  });
+
+  it('rejects malformed settings imports and repairs conflicting or invalid stored values', () => {
+    expect(() => importSettingsJson('{nope')).toThrow(SettingsImportError);
+    expect(() => importSettingsJson('[1,2]')).toThrow(SettingsImportError);
+    expect(() => importSettingsJson('{"hello":1}')).toThrow(SettingsImportError);
+    expect(() => importSettingsJson('{"format":"other","theme":"default"}')).toThrow(SettingsImportError);
+
+    const repaired = sanitizeDriveSettings({
+      accentColor: 'red',
+      columns: [{ id: 'date', visible: false, width: 2 }, { id: 'name', visible: false }],
+      buttonBar: ['search', 'search', 'bogus', 'f3'],
+      hotkeys: { view: 'F5', copy: 'not a key!!' },
+    });
+    expect(repaired.accentColor).toBe('');
+    expect(repaired.columns.map((c) => c.id)).toEqual(['date', 'name', 'ext', 'size']);
+    expect(repaired.columns.find((c) => c.id === 'name')?.visible).toBe(true);
+    expect(repaired.buttonBar).toEqual(['search', 'f3']);
+    expect(validateHotkeys(repaired.hotkeys)).toEqual([]);
+    expect(repaired.hotkeys.copy).toBe('F5');
+  });
+
+  it('persists File drive settings in localStorage and falls back to defaults on corrupt data', () => {
+    localStorage.removeItem(SETTINGS_STORAGE_KEY);
+    expect(loadDriveSettings()).toEqual(DEFAULT_DRIVE_SETTINGS);
+    saveDriveSettings({ ...DEFAULT_DRIVE_SETTINGS, theme: 'dark-commander', fontSize: 16 });
+    expect(loadDriveSettings().theme).toBe('dark-commander');
+    expect(loadDriveSettings().fontSize).toBe(16);
+    localStorage.setItem(SETTINGS_STORAGE_KEY, '{broken');
+    expect(loadDriveSettings()).toEqual(DEFAULT_DRIVE_SETTINGS);
+    localStorage.removeItem(SETTINGS_STORAGE_KEY);
   });
 });
