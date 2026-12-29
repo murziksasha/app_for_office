@@ -908,6 +908,10 @@
     "networkNeighborhood": "Мережеве оточення та UNC",
     "mapDrive": "Підключити диск",
     "unmapDrive": "Відключити диск",
-    "noNetworkShares": "Мережевих ресурсів не знайдено."
+    "noNetworkShares": "Мережевих ресурсів не знайдено.",
+    "encoding": "Кодування",
+    "wordWrap": "Перенос рядків",
+    "openInFolio": "Відкрити у Folio",
+    "unsavedCloseConfirm": "Є незбережені зміни. Закрити без збереження?"
   }
 }

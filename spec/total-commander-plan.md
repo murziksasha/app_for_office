@@ -183,3 +183,14 @@ Target branch: `feat/total-commander-lite` → PR into `likeTotalCommander`.
   - Updated `AGENTS.md`, `spec/file-drive.md`, and `spec/security.md`.
 - **Files**: `src-tauri/src/{network,drive,lib}.rs`, `src-tauri/Cargo.toml`, `src/drive/{RemoteConnectDialog,NetworkDialog,DriveView}.tsx`, `src/platform/{types,desktop}.ts`, `AGENTS.md`, `spec/{file-drive,security,total-commander-plan}.md`, `src/i18n/locales/{en,uk}.json`, `tests/drive_view.test.tsx`.
 - **Acceptance**: Typecheck, lint, vitest, Vite build, and Rust `cargo check` (Linux + Windows GNU) + `cargo test` all pass.
+
+---
+
+## Stage 5: Viewer & Editor (`feat/tc-stage-5-viewer-editor`)
+- **Status**: Done
+- **Goal**: Total Commander-grade F3 Lister (Text, Hex, Unicode, Image, PDF, encoding switcher, word wrap, search in file) and F4 built-in plain-text editor with safe atomic write and encoding preservation.
+- **UX / Keys**:
+  - `F3` Lister (`ListerViewer.tsx`): `1` Text, `3`/`H` Hex, `6` Unicode (UTF-16LE), Image, PDF (reuses Folio's bundled `PdfViewer`), encoding switch (`UTF-8`, `UTF-16LE`, `UTF-16BE`, `CP1251`, `CP866`, `KOI8-U`), `W` word wrap, `F7` / `Shift+F7` search & next match, `←`/`→` prev/next file.
+  - `F4` Built-in plain-text editor (`TextEditorModal.tsx`): safe atomic save (`folio_drive_write_file` via temp file + backup/rollback on desktop; File System Access API on browser), preserves chosen encoding, `Ctrl+S` save, unsaved guard, "Open in Folio" button.
+- **Files**: `src/drive/{encoding.ts,ListerViewer.tsx,TextEditorModal.tsx,DriveView.tsx,browserDrive.ts}`, `src/platform/{types,desktop,browser}.ts`, `src-tauri/src/{drive,lib}.rs`, `src/i18n/locales/{en,uk}.json`, `tests/drive_{model,view}.test.*`.
+- **Acceptance**: Typecheck, lint, vitest, Vite build, and Rust `cargo check` (Linux + Windows GNU) + `cargo test` all pass.

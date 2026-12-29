@@ -1,3 +1,4 @@
+import { decodeText, detectEncoding, encodeText } from '../src/drive/encoding';
 import { computeBinaryDiff, computeTextDiff } from '../src/drive/diff';
 import { buildBatchRenamePlan } from '../src/drive/BatchRenameDialog';
 import { describe, expect, it } from 'vitest';
@@ -205,5 +206,19 @@ describe('Total Commander-lite model helpers', () => {
     );
     expect(plan.map((p) => p.to)).toEqual(['002_IMG_A.JPG', '004_IMG_B.JPG']);
     expect(plan.every((p) => !p.conflict)).toBe(true);
+  });
+
+  it('encodes and decodes UTF-8, UTF-16LE, UTF-16BE, CP1251, CP866, and KOI8-U', () => {
+    const sample = 'Hello Привет 123';
+    for (const enc of ['utf-8', 'utf-16le', 'utf-16be', 'windows-1251', 'ibm866', 'koi8-u'] as const) {
+      const encoded = encodeText(sample, enc);
+      expect(decodeText(encoded, enc)).toBe(sample);
+    }
+    for (const enc of ['utf-8', 'utf-16le', 'utf-16be', 'windows-1251', 'koi8-u'] as const) {
+      expect(decodeText(encodeText('Привіт', enc), enc)).toBe('Привіт');
+    }
+    expect(detectEncoding(new Uint8Array([0xff, 0xfe, 0x41, 0x00]))).toBe('utf-16le');
+    expect(detectEncoding(new Uint8Array([0xfe, 0xff, 0x00, 0x41]))).toBe('utf-16be');
+    expect(detectEncoding(new Uint8Array([0x41, 0x42]))).toBe('utf-8');
   });
 });

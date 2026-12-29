@@ -173,6 +173,7 @@ export interface PlatformAdapter {
   driveSearch(root: string, pattern: string): Promise<DriveSearchResult>;
   driveSize(path: string): Promise<number>;
   driveRead(path: string, maxBytes: number): Promise<Uint8Array>;
+  driveWriteFile?(path: string, bytes: Uint8Array): Promise<void>;
   driveZipList(path: string): Promise<ZipEntryInfo[]>;
   driveZipRead(path: string, name: string, maxBytes: number): Promise<Uint8Array>;
   driveZipExtract(path: string, names: string[], destDir: string, collision: DriveCollision): Promise<void>;

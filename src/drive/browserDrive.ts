@@ -125,6 +125,20 @@ export class BrowserDrive {
     await directory.getDirectoryHandle(name, { create: true });
   }
 
+  async writeFile(path: string, bytes: Uint8Array): Promise<void> {
+    const parsed = parse(path);
+    const parts = parsed.rel.split('/').filter(Boolean);
+    const fileName = parts.pop();
+    if (!fileName) throw new Error('Invalid file path.');
+    const parent = await directoryAt(this.root(path).handle, parts.join('/'));
+    const handle = await parent.getFileHandle(fileName, { create: true });
+    const writable = await handle.createWritable();
+    const copy = new Uint8Array(bytes.byteLength);
+    copy.set(bytes);
+    await writable.write(copy);
+    await writable.close();
+  }
+
   async createFile(path: string, name: string): Promise<void> {
     const directory = await directoryAt(this.root(path).handle, parse(path).rel);
     if (await existsIn(directory, name)) throw new Error('That name is already there.');

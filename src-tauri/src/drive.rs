@@ -2097,6 +2097,47 @@ pub fn folio_drive_combine_files(
 }
 
 #[tauri::command]
+pub fn folio_drive_write_file(
+    path: String,
+    bytes: Vec<u8>,
+    state: State<AppState>,
+) -> Result<(), String> {
+    let _guard = begin_job(&state)?;
+    let resolved = resolve_granted(&roots_of(&state), Path::new(&path))?;
+    if resolved.is_dir() {
+        return Err("Choose a file, not a folder.".into());
+    }
+    let parent = resolved
+        .parent()
+        .ok_or_else(|| "Invalid file path.".to_string())?;
+    let tmp = parent.join(format!(
+        ".folio-edit-{}.tmp",
+        JOB_IDS.fetch_add(1, Ordering::Relaxed)
+    ));
+    fs::write(&tmp, &bytes).map_err(|err| err.to_string())?;
+    if resolved.exists() {
+        let backup = parent.join(format!(
+            ".folio-edit-bak-{}.tmp",
+            JOB_IDS.fetch_add(1, Ordering::Relaxed)
+        ));
+        if let Err(err) = fs::rename(&resolved, &backup) {
+            let _ = fs::remove_file(&tmp);
+            return Err(err.to_string());
+        }
+        if let Err(err) = fs::rename(&tmp, &resolved) {
+            let _ = fs::rename(&backup, &resolved);
+            let _ = fs::remove_file(&tmp);
+            return Err(err.to_string());
+        }
+        let _ = fs::remove_file(&backup);
+    } else if let Err(err) = fs::rename(&tmp, &resolved) {
+        let _ = fs::remove_file(&tmp);
+        return Err(err.to_string());
+    }
+    Ok(())
+}
+
+#[tauri::command]
 pub fn folio_drive_run_command(
     cwd: String,
     command: String,
