@@ -227,7 +227,8 @@ Target branch: `feat/total-commander-lite` → PR into `likeTotalCommander`.
 | 7. Windows integration | `feat/tc-stage-7-windows-integration` | #20 | Done |
 | 8. TC small features | `feat/tc-stage-8-tc-small-features` | #21 | Done |
 | 9. User buttons, Start menu & custom columns | `feat/tc-stage-9-user-buttons-columns` | #22 | Done |
-| 10. Debts (drag-resize, disk settings, remote queue, remote sync) | `feat/tc-stage-10-debts` | stacked on #22 | Done |
+| 10. Debts (drag-resize, disk settings, remote queue, remote sync) | `feat/tc-stage-10-debts` | #23 | Done |
+| 11. Reliability (100k perf, Playwright e2e, CI) | `feat/tc-stage-11-reliability` | stacked on #23 | Done |
 
 ---
 
@@ -277,3 +278,13 @@ Target branch: `feat/total-commander-lite` → PR into `likeTotalCommander`.
   - **FTP/SFTP background queue**: remote downloads/uploads run through the background queue with per-file progress (`done/total`), pause/resume, cancel, and retry-with-resume (`resume: true`).
   - **Local ↔ Remote directory sync**: `applySync` reuses the existing Sync dialog to upload local→remote (`driveRemoteUpload`) and download remote→local (`driveRemoteDownload`).
 - **Files**: `src-tauri/src/lib.rs`, `src/platform/{types.ts,desktop.ts}`, `src/drive/DriveView.tsx`, `tests/drive_stage10_debts.test.tsx`, `spec/total-commander-plan.md`.
+
+---
+
+## Stage 11 — Reliability (`feat/tc-stage-11-reliability`)
+
+- **Scope**:
+  - **100k entry performance**: replaced `O(N log N)` `localeCompare` inside `sortEntries` with an `O(N)` Schwartzian transform, added `compileQuickFilter` (pre-compiled wildcard/substring matcher), and memoized `visibleEntries`, `names`, `byName`, `selectedSet`, and `totalBytes` inside `PanePanel` so scrolling through 100,000 entries mounts only ~20–40 rows without re-sorting on scroll. Added `tests/drive_stage11_perf.test.tsx`.
+  - **Playwright & desktop E2E**: added `e2e/drive.spec.ts` for browser File Drive flows, plus `wdio.tauri.conf.mjs` documenting how to run `tauri-driver` WebDriver tests on Windows (`cargo install tauri-driver && npm run desktop:build && npx wdio run wdio.tauri.conf.mjs`).
+  - **GitHub Actions CI**: added `.github/workflows/ci.yml` running `typecheck`, `lint`, `test`, and `build` on `ubuntu-latest`, and `npm run build`, `cargo check`, `cargo test`, and `cargo build` on `windows-latest`.
+- **Files**: `src/drive/{model.ts,DriveView.tsx}`, `tests/drive_stage11_perf.test.tsx`, `e2e/drive.spec.ts`, `wdio.tauri.conf.mjs`, `.github/workflows/ci.yml`, `spec/total-commander-plan.md`.

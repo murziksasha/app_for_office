@@ -231,18 +231,38 @@ export function destIsInsideSource(source: string, destDir: string, sourceIsDir:
 }
 
 export function sortEntries(entries: DriveEntry[], key: SortKey, ascending: boolean): DriveEntry[] {
-  const copy = [...entries];
-  copy.sort((left, right) => {
-    if (left.directory !== right.directory) return left.directory ? -1 : 1;
+  const len = entries.length;
+  if (len <= 1) return [...entries];
+  const dir = ascending ? 1 : -1;
+  // Schwartzian transform: precompute lowercased name / ext once in O(N) instead of O(N log N) localeCompare calls
+  const decorated = new Array<{ entry: DriveEntry; lower: string; ext: string; num: number }>(len);
+  for (let i = 0; i < len; i++) {
+    const entry = entries[i];
+    decorated[i] = {
+      entry,
+      lower: entry.name.toLowerCase(),
+      ext: key === 'ext' ? extensionOf(entry.name) : '',
+      num: key === 'size' ? (entry.size || 0) : key === 'date' ? (entry.modifiedMs || 0) : 0,
+    };
+  }
+  decorated.sort((a, b) => {
+    if (a.entry.directory !== b.entry.directory) return a.entry.directory ? -1 : 1;
     let diff = 0;
-    if (key === 'size') diff = (left.size || 0) - (right.size || 0);
-    else if (key === 'date') diff = (left.modifiedMs || 0) - (right.modifiedMs || 0);
-    else if (key === 'ext') diff = extensionOf(left.name).localeCompare(extensionOf(right.name));
-    else diff = left.name.localeCompare(right.name, undefined, { sensitivity: 'base' });
-    if (diff === 0) diff = left.name.localeCompare(right.name, undefined, { sensitivity: 'base' });
-    return ascending ? diff : -diff;
+    if (key === 'size' || key === 'date') {
+      diff = a.num - b.num;
+    } else if (key === 'ext') {
+      diff = a.ext < b.ext ? -1 : a.ext > b.ext ? 1 : 0;
+    } else {
+      diff = a.lower < b.lower ? -1 : a.lower > b.lower ? 1 : 0;
+    }
+    if (diff === 0) {
+      diff = a.lower < b.lower ? -1 : a.lower > b.lower ? 1 : 0;
+    }
+    return diff * dir;
   });
-  return copy;
+  const out = new Array<DriveEntry>(len);
+  for (let i = 0; i < len; i++) out[i] = decorated[i].entry;
+  return out;
 }
 
 export function applySelection(
@@ -394,13 +414,20 @@ export function isHiddenEntry(entry: DriveEntry): boolean {
   return Boolean(entry.hidden || entry.name.startsWith('.'));
 }
 
-export function matchesQuickFilter(name: string, filter: string): boolean {
+export function compileQuickFilter(filter: string): (name: string) => boolean {
   const trimmed = filter.trim();
-  if (!trimmed) return true;
+  if (!trimmed) return () => true;
   if (trimmed.includes('*') || trimmed.includes('?')) {
-    return wildcardMatch(trimmed, name);
+    const escaped = trimmed.replace(/[.+^$()|[\]\\{}]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.');
+    const re = new RegExp('^' + escaped + '$', 'i');
+    return (name: string) => re.test(name);
   }
-  return name.toLowerCase().includes(trimmed.toLowerCase());
+  const needle = trimmed.toLowerCase();
+  return (name: string) => name.toLowerCase().includes(needle);
+}
+
+export function matchesQuickFilter(name: string, filter: string): boolean {
+  return compileQuickFilter(filter)(name);
 }
 
 export function formatHexDump(bytes: Uint8Array, maxBytes = 64 * 1024): string {
