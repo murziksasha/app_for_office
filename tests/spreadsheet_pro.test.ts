@@ -330,10 +330,10 @@ describe('complex spreadsheet workbooks', () => {
     await again.xlsx.load(await saved.arrayBuffer());
     const written = again.getWorksheet('Дашборд')!;
     expect(written.getCell('F10').font?.color).toBeFalsy();
-    const rules = written.conditionalFormattings;
+    const rules = (written as ExcelJS.Worksheet & { conditionalFormattings: ExcelJS.ConditionalFormattingOptions[] }).conditionalFormattings;
     expect(rules.length).toBeGreaterThan(0);
     const font = rules[0].rules[0].style?.font?.color;
-    expect(font && 'argb' in font ? font.argb.toLowerCase() : '').toBe('ffff0000');
+    expect(font && 'argb' in font && font.argb ? font.argb.toLowerCase() : '').toBe('ffff0000');
 
     const reloaded = await importXlsx(await saved.arrayBuffer(), 'rule-again.xlsx');
     expect(reloaded.sheets[0].data[9][5]?.fc?.toLowerCase()).toBe('#ff0000');

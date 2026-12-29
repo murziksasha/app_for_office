@@ -64,6 +64,7 @@ export interface FortuneSheetData {
   row: number;
   column: number;
   data: (FortuneCell | null)[][];
+  celldata?: { r: number; c: number; v: FortuneCell }[];
   color?: string;
   frozen?: {
     type: FortuneFreezeType;

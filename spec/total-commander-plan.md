@@ -1,0 +1,125 @@
+# Total Commander-Lite Implementation Plan (File Drive)
+
+Target branch: `feat/total-commander-lite` → PR into `likeTotalCommander`.
+
+## Work Items
+
+### Item 0: Fix TypeScript build & test baseline
+- **Status**: Done
+- **Goal**: Make `tsc --noEmit`, `npm run build`, `oxlint`, and `npm test` pass cleanly.
+- **Files**: `src/spreadsheet/adapters.ts` (add optional `celldata` to `FortuneSheetData`), `tests/spreadsheet_pro.test.ts` (type `conditionalFormattings` properly without `any`), `tests/detect.test.ts` (slice Node `Buffer` to exact byte range).
+- **Acceptance**: `npm run typecheck`, `npm run lint`, `npm run build`, and `npm test` exit 0.
+
+### Item 1: Keyboard navigation & cursor stability
+- **Status**: Pending
+- **Goal**: Smooth keyboard navigation matching Total Commander.
+- **UX / Keys**:
+  - Auto-scroll virtualized list container so cursor row stays visible on every cursor move.
+  - `Home` (first row), `End` (last row), `PageUp` / `PageDown` (jump by visible page size).
+  - Preserve cursor on the same entry name after changing sort column/direction (`Ctrl+F3..F6` or column header click).
+- **Files**: `src/drive/DriveView.tsx`, `tests/drive_view.test.tsx`.
+- **Acceptance**: Cursor stays visible when moving past viewport; Home/End/PgUp/PgDn work; sort change keeps cursor on same item.
+
+### Item 2: Folder size display & cursor vs. marked row styling
+- **Status**: Pending
+- **Goal**: Display measured folder sizes and visually distinguish cursor from marked rows.
+- **UX / Keys**:
+  - `Space` on a folder measures its size and displays formatted bytes in the Size column (instead of empty).
+  - Distinct CSS/Tailwind styling for: (a) cursor-only row (focus ring / outline / subtle tint), (b) marked-only row (highlight color + bold/accent), (c) cursor + marked row (both visible).
+- **Files**: `src/drive/DriveView.tsx`, `tests/drive_view.test.tsx`.
+- **Acceptance**: Measured folder size appears in Size column; cursor and marked rows have distinct visual classes.
+
+### Item 3: Safe overwrite, atomic replace & honest browser archive passwords
+- **Status**: Pending
+- **Goal**: Never silently overwrite files or lose data on failed overwrite; refresh panes reliably; don't silently ignore archive passwords in browser mode.
+- **UX / Behavior**:
+  - Check conflicts against fresh destination listing before copy/move/extract (never trust stale UI state); backend (`drive.rs` & `browserDrive.ts`) also checks conflicts when collision is not `overwrite`.
+  - `src-tauri/src/drive.rs`: atomic/safe replace in `copy_file` (backup existing destination before rename, restore backup if rename fails, remove backup on success; never unlink destination before rename).
+  - Always refresh both panes in `finally` after partial, failed, or cancelled transfers, and refresh source pane after copy too.
+  - Browser mode: hide password input in Pack dialog (and reject non-empty password in `browser.ts` `driveArchivePack`) with a clear note that encrypted archives require Desktop mode.
+- **Files**: `src/drive/DriveView.tsx`, `src/drive/browserDrive.ts`, `src/platform/browser.ts`, `src-tauri/src/drive.rs`, `src/i18n/locales/en.json`, `src/i18n/locales/uk.json`, `tests/drive_view.test.tsx`.
+- **Acceptance**: Stale listing still triggers conflict prompt; partial/cancelled transfer refreshes panes; browser pack dialog hides password with note and rejects password at adapter level.
+
+### Item 4: In-place rename (`Shift+F6`) & new file (`Shift+F4`)
+- **Status**: Pending
+- **Goal**: Rename a single item in place without needing both panes in the same folder; create a new empty file.
+- **UX / Keys**:
+  - `Shift+F6`: opens rename prompt pre-filled with cursor entry's name, calls `driveRename`, keeps cursor on renamed item.
+  - `Shift+F4`: prompts for new file name, creates an empty file in the active pane's folder (desktop + browser), refreshes pane and moves cursor to it.
+- **Files**: `src/drive/DriveView.tsx`, `src/platform/types.ts`, `src/platform/browser.ts`, `src/platform/desktop.ts`, `src/drive/browserDrive.ts`, `src-tauri/src/drive.rs`, `src-tauri/src/lib.rs`, `src/i18n/locales/{en,uk}.json`, `tests/drive_view.test.tsx`.
+- **Acceptance**: `Shift+F6` renames in any folder; `Shift+F4` creates a new file and selects it; i18n in en + uk.
+
+### Item 5: Select/deselect by mask & Select All
+- **Status**: Pending
+- **Goal**: Total Commander-style batch selection by wildcard mask.
+- **UX / Keys**:
+  - `NumpadAdd` (or `+`): prompt for wildcard mask (default `*.*`), mark matching entries using `wildcardMatch`.
+  - `NumpadSubtract` (or `-`): prompt for wildcard mask, unmark matching entries.
+  - `NumpadMultiply` (or `*`): invert selection of all entries (excluding `..`).
+  - `Ctrl+A`: select all entries (excluding `..`).
+- **Files**: `src/drive/model.ts`, `src/drive/DriveView.tsx`, `src/i18n/locales/{en,uk}.json`, `tests/drive_view.test.tsx`.
+- **Acceptance**: Mask add/subtract, invert, and Ctrl+A work and have unit + UI tests.
+
+### Item 6: Quick filter & show/hide hidden files
+- **Status**: Pending
+- **Goal**: Filter current folder listing in place and toggle visibility of hidden files.
+- **UX / Keys**:
+  - `Ctrl+S` (or filter toolbar button / input): live quick-filter bar per pane (substring or wildcard) with clear button and `Escape` to clear.
+  - `Ctrl+H` (or toolbar toggle): show/hide hidden files (dot-prefixed files on all platforms, plus Windows `FILE_ATTRIBUTE_HIDDEN` reported as `hidden?: boolean` on `DriveEntry` from `drive.rs`).
+- **Files**: `src/drive/model.ts`, `src/drive/DriveView.tsx`, `src-tauri/src/drive.rs`, `src/i18n/locales/{en,uk}.json`, `tests/drive_view.test.tsx`.
+- **Acceptance**: Quick filter narrows displayed rows without leaving folder; `Ctrl+H` toggles hidden entries; `DriveEntry.hidden` populated in Rust.
+
+### Item 7: Per-pane directory tabs & favorite folders
+- **Status**: Pending
+- **Goal**: Multi-tab browsing per pane and quick-jump directory hotlist.
+- **UX / Keys**:
+  - `Ctrl+T`: duplicate/open new tab in active pane.
+  - `Ctrl+W`: close active tab (if > 1 tab).
+  - `Ctrl+Tab` / `Ctrl+Shift+Tab`: switch tabs in active pane.
+  - Tab strip rendered above each pane with click-to-switch, `+` button, and close `×`.
+  - `Ctrl+D`: Favorite folders (Directory Hotlist) menu — add current folder, remove favorite, jump to favorite (persisted in `localStorage`; desktop jumps go through existing session grant check `prepare` / `grant`, browser handles stay session-aware).
+- **Files**: `src/drive/DriveView.tsx`, `src/i18n/locales/{en,uk}.json`, `tests/drive_view.test.tsx`.
+- **Acceptance**: Tabs create/switch/close per pane; favorites persist and respect session grant flow.
+
+### Item 8: Drag-and-drop between panes & right-click context menu
+- **Status**: Pending
+- **Goal**: Mouse-driven file management matching Total Commander.
+- **UX / Behavior**:
+  - Drag rows from one pane and drop onto the other pane: copy by default, hold `Shift` to move. Visual drop-target highlight.
+  - Right-click context menu on a row: Open (`Enter`/`F4`), View (`F3`), Copy (`F5`), Move (`F6`), Rename (`Shift+F6`), Delete (`F8`), Pack archive, Properties / Checksum. Closes on Escape or outside click.
+- **Files**: `src/drive/DriveView.tsx`, `src/i18n/locales/{en,uk}.json`, `tests/drive_view.test.tsx`.
+- **Acceptance**: Drag-drop triggers copy/move; context menu renders all actions and dispatches them.
+
+### Item 9: F3 viewer enhancements (Hex mode & Prev/Next file)
+- **Status**: Pending
+- **Goal**: Make the built-in F3 viewer more capable like Total Commander Lister.
+- **UX / Keys**:
+  - Toggle between Text/Image and Hex dump view (offset, 16 hex bytes, ASCII column) for any file up to `DRIVE_PREVIEW_LIMIT`.
+  - `Prev` / `Next` buttons and keyboard shortcuts (`ArrowLeft`/`ArrowRight` or `[`/`]` / `N`/`P`) to step through files in the current pane without closing the viewer.
+- **Files**: `src/drive/model.ts` (hex formatter helper), `src/drive/DriveView.tsx`, `src/i18n/locales/{en,uk}.json`, `tests/drive_view.test.tsx`.
+- **Acceptance**: Hex view renders formatted hex+ASCII; next/prev navigates sibling files cleanly.
+
+### Item 10: Compare folders & Synchronize dialog
+- **Status**: Pending
+- **Goal**: Compare left and right panes and synchronize differences safely.
+- **UX / Keys**:
+  - Compare Folders (`Shift+F2` or toolbar button): marks entries in each pane that are missing from the other pane or differ in size / newer mtime.
+  - Synchronize Directories dialog (toolbar button): computes diff plan between left and right panes, supports One-way (Left→Right, Right→Left) and Two-way (copy newer), shows preview table with per-item checkboxes and action badges, and executes via safe `driveCopy`.
+- **Files**: `src/drive/model.ts` (pure `compareFolders` & `buildSyncPlan` functions), `src/drive/DriveView.tsx`, `src/i18n/locales/{en,uk}.json`, `tests/drive_view.test.tsx`.
+- **Acceptance**: Pure comparison/sync logic unit-tested; UI marks diffs and previews/applies sync safely.
+
+### Item 11: Minor bug fixes
+- **Status**: Pending
+- **Goal**: Fix remaining rough edges found in audit.
+- **Fixes**:
+  - Path bar submit while inside an archive cleanly exits the archive and navigates to the entered path.
+  - Pressing `Escape` (or closing) in the archive password dialog resolves the pending promise with `null` instead of hanging.
+  - Quick-search typing moves the cursor without clearing existing marked selection.
+- **Files**: `src/drive/DriveView.tsx`, `tests/drive_view.test.tsx`.
+- **Acceptance**: All three cases covered by tests in `tests/drive_view.test.tsx`.
+
+### Item 12: Documentation & keyboard shortcut reference
+- **Status**: Pending
+- **Goal**: Keep `spec/file-drive.md` and `README.md` accurate and complete.
+- **Files**: `spec/file-drive.md`, `README.md`, `spec/total-commander-plan.md`.
+- **Acceptance**: Outdated statements corrected (e.g. archive passwords in browser vs desktop), all new features documented, full keyboard shortcut table included.
