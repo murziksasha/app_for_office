@@ -79,6 +79,31 @@ export interface ContentSearchMatch {
   snippet: string;
 }
 
+export interface ArchiveInfo {
+  format: string;
+  fileCount: number;
+  dirCount: number;
+  uncompressedBytes: number;
+  compressedBytes: number;
+  ratioPercent: number;
+  comment: string;
+  encrypted: boolean;
+}
+
+export interface ArchiveTestResult {
+  ok: boolean;
+  entriesChecked: number;
+  error: string | null;
+}
+
+export interface ArchivePackExOptions {
+  password?: string;
+  level?: number;
+  comment?: string;
+  encryptNames?: boolean;
+  volumeBytes?: number;
+}
+
 export interface ZipEntryInfo {
   name: string;
   directory: boolean;
@@ -136,6 +161,9 @@ export interface PlatformAdapter {
   driveArchiveRead(path: string, name: string, maxBytes: number, password?: string): Promise<Uint8Array>;
   driveArchiveExtract(path: string, names: string[], destDir: string, collision: DriveCollision, intoStem: boolean, password?: string): Promise<void>;
   driveArchivePack(destPath: string, sources: string[], password?: string): Promise<void>;
+  driveArchivePackEx?(destPath: string, sources: string[], options?: ArchivePackExOptions): Promise<void>;
+  driveArchiveTest?(path: string, password?: string): Promise<ArchiveTestResult>;
+  driveArchiveInfo?(path: string, password?: string): Promise<ArchiveInfo>;
   driveChecksum(path: string): Promise<DriveChecksum>;
   driveBatchRename(items: Array<[string, string]>): Promise<void>;
   driveContentSearch(root: string, query: string): Promise<ContentSearchMatch[]>;

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { t } from '../i18n/instance';
-import type { DriveCollision, DriveCommandOutput, DriveEntry, DriveProgress, DriveVolume, PlatformAdapter, PlatformFileResult, ZipEntryInfo } from '../platform';
+import type { ArchiveInfo, ArchiveTestResult, DriveCollision, DriveCommandOutput, DriveEntry, DriveProgress, DriveVolume, PlatformAdapter, PlatformFileResult, ZipEntryInfo } from '../platform';
 import { FileDriveButton } from './FileDriveButton';
 import { BatchRenameDialog } from './BatchRenameDialog';
 import { FileTypeIcon } from './FileTypeIcon';
@@ -13,6 +13,8 @@ import { AttributesDialog } from './AttributesDialog';
 import { SplitCombineDialog } from './SplitCombineDialog';
 import { AdvancedSearchDialog } from './AdvancedSearchDialog';
 import { DuplicateFinderDialog } from './DuplicateFinderDialog';
+import { ArchivePackDialog, type PackSubmitPayload } from './ArchivePackDialog';
+import { ArchiveUnpackDialog } from './ArchiveUnpackDialog';
 import { loadDriveState, saveDriveState } from './persistence';
 import {
   applySelection,
@@ -32,14 +34,11 @@ import {
   isImageName,
   isTextName,
   archiveFolderStem,
-  archiveKind,
   isArchiveName,
   isHiddenEntry,
   matchesQuickFilter,
   isZipName,
   joinPath,
-  PACK_FORMATS,
-  SINGLE_PACK_FORMATS,
   parentPath,
   pushHistory,
   rootPath,
@@ -146,6 +145,9 @@ type Dialog =
   | { kind: 'attributes'; side: Side; paths: string[]; initialReadOnly: boolean; initialModifiedMs: number | null }
   | { kind: 'splitCombine'; mode: 'split' | 'combine'; side: Side; sourcePaths: string[]; sourceNames: string[]; defaultDest: string }
   | { kind: 'duplicates'; rootPath: string }
+  | { kind: 'unpack'; archiveNames: string[]; archivePaths: string[]; defaultDest: string }
+  | { kind: 'archiveInfo'; name: string; info: ArchiveInfo }
+  | { kind: 'archiveTest'; name: string; result: ArchiveTestResult }
   | null;
 
 export interface DriveViewProps {
@@ -1388,6 +1390,101 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
     }
   };
 
+  const openUnpackDialog = () => {
+    const side = activeRef.current;
+    const pane = panesRef.current[side];
+    const dest = panesRef.current[otherSide(side)];
+    if (!pane.path || pane.zipPath) return;
+    const names = selectedOrCursor(side).filter((n) => isArchiveName(n));
+    if (!names.length) {
+      setDialog({ kind: 'message', text: t('drive.selectArchive') });
+      return;
+    }
+    setDialog({
+      kind: 'unpack',
+      archiveNames: names,
+      archivePaths: names.map((n) => fullPath(pane, n)),
+      defaultDest: dest.path || pane.path,
+    });
+  };
+
+  const testSelectedArchive = async () => {
+    const side = activeRef.current;
+    const pane = panesRef.current[side];
+    const name = selectedOrCursor(side)[0];
+    if (!pane.path || !name || !isArchiveName(name) || !controller.driveArchiveTest) return;
+    const archivePath = fullPath(pane, name);
+    try {
+      const res = await withArchivePassword(archivePath, (pw) => controller.driveArchiveTest!(archivePath, pw));
+      if (!res.cancelled) setDialog({ kind: 'archiveTest', name, result: res.value });
+    } catch (error) {
+      showError(error);
+    }
+  };
+
+  const showArchiveInfo = async () => {
+    const side = activeRef.current;
+    const pane = panesRef.current[side];
+    const name = selectedOrCursor(side)[0];
+    if (!pane.path || !name || !isArchiveName(name) || !controller.driveArchiveInfo) return;
+    const archivePath = fullPath(pane, name);
+    try {
+      const res = await withArchivePassword(archivePath, (pw) => controller.driveArchiveInfo!(archivePath, pw));
+      if (!res.cancelled) setDialog({ kind: 'archiveInfo', name, info: res.value });
+    } catch (error) {
+      showError(error);
+    }
+  };
+
+  const saveArchiveEx = async (payload: PackSubmitPayload) => {
+    const side = activeRef.current;
+    const pane = panesRef.current[side];
+    const destSide = otherSide(side);
+    const dest = panesRef.current[destSide];
+    const targetDir = pane.path;
+    const names = selectedOrCursor(side);
+    if (!pane.path || !targetDir || !names.length) return;
+    const sources = names.map((n) => fullPath(pane, n));
+    const suffix = `.${payload.format}`;
+    const opts = {
+      password: payload.password.trim() || undefined,
+      level: payload.level,
+      comment: payload.comment.trim() || undefined,
+      encryptNames: payload.encryptNames,
+      volumeBytes: payload.volumeMb ? Math.round(payload.volumeMb * 1024 * 1024) : undefined,
+    };
+    try {
+      await withJob('pack', payload.name, async () => {
+        if (payload.eachSeparate && sources.length > 1) {
+          for (let i = 0; i < sources.length; i += 1) {
+            const stem = names[i].replace(/\.[^.]+$/, '') || names[i];
+            const outPath = joinPath(targetDir, `${stem}${suffix}`);
+            if (controller.driveArchivePackEx) {
+              await controller.driveArchivePackEx(outPath, [sources[i]], opts);
+            } else {
+              if (opts.password) await controller.driveArchivePack(outPath, [sources[i]], opts.password); else await controller.driveArchivePack(outPath, [sources[i]]);
+            }
+          }
+        } else {
+          const fileName = payload.name.toLowerCase().endsWith(suffix) ? payload.name : `${payload.name}${suffix}`;
+          const outPath = joinPath(targetDir, fileName);
+          if (controller.driveArchivePackEx) {
+            await controller.driveArchivePackEx(outPath, sources, opts);
+          } else {
+            if (opts.password) await controller.driveArchivePack(outPath, sources, opts.password); else await controller.driveArchivePack(outPath, sources);
+          }
+        }
+        if (payload.moveToArchive) {
+          await controller.driveDelete(sources, false);
+        }
+      });
+      await loadDirectory(side, targetDir, 'keep');
+      if (dest.path && sameDirectory(dest.path, targetDir)) await loadDirectory(destSide, dest.path, 'keep');
+    } catch (error) {
+      showError(error);
+    }
+  };
+
   const openPack = () => {
     const pane = panesRef.current[activeRef.current];
     const names = selectedOrCursor(activeRef.current);
@@ -1397,46 +1494,6 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
     }
     const base = names.length === 1 ? archiveFolderStem(names[0]) : 'archive';
     setDialog({ kind: 'pack', name: base, format: 'zip', password: '' });
-  };
-
-  const saveArchive = async (name: string, format: string, password?: string) => {
-    const side = activeRef.current;
-    const pane = panesRef.current[side];
-    const names = selectedOrCursor(side);
-    if (!pane.path || pane.zipPath || !names.length) return;
-    const trimmed = name.trim().replace(/[\\/]/g, '');
-    if (!trimmed) return;
-    const fileName = trimmed.toLowerCase().endsWith(`.${format}`) ? trimmed : `${trimmed}.${format}`;
-    if (archiveKind(fileName) === 'rar') {
-      setDialog({ kind: 'message', text: t('drive.rarWrite') });
-      return;
-    }
-    const single = SINGLE_PACK_FORMATS.includes(format as (typeof SINGLE_PACK_FORMATS)[number]);
-    if (single && (names.length !== 1 || entryAt(pane, names[0])?.directory)) {
-      setDialog({ kind: 'message', text: t('drive.oneFile') });
-      return;
-    }
-    try {
-      let finalName = fileName;
-      if (pane.entries.some((entry) => entry.name.toLowerCase() === fileName.toLowerCase())) {
-        const choice = await askOverwrite(fileName);
-        if (!choice || choice.collision === 'skip') return;
-        if (choice.collision === 'rename') {
-          const stem = archiveFolderStem(fileName);
-          finalName = `${stem} (2).${format}`;
-        }
-      }
-      const sources = names.map((item) => fullPath(pane, item));
-      const cleanPassword = password?.trim();
-      await withJob('pack', finalName, () =>
-        cleanPassword
-          ? controller.driveArchivePack(joinPath(pane.path, finalName), sources, cleanPassword)
-          : controller.driveArchivePack(joinPath(pane.path, finalName), sources),
-      );
-      await loadDirectory(side, pane.path, 'keep');
-    } catch (error) {
-      showError(error);
-    }
   };
 
   const measure = async (side: Side, name: string) => {
@@ -1646,6 +1703,16 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
       event.preventDefault();
       const sortKey: SortKey = event.key === 'F4' ? 'ext' : event.key === 'F5' ? 'date' : event.key === 'F6' ? 'size' : 'name';
       changeSort(side, sortKey);
+      return;
+    }
+    if (event.altKey && event.key === 'F5') {
+      event.preventDefault();
+      openPack();
+      return;
+    }
+    if (event.altKey && event.key === 'F9') {
+      event.preventDefault();
+      openUnpackDialog();
       return;
     }
     if (event.altKey && event.key === 'F7') {
@@ -2248,53 +2315,68 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
         </Modal>
       )}
       {dialog?.kind === 'pack' && (
-        <Modal title={t('drive.saveArchive')} testId="drive-pack-dialog">
-          <label style={{ ...copyStyle, display: 'block' }}>{t('drive.packName')}</label>
-          <input
-            data-testid="drive-pack-name"
-            value={dialog.name}
-            autoFocus
-            onChange={(event) => setDialog({ ...dialog, name: event.target.value })}
-            style={{ ...fieldStyle, width: '100%', marginBottom: 12 }}
-          />
-          <label style={{ ...copyStyle, display: 'block' }}>{t('drive.packFormat')}</label>
-          <select
-            data-testid="drive-pack-format"
-            value={dialog.format}
-            onChange={(event) => setDialog({ ...dialog, format: event.target.value })}
-            style={{ ...fieldStyle, width: '100%', marginBottom: 12 }}
-          >
-            {[...PACK_FORMATS, ...SINGLE_PACK_FORMATS].map((format) => (
-              <option key={format} value={format}>{format}</option>
-            ))}
-          </select>
-          {(dialog.format === 'zip' || dialog.format === '7z') && (
-            controller.isDesktop ? (
+        <ArchivePackDialog
+          defaultName={dialog.name}
+          sourceCount={selectedOrCursor(activeSide).length}
+          singleFileAllowed={selectedOrCursor(activeSide).length === 1 && !entryAt(panes[activeSide], selectedOrCursor(activeSide)[0])?.directory}
+          isDesktop={controller.isDesktop}
+          onClose={() => setDialog(null)}
+          onPack={(payload) => {
+            setDialog(null);
+            void saveArchiveEx(payload);
+          }}
+        />
+      )}
+      {dialog?.kind === 'unpack' && (
+        <ArchiveUnpackDialog
+          archiveNames={dialog.archiveNames}
+          defaultDest={dialog.defaultDest}
+          onClose={() => setDialog(null)}
+          onUnpack={(destDir, intoSeparateFolders, password) => {
+            const paths = dialog.archivePaths;
+            setDialog(null);
+            void (async () => {
+              try {
+                await withJob('extract', dialog.archiveNames[0], async () => {
+                  for (const p of paths) {
+                    await controller.driveArchiveExtract(p, [], destDir, 'overwrite', intoSeparateFolders, password);
+                  }
+                });
+                const destSide = otherSide(activeRef.current);
+                if (panesRef.current[destSide].path) await loadDirectory(destSide, panesRef.current[destSide].path, 'keep');
+              } catch (err) {
+                showError(err);
+              }
+            })();
+          }}
+        />
+      )}
+      {dialog?.kind === 'archiveInfo' && (
+        <Modal title={`${t('drive.archiveProperties')} — ${dialog.name}`} testId="drive-archive-info">
+          <div style={{ display: 'grid', gridTemplateColumns: '140px 1fr', gap: '6px 10px', fontSize: 12, marginBottom: 12 }}>
+            <span style={{ color: 'var(--folio-ink-muted)' }}>{t('drive.packFormat')}:</span><span>{dialog.info.format}</span>
+            <span style={{ color: 'var(--folio-ink-muted)' }}>{t('drive.filesCount')}:</span><span>{dialog.info.fileCount} ({dialog.info.dirCount} {t('drive.folderType').toLowerCase()})</span>
+            <span style={{ color: 'var(--folio-ink-muted)' }}>{t('drive.uncompressedSize')}:</span><span>{formatBytes(dialog.info.uncompressedBytes)}</span>
+            <span style={{ color: 'var(--folio-ink-muted)' }}>{t('drive.compressedSize')}:</span><span>{formatBytes(dialog.info.compressedBytes)} ({dialog.info.ratioPercent}%)</span>
+            <span style={{ color: 'var(--folio-ink-muted)' }}>{t('drive.encryptedLabel')}:</span><span>{dialog.info.encrypted ? 'Yes' : 'No'}</span>
+            {dialog.info.comment && (
               <>
-                <label style={{ ...copyStyle, display: 'block' }}>{t('drive.packPasswordOptional')}</label>
-                <input
-                  type="password"
-                  data-testid="drive-pack-password"
-                  value={dialog.password}
-                  onChange={(event) => setDialog({ ...dialog, password: event.target.value })}
-                  style={{ ...fieldStyle, width: '100%', marginBottom: 12 }}
-                />
+                <span style={{ color: 'var(--folio-ink-muted)' }}>{t('drive.archiveComment')}:</span>
+                <span style={{ whiteSpace: 'pre-wrap' }}>{dialog.info.comment}</span>
               </>
-            ) : (
-              <p data-testid="drive-pack-password-note" style={{ ...copyStyle, fontSize: 12, color: 'var(--folio-ink-muted)' }}>
-                {t('drive.packPasswordDesktopOnly')}
-              </p>
-            )
-          )}
-          <DialogButtons
-            confirm={t('drive.packSave')}
-            onCancel={() => setDialog(null)}
-            onConfirm={() => {
-              const { name, format, password } = dialog;
-              setDialog(null);
-              void saveArchive(name, format, password);
-            }}
-          />
+            )}
+          </div>
+          <DialogButtons confirm={t('drive.close')} onCancel={() => setDialog(null)} onConfirm={() => setDialog(null)} />
+        </Modal>
+      )}
+      {dialog?.kind === 'archiveTest' && (
+        <Modal title={`${t('drive.testArchive')} — ${dialog.name}`} testId="drive-archive-test">
+          <p style={copyStyle}>
+            {dialog.result.ok
+              ? t('drive.archiveTestOk', { count: dialog.result.entriesChecked })
+              : t('drive.archiveTestFailed', { error: dialog.result.error || 'Unknown error' })}
+          </p>
+          <DialogButtons confirm={t('drive.close')} onCancel={() => setDialog(null)} onConfirm={() => setDialog(null)} />
         </Modal>
       )}
       {dialog?.kind === 'password' && (
@@ -2722,7 +2804,10 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
               label: `F8 · ${t('drive.delete')}`,
               run: () => setDialog({ kind: 'delete', permanent: !controller.isDesktop }),
             },
-            { id: 'pack', label: t('drive.saveArchive'), run: () => openPack() },
+            { id: 'pack', label: `Alt+F5 · ${t('drive.saveArchive')}`, run: () => openPack() },
+            { id: 'unpack', label: `Alt+F9 · ${t('drive.extract')}`, run: () => openUnpackDialog() },
+            { id: 'testArchive', label: t('drive.testArchive'), run: () => void testSelectedArchive() },
+            { id: 'archiveInfo', label: t('drive.archiveProperties'), run: () => void showArchiveInfo() },
             { id: 'diff', label: t('drive.compareContents'), run: () => void compareFileContents() },
             { id: 'attributes', label: t('drive.changeAttributesTitle'), run: () => openAttributes(contextMenu.side) },
             { id: 'split', label: t('drive.splitFile'), run: () => openSplitCombine('split', contextMenu.side) },

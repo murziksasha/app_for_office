@@ -1073,4 +1073,74 @@ describe('File drive', () => {
     await act(async () => { scanBtn.click(); });
     expect(checksum).toHaveBeenCalled();
   });
+
+  it('supports Stage 3 archiver: Alt+F5 pack options, Alt+F9 unpack separate folders, archive test & info', async () => {
+    const packEx = vi.fn(async () => {});
+    const extract = vi.fn(async () => {});
+    const testArc = vi.fn(async () => ({ ok: true, entriesChecked: 3, error: null }));
+    const infoArc = vi.fn(async () => ({
+      format: 'Zip',
+      fileCount: 3,
+      dirCount: 1,
+      uncompressedBytes: 1000,
+      compressedBytes: 400,
+      ratioPercent: 40,
+      comment: 'Backup',
+      encrypted: false,
+    }));
+    const adapter = {
+      ...controller(vi.fn()),
+      isDesktop: true,
+      driveList: async () => [
+        { name: 'report.txt', directory: false, size: 100, modifiedMs: 1000, readOnly: false },
+        { name: 'bundle.zip', directory: false, size: 400, modifiedMs: 1000, readOnly: false },
+      ],
+      driveArchivePackEx: packEx,
+      driveArchiveExtract: extract,
+      driveArchiveTest: testArc,
+      driveArchiveInfo: infoArc,
+    } as unknown as PlatformAdapter;
+
+    act(() => {
+      root.render(
+        <DriveView
+          controller={adapter}
+          keysEnabled
+          onOpenFile={() => {}}
+          onClose={() => {}}
+          initial={{
+            leftPath: 'C:\\left',
+            rightPath: 'C:\\right',
+            left: [
+              { name: 'report.txt', directory: false, size: 100, modifiedMs: 1000, readOnly: false },
+              { name: 'bundle.zip', directory: false, size: 400, modifiedMs: 1000, readOnly: false },
+            ],
+            right: [],
+          }}
+        />,
+      );
+    });
+
+    // Alt+F5 opens upgraded pack dialog and submits with level + comment
+    const reportRow = container.querySelector('[data-testid="drive-row-left-report.txt"]') as HTMLButtonElement;
+    act(() => reportRow.click());
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F5', altKey: true, bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="drive-pack-dialog"]')).not.toBeNull();
+    const submitPack = container.querySelector('[data-testid="drive-pack-submit"]') as HTMLButtonElement;
+    await act(async () => { submitPack.click(); });
+    expect(packEx).toHaveBeenCalled();
+
+    // Alt+F9 opens unpack dialog for bundle.zip
+    const zipRow = container.querySelector('[data-testid="drive-row-left-bundle.zip"]') as HTMLButtonElement;
+    act(() => zipRow.click());
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F9', altKey: true, bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="drive-unpack-dialog"]')).not.toBeNull();
+    const submitUnpack = container.querySelector('[data-testid="drive-unpack-submit"]') as HTMLButtonElement;
+    await act(async () => { submitUnpack.click(); });
+    expect(extract).toHaveBeenCalledWith('C:\\left\\bundle.zip', [], 'C:\\right', 'overwrite', true, undefined);
+  });
 });

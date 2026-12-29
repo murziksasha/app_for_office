@@ -157,3 +157,15 @@ Target branch: `feat/total-commander-lite` → PR into `likeTotalCommander`.
   - Synchronize dialog "Compare by content (SHA-256)" option.
 - **Files**: `src/drive/{diff.ts,FileDiffDialog.tsx,AttributesDialog.tsx,SplitCombineDialog.tsx,AdvancedSearchDialog.tsx,DuplicateFinderDialog.tsx,TransferDialog.tsx,BatchRenameDialog.tsx,DriveView.tsx}`, `src/platform/{types,desktop,browser}.ts`, `src-tauri/src/{drive,lib}.rs`, `src/i18n/locales/{en,uk}.json`, `tests/drive_{model,view}.test.*`.
 - **Acceptance**: Typecheck, lint, vitest, Vite build, and Rust `cargo check` (Linux + Windows GNU) + `cargo test` all pass.
+
+---
+
+## Stage 3: Archiver (`feat/tc-stage-3-archiver`)
+- **Status**: Done (ISO/CAB read deferred — no zero-risk pure-Rust ISO/CAB crate added; ZIP, 7z, TAR, GZ, BZ2, XZ, ZST write+read and RAR read fully supported)
+- **Goal**: Total Commander-style archiving (`Alt+F5`, `Alt+F9`), compression levels, volume splitting, AES-256 + 7z header encryption, ZIP comments, per-file packing, move-to-archive, integrity test, and archive properties.
+- **UX / Keys**:
+  - `Alt+F5` Pack dialog: format, compression level (0–9), volume split (MB), password (AES-256 for ZIP/7z), encrypt 7z file names, ZIP comment, separate archive per file, move to archive.
+  - `Alt+F9` Unpack dialog: target folder, unpack each archive into a separate folder, password.
+  - Context menu: Test archive integrity (`folio_drive_archive_test`) and Archive properties with compression ratio & comment (`folio_drive_archive_info`).
+- **Files**: `src-tauri/src/{archive,drive,lib}.rs`, `src/drive/{ArchivePackDialog,ArchiveUnpackDialog,DriveView}.tsx`, `src/platform/{types,desktop,browser}.ts`, `src/i18n/locales/{en,uk}.json`, `tests/drive_view.test.tsx`.
+- **Acceptance**: Typecheck, lint, vitest, Vite build, and Rust `cargo check` (Linux + Windows GNU) + `cargo test` all pass.

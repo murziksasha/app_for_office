@@ -13,6 +13,9 @@ import {
   PlatformFileResult,
   PlatformSaveResult,
   SaveTarget,
+  ArchiveInfo,
+  ArchivePackExOptions,
+  ArchiveTestResult,
   ZipEntryInfo,
 } from './types';
 import { FORMAT_MIME_TYPES } from './browser';
@@ -434,6 +437,26 @@ export class DesktopPlatformAdapter implements PlatformAdapter {
 
   async driveArchivePack(destPath: string, sources: string[], password?: string): Promise<void> {
     await tauriInvoke('folio_drive_archive_pack', { dest: destPath, sources, password: password ?? null });
+  }
+
+  async driveArchivePackEx(destPath: string, sources: string[], options?: ArchivePackExOptions): Promise<void> {
+    await tauriInvoke('folio_drive_archive_pack_ex', {
+      dest: destPath,
+      sources,
+      password: options?.password ?? null,
+      level: options?.level ?? null,
+      comment: options?.comment ?? null,
+      encryptNames: options?.encryptNames ?? false,
+      volumeBytes: options?.volumeBytes ?? null,
+    });
+  }
+
+  async driveArchiveTest(path: string, password?: string): Promise<ArchiveTestResult> {
+    return tauriInvoke<ArchiveTestResult>('folio_drive_archive_test', { path, password: password ?? null });
+  }
+
+  async driveArchiveInfo(path: string, password?: string): Promise<ArchiveInfo> {
+    return tauriInvoke<ArchiveInfo>('folio_drive_archive_info', { path, password: password ?? null });
   }
 
   async driveChecksum(path: string): Promise<DriveChecksum> {
