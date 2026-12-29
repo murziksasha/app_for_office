@@ -5,6 +5,7 @@ import {
   DriveProgress,
   DriveSearchResult,
   ContentSearchMatch,
+  DriveCommandOutput,
   DriveVolume,
   FormatFilter,
   PathStatus,
@@ -445,6 +446,10 @@ export class DesktopPlatformAdapter implements PlatformAdapter {
 
   async driveContentSearch(root: string, query: string): Promise<ContentSearchMatch[]> {
     return tauriInvoke<ContentSearchMatch[]>('folio_drive_content_search', { root, query });
+  }
+
+  async driveRunCommand(cwd: string, command: string): Promise<DriveCommandOutput> {
+    return tauriInvoke<DriveCommandOutput>('folio_drive_run_command', { cwd, command });
   }
 
   async listenDriveProgress(onProgress: (progress: DriveProgress) => void): Promise<() => void> {

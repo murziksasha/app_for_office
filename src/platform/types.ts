@@ -67,6 +67,13 @@ export interface DriveChecksum {
   size: number;
 }
 
+export interface DriveCommandOutput {
+  exitCode: number | null;
+  stdout: string;
+  stderr: string;
+  truncated: boolean;
+}
+
 export interface ContentSearchMatch {
   path: string;
   snippet: string;
@@ -132,6 +139,7 @@ export interface PlatformAdapter {
   driveChecksum(path: string): Promise<DriveChecksum>;
   driveBatchRename(items: Array<[string, string]>): Promise<void>;
   driveContentSearch(root: string, query: string): Promise<ContentSearchMatch[]>;
+  driveRunCommand?(cwd: string, command: string): Promise<DriveCommandOutput>;
   listenDriveProgress(onProgress: (progress: DriveProgress) => void): Promise<() => void>;
 }
 

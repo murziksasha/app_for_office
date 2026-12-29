@@ -860,4 +860,141 @@ describe('File drive', () => {
     });
     expect(list).toHaveBeenCalledWith('C:\\left');
   });
+  it('supports Stage 1 navigation: back/forward/history, view modes, tree, quick view, swap panes, locked tabs, properties, and command line', async () => {
+    const onClose = vi.fn();
+    const runCmd = vi.fn(async () => ({ exitCode: 0, stdout: 'hello\n', stderr: '', truncated: false }));
+    const list = vi.fn(async (path: string) => {
+      if (path.endsWith('sub')) return [{ name: 'nested.txt', directory: false, size: 42, modifiedMs: 1000, readOnly: false }];
+      return [
+        { name: 'sub', directory: true, size: null, modifiedMs: 1000, readOnly: false },
+        { name: 'readme.txt', directory: false, size: 12, modifiedMs: 2000, readOnly: false },
+      ];
+    });
+    const readBytes = vi.fn(async () => new TextEncoder().encode('Quick view content'));
+    const adapter = {
+      ...controller(vi.fn()),
+      isDesktop: true,
+      driveList: list,
+      driveRead: readBytes,
+      driveRunCommand: runCmd,
+      driveVolumes: vi.fn(async () => [{ path: 'C:\\', label: 'OS', freeBytes: 1024 * 1024, totalBytes: 2048 * 1024 }]),
+    } as unknown as PlatformAdapter;
+
+    act(() => {
+      root.render(
+        <DriveView
+          controller={adapter}
+          keysEnabled
+          onOpenFile={() => {}}
+          onClose={onClose}
+          initial={{
+            leftPath: 'C:\\work',
+            rightPath: 'C:\\other',
+            left: [
+              { name: 'sub', directory: true, size: null, modifiedMs: 1000, readOnly: false },
+              { name: 'readme.txt', directory: false, size: 12, modifiedMs: 2000, readOnly: false },
+            ],
+            right: [{ name: 'right.txt', directory: false, size: 9, modifiedMs: 1000, readOnly: false }],
+          }}
+        />,
+      );
+    });
+
+    // Enter subfolder -> Back button becomes enabled -> History dropdown lists paths
+    const subRow = container.querySelector('[data-testid="drive-row-left-sub"]') as HTMLButtonElement;
+    await act(async () => {
+      subRow.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    });
+    const backBtn = container.querySelector('[data-testid="drive-back-left"]') as HTMLButtonElement;
+    expect(backBtn.disabled).toBe(false);
+    const histBtn = container.querySelector('[data-testid="drive-history-left"]') as HTMLButtonElement;
+    act(() => histBtn.click());
+    expect(container.querySelector('[data-testid="drive-history-menu-left"]')).not.toBeNull();
+    await act(async () => {
+      backBtn.click();
+    });
+    const fwdBtn = container.querySelector('[data-testid="drive-forward-left"]') as HTMLButtonElement;
+    expect(fwdBtn.disabled).toBe(false);
+
+    // View modes: Ctrl+F1 (brief), Ctrl+Shift+F1 (thumbnails), Ctrl+F2 (full)
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F1', ctrlKey: true, bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="drive-scroller-left"]')?.getAttribute('data-view-mode')).toBe('brief');
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F1', ctrlKey: true, shiftKey: true, bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="drive-scroller-left"]')?.getAttribute('data-view-mode')).toBe('thumbnails');
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', ctrlKey: true, bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="drive-scroller-left"]')?.getAttribute('data-view-mode')).toBe('full');
+
+    // Tree panel (Ctrl+F8) and Quick View (Ctrl+Q)
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F8', ctrlKey: true, bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="drive-tree-panel"]')).not.toBeNull();
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'q', ctrlKey: true, bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="drive-quick-view"]')).not.toBeNull();
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'q', ctrlKey: true, bubbles: true }));
+    });
+
+    // Lock tab prevents closing with Ctrl+W
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 't', ctrlKey: true, bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="drive-tab-left-1"]')).not.toBeNull();
+    const lockBtn = container.querySelector('[data-testid="drive-tab-lock-left-1"]') as HTMLButtonElement;
+    act(() => lockBtn.click());
+    expect(container.querySelector('[data-testid="drive-tab-close-left-1"]')).toBeNull();
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'w', ctrlKey: true, bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="drive-tab-left-1"]')).not.toBeNull();
+
+    // Swap panes (Ctrl+U)
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'u', ctrlKey: true, bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="drive-row-left-right.txt"]')).not.toBeNull();
+
+    // Alt+Enter opens Properties dialog
+    const rightTxtRow = container.querySelector('[data-testid="drive-row-left-right.txt"]') as HTMLButtonElement;
+    act(() => rightTxtRow.click());
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', altKey: true, bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="drive-properties-dialog"]')).not.toBeNull();
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+
+    // Command line runs after confirmation
+    const cmdInput = container.querySelector('[data-testid="drive-cmdline-input"]') as HTMLInputElement;
+    const cmdForm = container.querySelector('[data-testid="drive-cmdline-form"]') as HTMLFormElement;
+    const nativeSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    act(() => {
+      nativeSetter.call(cmdInput, 'echo hi');
+      cmdInput.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    act(() => {
+      cmdForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    expect(container.querySelector('[data-testid="drive-cmd-confirm"]')).not.toBeNull();
+    const confirmBtn = container.querySelector('[data-testid="drive-cmd-confirm"] button:last-of-type') as HTMLButtonElement;
+    await act(async () => {
+      confirmBtn.click();
+    });
+    expect(runCmd).toHaveBeenCalledWith('C:\\other', 'echo hi');
+    expect(container.querySelector('[data-testid="drive-cmd-output"]')).not.toBeNull();
+
+    // Alt+F4 Exit button closes drive
+    const exitBtn = container.querySelector('[data-testid="drive-key-exit"]') as HTMLButtonElement;
+    act(() => exitBtn.click());
+    expect(onClose).toHaveBeenCalled();
+  });
 });

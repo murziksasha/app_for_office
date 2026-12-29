@@ -7,6 +7,7 @@ import {
   DriveProgress,
   DriveSearchResult,
   ContentSearchMatch,
+  DriveCommandOutput,
   DriveVolume,
   FormatFilter,
   PathStatus,
@@ -543,6 +544,10 @@ export class BrowserPlatformAdapter implements PlatformAdapter {
 
   driveContentSearch(root: string, query: string): Promise<ContentSearchMatch[]> {
     return browserDrive.contentSearch(root, query);
+  }
+
+  driveRunCommand(_cwd: string, _command: string): Promise<DriveCommandOutput> {
+    return Promise.reject(new Error('This action is available in the desktop app.'));
   }
 
   listenDriveProgress(): Promise<() => void> {

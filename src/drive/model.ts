@@ -531,3 +531,73 @@ export function buildSyncPlan(
 
   return actions;
 }
+
+export type ViewMode = 'brief' | 'full' | 'thumbnails';
+
+export type FileIconKind =
+  | 'parent'
+  | 'folder'
+  | 'document'
+  | 'spreadsheet'
+  | 'presentation'
+  | 'pdf'
+  | 'image'
+  | 'archive'
+  | 'code'
+  | 'audio'
+  | 'video'
+  | 'executable'
+  | 'file';
+
+export function rootPath(path: string): string {
+  const trimmed = path.trim();
+  if (!trimmed) return '';
+  // UNC path: \\server\share\sub -> \\server\share
+  const unc = trimmed.match(/^(\\\\[^\\/]+[\\/][^\\/]+)/);
+  if (unc) return unc[1];
+  // Windows drive letter: C:\foo\bar -> C:\
+  const win = trimmed.match(/^([A-Za-z]:)[\\/]?/);
+  if (win) return `${win[1]}\\`;
+  // POSIX absolute path: /foo/bar -> /
+  if (trimmed.startsWith('/')) return '/';
+  // Browser virtual drive root: root/sub -> root
+  const firstSlash = trimmed.search(/[\\/]/);
+  return firstSlash > 0 ? trimmed.slice(0, firstSlash) : trimmed;
+}
+
+const DOC_EXTS = new Set(['docx', 'docm', 'odt', 'rtf', 'txt', 'md', 'markdown', 'tmd', 'tmdx']);
+const SHEET_EXTS = new Set(['xlsx', 'xlsm', 'csv', 'tsv', 'pmd', 'pmdx']);
+const SLIDE_EXTS = new Set(['pptx', 'pptm', 'prd', 'prdx']);
+const CODE_EXTS = new Set(['js', 'jsx', 'ts', 'tsx', 'json', 'html', 'htm', 'css', 'xml', 'yaml', 'yml', 'toml', 'rs', 'py', 'c', 'cpp', 'h', 'java', 'go', 'sh', 'ps1', 'bat', 'sql', 'log', 'ini', 'cfg']);
+const AUDIO_EXTS = new Set(['mp3', 'wav', 'flac', 'ogg', 'm4a', 'aac', 'wma']);
+const VIDEO_EXTS = new Set(['mp4', 'mkv', 'avi', 'mov', 'webm', 'wmv', 'm4v']);
+const EXEC_EXTS = new Set(['exe', 'msi', 'cmd', 'com', 'appimage', 'deb', 'rpm', 'dll', 'so']);
+
+export function fileIconKind(name: string, directory: boolean): FileIconKind {
+  if (name === '..') return 'parent';
+  if (directory) return 'folder';
+  const ext = extensionOf(name);
+  if (ext === 'pdf') return 'pdf';
+  if (isArchiveName(name)) return 'archive';
+  if (IMAGE_EXTENSIONS.has(ext)) return 'image';
+  if (DOC_EXTS.has(ext)) return 'document';
+  if (SHEET_EXTS.has(ext)) return 'spreadsheet';
+  if (SLIDE_EXTS.has(ext)) return 'presentation';
+  if (CODE_EXTS.has(ext)) return 'code';
+  if (AUDIO_EXTS.has(ext)) return 'audio';
+  if (VIDEO_EXTS.has(ext)) return 'video';
+  if (EXEC_EXTS.has(ext)) return 'executable';
+  return 'file';
+}
+
+export function formatVolumeOption(
+  path: string,
+  label: string,
+  freeBytes: number | null,
+  freeLabel: string,
+): string {
+  const parts = [path];
+  if (label && label.toLowerCase() !== path.toLowerCase()) parts.push(`(${label})`);
+  if (freeBytes != null) parts.push(`— ${freeLabel}`);
+  return parts.join(' ');
+}

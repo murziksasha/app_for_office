@@ -13,6 +13,9 @@ import {
   sortEntries,
   wildcardMatch,
   zipChildEntries,
+  rootPath,
+  fileIconKind,
+  formatVolumeOption,
   type DriveEntry,
 } from '../src/drive/model';
 
@@ -156,5 +159,28 @@ describe('Total Commander-lite model helpers', () => {
       ['updated.txt', 'leftToRight', 'newer'],
       ['right.txt', 'rightToLeft', 'missing'],
     ]);
+  });
+
+  it('computes root paths across Windows, UNC, POSIX, and browser drives', () => {
+    expect(rootPath('C:\\Users\\murzi\\Desktop')).toBe('C:\\');
+    expect(rootPath('D:/work/docs')).toBe('D:\\');
+    expect(rootPath('\\\\server\\share\\folder')).toBe('\\\\server\\share');
+    expect(rootPath('/home/box/project')).toBe('/');
+    expect(rootPath('MyDrive/sub/dir')).toBe('MyDrive');
+    expect(rootPath('')).toBe('');
+  });
+
+  it('classifies file icon kinds and formats volume dropdown options', () => {
+    expect(fileIconKind('..', true)).toBe('parent');
+    expect(fileIconKind('docs', true)).toBe('folder');
+    expect(fileIconKind('report.docx', false)).toBe('document');
+    expect(fileIconKind('budget.xlsx', false)).toBe('spreadsheet');
+    expect(fileIconKind('deck.pptx', false)).toBe('presentation');
+    expect(fileIconKind('manual.pdf', false)).toBe('pdf');
+    expect(fileIconKind('photo.png', false)).toBe('image');
+    expect(fileIconKind('backup.7z', false)).toBe('archive');
+    expect(fileIconKind('index.ts', false)).toBe('code');
+    expect(fileIconKind('unknown.xyz', false)).toBe('file');
+    expect(formatVolumeOption('C:\\', 'Windows', 1024, '1 KB free')).toBe('C:\\ (Windows) — 1 KB free');
   });
 });
