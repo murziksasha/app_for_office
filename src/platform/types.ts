@@ -42,6 +42,7 @@ export interface DriveEntry {
   modifiedMs: number | null;
   readOnly: boolean;
   link?: boolean;
+  hidden?: boolean;
 }
 
 export type DriveCollision = 'overwrite' | 'skip' | 'rename' | 'fail';

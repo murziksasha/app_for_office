@@ -5,6 +5,7 @@ export interface DriveEntry {
   modifiedMs: number | null;
   readOnly: boolean;
   link?: boolean;
+  hidden?: boolean;
 }
 
 export type SortKey = 'name' | 'ext' | 'size' | 'date';
@@ -387,4 +388,17 @@ export function invertSelection(names: string[], current: string[]): string[] {
 
 export function selectAllEntries(names: string[]): string[] {
   return names.filter((name) => name !== '..');
+}
+
+export function isHiddenEntry(entry: DriveEntry): boolean {
+  return Boolean(entry.hidden || entry.name.startsWith('.'));
+}
+
+export function matchesQuickFilter(name: string, filter: string): boolean {
+  const trimmed = filter.trim();
+  if (!trimmed) return true;
+  if (trimmed.includes('*') || trimmed.includes('?')) {
+    return wildcardMatch(trimmed, name);
+  }
+  return name.toLowerCase().includes(trimmed.toLowerCase());
 }

@@ -20,6 +20,8 @@ import {
   archiveFolderStem,
   archiveKind,
   isArchiveName,
+  isHiddenEntry,
+  matchesQuickFilter,
   isZipName,
   joinPath,
   PACK_FORMATS,
@@ -50,6 +52,7 @@ interface Pane {
   sortAsc: boolean;
   history: string[];
   historyIndex: number;
+  filter: string;
 }
 
 interface NameDialog {
@@ -106,6 +109,7 @@ function emptyPane(path = '', entries: DriveEntry[] = []): Pane {
     sortAsc: true,
     history: path ? [path] : [],
     historyIndex: path ? 0 : -1,
+    filter: '',
   };
 }
 
@@ -152,13 +156,18 @@ function conflictNameFromError(error: unknown): string | null {
   return raw.slice(idx + 'DRIVE_CONFLICT:'.length).trim() || null;
 }
 
-function visibleEntries(pane: Pane): DriveEntry[] {
+function visibleEntries(pane: Pane, showHidden = false): DriveEntry[] {
   const source = pane.zipPath ? zipChildEntries(pane.zipEntries, pane.zipPrefix) : pane.entries;
-  return sortEntries(source, pane.sortKey, pane.sortAsc);
+  const filtered = source.filter((entry) => {
+    if (!showHidden && isHiddenEntry(entry)) return false;
+    if (pane.filter && !matchesQuickFilter(entry.name, pane.filter)) return false;
+    return true;
+  });
+  return sortEntries(filtered, pane.sortKey, pane.sortAsc);
 }
 
-function rowNames(pane: Pane): string[] {
-  const names = visibleEntries(pane).map((entry) => entry.name);
+function rowNames(pane: Pane, showHidden = false): string[] {
+  const names = visibleEntries(pane, showHidden).map((entry) => entry.name);
   const showParent = Boolean(pane.zipPath || parentPath(pane.path));
   return showParent ? ['..', ...names] : names;
 }
@@ -177,6 +186,10 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
   const [dialog, setDialog] = useState<Dialog>(null);
   const [job, setJob] = useState<DriveProgress | null>(null);
   const [viewer, setViewer] = useState<{ name: string; text?: string; url?: string } | null>(null);
+  const [showHidden, setShowHidden] = useState(false);
+  const showHiddenRef = useRef(showHidden);
+  showHiddenRef.current = showHidden;
+  const filterInputRefs = useRef<{ left: HTMLInputElement | null; right: HTMLInputElement | null }>({ left: null, right: null });
   const panesRef = useRef(panes);
   const activeRef = useRef(activeSide);
   const dialogRef = useRef(dialog);
@@ -215,13 +228,13 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
 
   const changeSort = (side: Side, sortKey: SortKey) => {
     update(side, (current) => {
-      const currentName = rowNames(current)[current.cursor];
+      const currentName = rowNames(current, showHiddenRef.current)[current.cursor];
       const nextPane: Pane = {
         ...current,
         sortKey,
         sortAsc: current.sortKey === sortKey ? !current.sortAsc : true,
       };
-      const nextNames = rowNames(nextPane);
+      const nextNames = rowNames(nextPane, showHiddenRef.current);
       const nextCursor = currentName ? nextNames.indexOf(currentName) : -1;
       return {
         ...nextPane,
@@ -269,6 +282,7 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
           anchor: 0,
           history,
           historyIndex,
+          filter: '',
         };
       });
       return true;
@@ -391,12 +405,12 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
   const selectedOrCursor = (side: Side): string[] => {
     const pane = panesRef.current[side];
     if (pane.selected.length) return pane.selected;
-    const name = rowNames(pane)[pane.cursor];
+    const name = rowNames(pane, showHiddenRef.current)[pane.cursor];
     return name && name !== '..' ? [name] : [];
   };
 
   const entryAt = (pane: Pane, name: string): DriveEntry | undefined => {
-    return visibleEntries(pane).find((entry) => entry.name === name);
+    return visibleEntries(pane, showHiddenRef.current).find((entry) => entry.name === name);
   };
 
   const fullPath = (pane: Pane, name: string): string => joinPath(pane.path, name);
@@ -653,7 +667,7 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
     const ok = await loadDirectory(side, pane.path, 'keep');
     if (ok) {
       update(side, (current) => {
-        const idx = rowNames(current).indexOf(name);
+        const idx = rowNames(current, showHiddenRef.current).indexOf(name);
         return idx >= 0 ? { ...current, cursor: idx } : current;
       });
     }
@@ -667,7 +681,7 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
     const ok = await loadDirectory(side, pane.path, 'keep');
     if (ok) {
       update(side, (current) => {
-        const idx = rowNames(current).indexOf(name);
+        const idx = rowNames(current, showHiddenRef.current).indexOf(name);
         return idx >= 0 ? { ...current, cursor: idx } : current;
       });
     }
@@ -682,7 +696,7 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
     const ok = await loadDirectory(side, pane.path, 'keep');
     if (ok) {
       update(side, (cur) => {
-        const idx = rowNames(cur).indexOf(name);
+        const idx = rowNames(cur, showHiddenRef.current).indexOf(name);
         return idx >= 0 ? { ...cur, cursor: idx } : cur;
       });
     }
@@ -884,7 +898,7 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
     }
     const side = activeRef.current;
     const pane = panesRef.current[side];
-    const names = rowNames(pane);
+    const names = rowNames(pane, showHiddenRef.current);
     const moveCursor = (next: number, mode: 'replace' | 'toggle' | 'range' | 'keep') => {
       const index = Math.max(0, Math.min(names.length - 1, next));
       if (mode === 'keep') {
@@ -930,9 +944,19 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
       setDialog({ kind: 'search', pattern: '*', contentMode: false, matches: [], truncated: false });
       return;
     }
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'h') {
+      event.preventDefault();
+      setShowHidden((prev) => !prev);
+      return;
+    }
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 's') {
+      event.preventDefault();
+      filterInputRefs.current[side]?.focus();
+      return;
+    }
     if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'a') {
       event.preventDefault();
-      update(side, (current) => ({ ...current, selected: selectAllEntries(rowNames(current)) }));
+      update(side, (current) => ({ ...current, selected: selectAllEntries(rowNames(current, showHiddenRef.current)) }));
       return;
     }
     if (event.code === 'NumpadAdd' || (!event.ctrlKey && !event.altKey && !event.metaKey && event.key === '+')) {
@@ -947,7 +971,7 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
     }
     if (event.code === 'NumpadMultiply' || (!event.ctrlKey && !event.altKey && !event.metaKey && event.key === '*')) {
       event.preventDefault();
-      update(side, (current) => ({ ...current, selected: invertSelection(rowNames(current), current.selected) }));
+      update(side, (current) => ({ ...current, selected: invertSelection(rowNames(current, showHiddenRef.current), current.selected) }));
       return;
     }
     if (event.key.length === 1 && !event.ctrlKey && !event.altKey && !event.metaKey && event.key !== ' ') {
@@ -1132,7 +1156,7 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
     setDialog(null);
     if (!parent) return;
     void loadDirectory(side, parent, 'push').then(() => {
-      update(side, (pane) => ({ ...pane, selected: [name], cursor: Math.max(0, rowNames({ ...pane, path: parent }).indexOf(name)) }));
+      update(side, (pane) => ({ ...pane, selected: [name], cursor: Math.max(0, rowNames({ ...pane, path: parent }, showHiddenRef.current).indexOf(name)) }));
     });
   };
 
@@ -1141,6 +1165,14 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
       <header style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', borderBottom: '1px solid var(--folio-border)', background: 'var(--folio-ribbon-bg)' }}>
         <FileDriveButton active onClick={onClose} />
         <strong style={{ fontSize: 13 }}>{t('drive.title')}</strong>
+        <button
+          type="button"
+          data-testid="drive-toggle-hidden"
+          onClick={() => setShowHidden((prev) => !prev)}
+          style={{ ...quietButton, background: showHidden ? 'var(--folio-accent)' : quietButton.background, color: showHidden ? 'var(--folio-accent-contrast, white)' : quietButton.color }}
+        >
+          {showHidden ? t('drive.hideHidden') : t('drive.showHidden')}
+        </button>
         {job && !job.finished && (
           <span style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center', fontSize: 12 }}>
             <span>{job.currentName}</span>
@@ -1157,6 +1189,9 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
             active={activeSide === side}
             volumes={volumes}
             desktop={controller.isDesktop}
+            showHidden={showHidden}
+            onFilter={(value) => update(side, (current) => ({ ...current, filter: value, cursor: 0 }))}
+            filterInputRef={(el) => { filterInputRefs.current[side] = el; }}
             onFocus={() => setActiveSide(side)}
             onVolume={(path) => void prepareGrant(side, path)}
             onChoose={() => void chooseFolder(side)}
@@ -1164,7 +1199,7 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
             onSort={(sortKey) => changeSort(side, sortKey)}
             onHeightChange={(h) => { paneHeightsRef.current[side] = h; }}
             onRow={(index, mode) => {
-              const names = rowNames(panes[side]);
+              const names = rowNames(panes[side], showHidden);
               const selection = applySelection(names, panes[side].selected, panes[side].anchor, index, mode);
               update(side, (pane) => ({ ...pane, ...selection }));
             }}
@@ -1174,7 +1209,7 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
       </div>
       <footer style={{ display: 'flex', gap: 6, padding: 8, borderTop: '1px solid var(--folio-border)', background: 'var(--folio-ribbon-bg)' }}>
         <KeyButton testId="drive-key-f3" label="F3" title={t('drive.view')} onClick={() => void preview(activeSide)} />
-        <KeyButton testId="drive-key-f4" label="F4" title={t('drive.edit')} onClick={() => void activate(activeSide, rowNames(panes[activeSide])[panes[activeSide].cursor] || '')} />
+        <KeyButton testId="drive-key-f4" label="F4" title={t('drive.edit')} onClick={() => void activate(activeSide, rowNames(panes[activeSide], showHidden)[panes[activeSide].cursor] || '')} />
         <KeyButton testId="drive-key-f5" label="F5" title={t('drive.copy')} onClick={() => void transfer('copy')} />
         <KeyButton testId="drive-key-f6" label="F6" title={t('drive.move')} onClick={() => void transfer('move')} />
         <KeyButton testId="drive-key-f7" label="F7" title={t('drive.newFolder')} onClick={() => setDialog({ kind: 'name', mode: 'mkdir', value: '' })} />
@@ -1387,7 +1422,7 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
                 setDialog(null);
                 update(activeRef.current, (current) => ({
                   ...current,
-                  selected: selectByMask(rowNames(current), current.selected, value, mode),
+                  selected: selectByMask(rowNames(current, showHiddenRef.current), current.selected, value, mode),
                 }));
               }
             }}
@@ -1401,7 +1436,7 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
               setDialog(null);
               update(activeRef.current, (current) => ({
                 ...current,
-                selected: selectByMask(rowNames(current), current.selected, value, mode),
+                selected: selectByMask(rowNames(current, showHiddenRef.current), current.selected, value, mode),
               }));
             }}
           />
@@ -1429,6 +1464,9 @@ function PaneView({
   active,
   volumes,
   desktop,
+  showHidden,
+  onFilter,
+  filterInputRef,
   onFocus,
   onVolume,
   onChoose,
@@ -1443,6 +1481,9 @@ function PaneView({
   active: boolean;
   volumes: DriveVolume[] | null;
   desktop: boolean;
+  showHidden: boolean;
+  onFilter: (value: string) => void;
+  filterInputRef: (el: HTMLInputElement | null) => void;
   onFocus: () => void;
   onVolume: (path: string) => void;
   onChoose: () => void;
@@ -1452,8 +1493,8 @@ function PaneView({
   onOpen: (name: string) => void;
   onHeightChange: (height: number) => void;
 }) {
-  const names = rowNames(pane);
-  const entries = visibleEntries(pane);
+  const names = rowNames(pane, showHidden);
+  const entries = visibleEntries(pane, showHidden);
   const byName = new Map(entries.map((entry) => [entry.name, entry]));
   const [scroll, setScroll] = useState(0);
   const [height, setHeight] = useState(280);
@@ -1514,6 +1555,35 @@ function PaneView({
       >
         <input aria-label={t('drive.path')} value={draftPath} onChange={(event) => setDraftPath(event.target.value)} style={{ ...fieldStyle, width: '100%' }} />
       </form>
+      <div style={{ display: 'flex', gap: 4, padding: '0 6px 6px' }}>
+        <input
+          ref={filterInputRef}
+          data-testid={`drive-filter-${side}`}
+          aria-label={t('drive.filterPlaceholder')}
+          placeholder={t('drive.filterPlaceholder')}
+          value={pane.filter}
+          onChange={(event) => onFilter(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') {
+              event.preventDefault();
+              onFilter('');
+              event.currentTarget.blur();
+            }
+          }}
+          style={{ ...fieldStyle, flex: 1, fontSize: 11, padding: '2px 6px' }}
+        />
+        {pane.filter && (
+          <button
+            type="button"
+            data-testid={`drive-filter-clear-${side}`}
+            title={t('drive.clearFilter')}
+            onClick={() => onFilter('')}
+            style={{ ...quietButton, padding: '2px 6px', fontSize: 11 }}
+          >
+            ×
+          </button>
+        )}
+      </div>
       <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 0.4fr 0.6fr 1fr', gap: 4, padding: '0 8px 4px', fontSize: 11, color: 'var(--folio-ink-muted)' }}>
         <button type="button" onClick={() => onSort('name')} style={headerButton}>{t('drive.name')}</button>
         <button type="button" onClick={() => onSort('ext')} style={headerButton}>{t('drive.ext')}</button>

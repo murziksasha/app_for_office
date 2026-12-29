@@ -515,4 +515,50 @@ describe('File drive', () => {
     expect(isMarked('b.md')).toBe(false);
     expect(isMarked('c.txt')).toBe(true);
   });
+
+  it('filters current folder with quick filter and toggles hidden files with Ctrl+H', () => {
+    const entries = [
+      { name: '.env', directory: false, size: 10, modifiedMs: 1, readOnly: false },
+      { name: 'secret.dat', directory: false, size: 20, modifiedMs: 2, readOnly: false, hidden: true },
+      { name: 'report.txt', directory: false, size: 30, modifiedMs: 3, readOnly: false },
+      { name: 'notes.md', directory: false, size: 40, modifiedMs: 4, readOnly: false },
+    ];
+    act(() => {
+      root.render(
+        <DriveView
+          controller={controller(vi.fn())}
+          keysEnabled
+          onOpenFile={() => {}}
+          onClose={() => {}}
+          initial={{ leftPath: 'C:\\left', rightPath: 'C:\\right', left: entries, right: [] }}
+        />,
+      );
+    });
+    // Hidden files are hidden by default
+    expect(container.querySelector('[data-testid="drive-row-left-.env"]')).toBeNull();
+    expect(container.querySelector('[data-testid="drive-row-left-secret.dat"]')).toBeNull();
+    expect(container.querySelector('[data-testid="drive-row-left-report.txt"]')).not.toBeNull();
+
+    // Ctrl+H shows hidden files
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'h', ctrlKey: true, bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="drive-row-left-.env"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="drive-row-left-secret.dat"]')).not.toBeNull();
+
+    // Quick filter narrows rows
+    const filterInput = container.querySelector('[data-testid="drive-filter-left"]') as HTMLInputElement;
+    const nativeSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    act(() => {
+      nativeSetter.call(filterInput, 'rep');
+      filterInput.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="drive-row-left-report.txt"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="drive-row-left-notes.md"]')).toBeNull();
+
+    // Clear filter restores all visible rows
+    const clearBtn = container.querySelector('[data-testid="drive-filter-clear-left"]') as HTMLButtonElement;
+    act(() => clearBtn.click());
+    expect(container.querySelector('[data-testid="drive-row-left-notes.md"]')).not.toBeNull();
+  });
 });

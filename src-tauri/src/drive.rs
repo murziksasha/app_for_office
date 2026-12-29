@@ -40,6 +40,7 @@ pub struct DriveEntry {
     pub modified_ms: Option<u64>,
     pub read_only: bool,
     pub link: bool,
+    pub hidden: bool,
 }
 
 #[derive(serde::Serialize)]
@@ -181,6 +182,22 @@ fn is_reparse_point(path: &Path) -> bool {
     {
         false
     }
+}
+
+fn is_hidden_entry(name: &str, meta: Option<&fs::Metadata>) -> bool {
+    if name.starts_with('.') {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
+        if let Some(item) = meta {
+            return item.file_attributes() & FILE_ATTRIBUTE_HIDDEN != 0;
+        }
+    }
+    let _ = meta;
+    false
 }
 
 fn path_contains_reparse(path: &Path) -> bool {
@@ -990,6 +1007,7 @@ pub fn folio_drive_list(path: String, state: State<AppState>) -> Result<Vec<Driv
             modified_ms: meta.as_ref().and_then(modified_ms),
             read_only: meta.as_ref().map(|item| item.permissions().readonly()).unwrap_or(false),
             link,
+            hidden: is_hidden_entry(&name, meta.as_ref()),
         });
     }
     Ok(entries)

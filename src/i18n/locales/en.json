@@ -760,6 +760,10 @@
     "selectMaskTitle": "Select by mask",
     "deselectMaskTitle": "Deselect by mask",
     "maskHint": "Wildcard mask (e.g. *.txt, report*):",
-    "apply": "Apply"
+    "apply": "Apply",
+    "filterPlaceholder": "Filter folder (Ctrl+S)...",
+    "clearFilter": "Clear filter",
+    "showHidden": "Show hidden",
+    "hideHidden": "Hide hidden"
   }
 }
