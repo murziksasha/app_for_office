@@ -776,4 +776,88 @@ describe('File drive', () => {
     expect(copy).toHaveBeenCalledWith(['C:\\left\\newer.txt'], 'C:\\right', 'overwrite', expect.any(Function));
     expect(copy).toHaveBeenCalledWith(['C:\\right\\only-right.txt'], 'C:\\left', 'fail', expect.any(Function));
   });
+
+  it('fixes minor bugs: quick-search preserves selection, Escape resolves password prompt, path bar works inside archive', async () => {
+    const entries = [
+      { name: 'alpha.txt', directory: false, size: 1, modifiedMs: 1, readOnly: false },
+      { name: 'beta.txt', directory: false, size: 2, modifiedMs: 2, readOnly: false },
+      { name: 'locked.zip', directory: false, size: 3, modifiedMs: 3, readOnly: false },
+    ];
+    let pwAttempts = 0;
+    const archiveList = vi.fn(async (p: string, pw?: string) => {
+      if (p.endsWith('locked.zip') && !pw) {
+        pwAttempts += 1;
+        throw new Error('This archive is password-protected.');
+      }
+      return [{ name: 'sub/inner.txt', directory: false, size: 5 }];
+    });
+    const list = vi.fn(async () => entries);
+    const adapter = {
+      ...controller(vi.fn()),
+      driveList: list,
+      driveArchiveList: archiveList,
+    } as unknown as PlatformAdapter;
+    act(() => {
+      root.render(
+        <DriveView
+          controller={adapter}
+          keysEnabled
+          onOpenFile={() => {}}
+          onClose={() => {}}
+          initial={{ leftPath: 'C:\\left', rightPath: 'C:\\right', left: entries, right: [] }}
+        />,
+      );
+    });
+    // 1. Mark alpha.txt, then quick-search 'b' -> cursor moves to beta.txt without clearing alpha.txt selection
+    const alphaRow = container.querySelector('[data-testid="drive-row-left-alpha.txt"]') as HTMLButtonElement;
+    act(() => alphaRow.click());
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'b', bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="drive-row-left-alpha.txt"]')?.getAttribute('data-marked')).toBe('true');
+    expect(container.querySelector('[data-testid="drive-row-left-beta.txt"]')?.getAttribute('data-cursor')).toBe('true');
+
+    // 2. Open locked.zip -> password dialog opens -> press Escape inside input resolves promise cleanly
+    const zipRow = container.querySelector('[data-testid="drive-row-left-locked.zip"]') as HTMLButtonElement;
+    await act(async () => {
+      zipRow.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    });
+    const pwInput = container.querySelector('[data-testid="drive-password-input"]') as HTMLInputElement;
+    expect(pwInput).not.toBeNull();
+    await act(async () => {
+      pwInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="drive-password-dialog"]')).toBeNull();
+    expect(pwAttempts).toBe(1);
+
+    // 3. Submit path bar to enter archive then navigate to inner folder and back out to real folder
+    const pathInput = container.querySelector('[data-testid="drive-pane-left"] form input') as HTMLInputElement;
+    const form = pathInput.closest('form') as HTMLFormElement;
+    const nativeSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    archiveList.mockResolvedValueOnce([{ name: 'sub/inner.txt', directory: false, size: 5 }]);
+    act(() => {
+      nativeSetter.call(pathInput, 'C:\\left\\data.zip');
+      pathInput.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    expect(container.querySelector('[data-testid="drive-row-left-sub"]')).not.toBeNull();
+    act(() => {
+      nativeSetter.call(pathInput, 'C:\\left\\data.zip/sub');
+      pathInput.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    expect(container.querySelector('[data-testid="drive-row-left-inner.txt"]')).not.toBeNull();
+    act(() => {
+      nativeSetter.call(pathInput, 'C:\\left');
+      pathInput.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    expect(list).toHaveBeenCalledWith('C:\\left');
+  });
 });

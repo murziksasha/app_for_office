@@ -527,6 +527,32 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
     }
   };
 
+  const submitPath = async (side: Side, raw: string) => {
+    const trimmed = raw.trim();
+    if (!trimmed) return;
+    const pane = panesRef.current[side];
+    if (pane.zipPath) {
+      const normZip = pane.zipPath.replace(/[\\/]+$/, '');
+      const normInput = trimmed.replace(/[\\/]+$/, '');
+      if (normInput.toLowerCase() === normZip.toLowerCase()) {
+        update(side, (current) => ({ ...current, zipPrefix: '', selected: [], cursor: 0 }));
+        return;
+      }
+      const lowerTrimmed = trimmed.toLowerCase();
+      const lowerZip = normZip.toLowerCase();
+      if (lowerTrimmed.startsWith(lowerZip + '/') || lowerTrimmed.startsWith(lowerZip + '\\')) {
+        const inner = trimmed.slice(normZip.length + 1).replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+        update(side, (current) => ({ ...current, zipPrefix: inner ? inner + '/' : '', selected: [], cursor: 0 }));
+        return;
+      }
+    }
+    if (isArchiveName(trimmed)) {
+      await openZip(side, trimmed);
+      return;
+    }
+    await loadDirectory(side, trimmed, 'push', true);
+  };
+
   useEffect(() => {
     if (!archivePath) return;
     let cancelled = false;
@@ -1074,6 +1100,7 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
         if (viewerRef.current?.url) URL.revokeObjectURL(viewerRef.current.url);
         setViewer(null);
         if (dialogRef.current?.kind === 'overwrite') finishOverwrite(null);
+        else if (dialogRef.current?.kind === 'password') finishArchivePassword(null);
         else setDialog(null);
         return;
       }
@@ -1207,7 +1234,7 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
       const text = now - typed.current.at < 700 ? `${typed.current.text}${event.key}` : event.key;
       typed.current = { text, at: now };
       const found = names.findIndex((name) => name !== '..' && name.toLowerCase().startsWith(text.toLowerCase()));
-      if (found >= 0) moveCursor(found, 'replace');
+      if (found >= 0) moveCursor(found, 'keep');
       return;
     }
     switch (event.key) {
@@ -1466,7 +1493,7 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
             onFocus={() => setActiveSide(side)}
             onVolume={(path) => void prepareGrant(side, path)}
             onChoose={() => void chooseFolder(side)}
-            onPath={(path) => void loadDirectory(side, path, 'push', true)}
+            onPath={(path) => void submitPath(side, path)}
             onSort={(sortKey) => changeSort(side, sortKey)}
             onHeightChange={(h) => { paneHeightsRef.current[side] = h; }}
             onRow={(index, mode) => {
@@ -1702,6 +1729,9 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
               if (event.key === 'Enter') {
                 event.preventDefault();
                 finishArchivePassword(dialog.value);
+              } else if (event.key === 'Escape') {
+                event.preventDefault();
+                finishArchivePassword(null);
               }
             }}
             style={{ ...fieldStyle, width: '100%', marginBottom: 12 }}
