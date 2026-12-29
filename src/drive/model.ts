@@ -427,3 +427,107 @@ export function formatHexDump(bytes: Uint8Array, maxBytes = 64 * 1024): string {
   }
   return lines.join('\n');
 }
+
+export interface FolderDiff {
+  leftMarked: string[];
+  rightMarked: string[];
+}
+
+export type SyncDirection = 'leftToRight' | 'rightToLeft' | 'twoWay';
+
+export interface SyncAction {
+  name: string;
+  direction: 'leftToRight' | 'rightToLeft';
+  reason: 'missing' | 'newer' | 'different';
+  existsAtDest: boolean;
+  selected: boolean;
+}
+
+const MTIME_TOLERANCE_MS = 2000;
+
+export function compareFolders(left: DriveEntry[], right: DriveEntry[]): FolderDiff {
+  const leftMap = new Map(left.filter((e) => !e.link).map((e) => [e.name.toLowerCase(), e]));
+  const rightMap = new Map(right.filter((e) => !e.link).map((e) => [e.name.toLowerCase(), e]));
+  const leftMarked: string[] = [];
+  const rightMarked: string[] = [];
+
+  for (const [key, l] of leftMap) {
+    const r = rightMap.get(key);
+    if (!r) {
+      leftMarked.push(l.name);
+      continue;
+    }
+    if (l.directory || r.directory) continue;
+    const lm = l.modifiedMs ?? 0;
+    const rm = r.modifiedMs ?? 0;
+    const diffTime = Math.abs(lm - rm) > MTIME_TOLERANCE_MS;
+    const diffSize = l.size !== r.size;
+    if (diffTime) {
+      if (lm > rm) leftMarked.push(l.name);
+      else rightMarked.push(r.name);
+    } else if (diffSize) {
+      leftMarked.push(l.name);
+      rightMarked.push(r.name);
+    }
+  }
+
+  for (const [key, r] of rightMap) {
+    if (!leftMap.has(key)) {
+      rightMarked.push(r.name);
+    }
+  }
+
+  return { leftMarked, rightMarked };
+}
+
+export function buildSyncPlan(
+  left: DriveEntry[],
+  right: DriveEntry[],
+  mode: SyncDirection,
+): SyncAction[] {
+  const leftMap = new Map(left.filter((e) => !e.link).map((e) => [e.name.toLowerCase(), e]));
+  const rightMap = new Map(right.filter((e) => !e.link).map((e) => [e.name.toLowerCase(), e]));
+  const actions: SyncAction[] = [];
+
+  if (mode === 'leftToRight' || mode === 'twoWay') {
+    for (const [key, l] of leftMap) {
+      const r = rightMap.get(key);
+      if (!r) {
+        actions.push({ name: l.name, direction: 'leftToRight', reason: 'missing', existsAtDest: false, selected: true });
+      } else if (!l.directory && !r.directory) {
+        const lm = l.modifiedMs ?? 0;
+        const rm = r.modifiedMs ?? 0;
+        if (lm - rm > MTIME_TOLERANCE_MS) {
+          actions.push({ name: l.name, direction: 'leftToRight', reason: 'newer', existsAtDest: true, selected: true });
+        } else if (Math.abs(lm - rm) <= MTIME_TOLERANCE_MS && l.size !== r.size) {
+          actions.push({
+            name: l.name,
+            direction: 'leftToRight',
+            reason: 'different',
+            existsAtDest: true,
+            selected: mode === 'leftToRight',
+          });
+        }
+      }
+    }
+  }
+
+  if (mode === 'rightToLeft' || mode === 'twoWay') {
+    for (const [key, r] of rightMap) {
+      const l = leftMap.get(key);
+      if (!l) {
+        actions.push({ name: r.name, direction: 'rightToLeft', reason: 'missing', existsAtDest: false, selected: true });
+      } else if (!l.directory && !r.directory) {
+        const lm = l.modifiedMs ?? 0;
+        const rm = r.modifiedMs ?? 0;
+        if (rm - lm > MTIME_TOLERANCE_MS) {
+          actions.push({ name: r.name, direction: 'rightToLeft', reason: 'newer', existsAtDest: true, selected: true });
+        } else if (mode === 'rightToLeft' && Math.abs(lm - rm) <= MTIME_TOLERANCE_MS && l.size !== r.size) {
+          actions.push({ name: r.name, direction: 'rightToLeft', reason: 'different', existsAtDest: true, selected: true });
+        }
+      }
+    }
+  }
+
+  return actions;
+}

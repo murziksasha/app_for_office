@@ -779,6 +779,17 @@
     "viewerText": "Текст",
     "viewerImage": "Зображення",
     "viewerPrev": "Попередній",
-    "viewerNext": "Наступний"
+    "viewerNext": "Наступний",
+    "compare": "Порівняти",
+    "sync": "Синхронізація",
+    "syncTitle": "Синхронізація папок",
+    "syncLeftToRight": "Ліва → Права",
+    "syncRightToLeft": "Права → Ліва",
+    "syncTwoWay": "Двостороння (новіші)",
+    "syncEmpty": "Папки вже синхронізовані.",
+    "syncApply": "Синхронізувати",
+    "syncMissing": "відсутній",
+    "syncNewer": "новіший",
+    "syncDifferent": "інший розмір"
   }
 }

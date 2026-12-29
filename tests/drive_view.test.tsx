@@ -724,4 +724,56 @@ describe('File drive', () => {
     await act(async () => nextBtn.click());
     expect(container.querySelector('[data-testid="drive-viewer-hex-content"]')?.textContent).toContain('de ad be ef');
   });
+
+  it('compares folders (Shift+F2) and previews/applies synchronization', async () => {
+    const leftEntries = [
+      { name: 'same.txt', directory: false, size: 10, modifiedMs: 10000, readOnly: false },
+      { name: 'only-left.txt', directory: false, size: 20, modifiedMs: 10000, readOnly: false },
+      { name: 'newer.txt', directory: false, size: 30, modifiedMs: 20000, readOnly: false },
+    ];
+    const rightEntries = [
+      { name: 'same.txt', directory: false, size: 10, modifiedMs: 10000, readOnly: false },
+      { name: 'only-right.txt', directory: false, size: 15, modifiedMs: 10000, readOnly: false },
+      { name: 'newer.txt', directory: false, size: 25, modifiedMs: 10000, readOnly: false },
+    ];
+    const copy = vi.fn(async () => {});
+    const adapter = {
+      ...controller(copy),
+      driveList: async (p: string) => (p === 'C:\\left' ? leftEntries : rightEntries),
+    } as unknown as PlatformAdapter;
+    act(() => {
+      root.render(
+        <DriveView
+          controller={adapter}
+          keysEnabled
+          onOpenFile={() => {}}
+          onClose={() => {}}
+          initial={{ leftPath: 'C:\\left', rightPath: 'C:\\right', left: leftEntries, right: rightEntries }}
+        />,
+      );
+    });
+    // Shift+F2 compares folders
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', shiftKey: true, bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="drive-row-left-only-left.txt"]')?.getAttribute('data-marked')).toBe('true');
+    expect(container.querySelector('[data-testid="drive-row-left-newer.txt"]')?.getAttribute('data-marked')).toBe('true');
+    expect(container.querySelector('[data-testid="drive-row-left-same.txt"]')?.getAttribute('data-marked')).toBeNull();
+    expect(container.querySelector('[data-testid="drive-row-right-only-right.txt"]')?.getAttribute('data-marked')).toBe('true');
+
+    // Open Sync dialog -> two-way mode -> apply
+    const syncBtn = container.querySelector('[data-testid="drive-sync-btn"]') as HTMLButtonElement;
+    act(() => syncBtn.click());
+    expect(container.querySelector('[data-testid="drive-sync"]')).not.toBeNull();
+    const twoWayBtn = container.querySelector('[data-testid="drive-sync-mode-twoWay"]') as HTMLButtonElement;
+    act(() => twoWayBtn.click());
+    // Should preview 3 actions: only-left (L->R), newer (L->R), only-right (R->L)
+    expect(container.querySelectorAll('[data-testid^="drive-sync-row-"]').length).toBe(3);
+
+    const applyBtn = Array.from(container.querySelectorAll('[data-testid="drive-sync"] button')).pop() as HTMLButtonElement;
+    await act(async () => applyBtn.click());
+    expect(copy).toHaveBeenCalledWith(['C:\\left\\only-left.txt'], 'C:\\right', 'fail', expect.any(Function));
+    expect(copy).toHaveBeenCalledWith(['C:\\left\\newer.txt'], 'C:\\right', 'overwrite', expect.any(Function));
+    expect(copy).toHaveBeenCalledWith(['C:\\right\\only-right.txt'], 'C:\\left', 'fail', expect.any(Function));
+  });
 });

@@ -6,6 +6,8 @@ import { BatchRenameDialog } from './BatchRenameDialog';
 import {
   applySelection,
   baseName,
+  buildSyncPlan,
+  compareFolders,
   canOpenInFolio,
   destIsInsideSource,
   DRIVE_OPEN_LIMIT,
@@ -36,6 +38,8 @@ import {
   zipChildEntries,
   zipFullName,
   type SortKey,
+  type SyncAction,
+  type SyncDirection,
 } from './model';
 
 type Side = 'left' | 'right';
@@ -115,6 +119,7 @@ type Dialog =
   | { kind: 'checksum'; name: string; sha256: string; crc32: string; size: number }
   | { kind: 'mask'; mode: 'add' | 'remove'; value: string }
   | { kind: 'favorites' }
+  | { kind: 'sync'; mode: SyncDirection; actions: SyncAction[] }
   | null;
 
 export interface DriveViewProps {
@@ -335,6 +340,50 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
       saveFavorites(next);
       return next;
     });
+  };
+
+  const compareBothPanes = () => {
+    const leftEntries = visibleEntries(panesRef.current.left, showHiddenRef.current);
+    const rightEntries = visibleEntries(panesRef.current.right, showHiddenRef.current);
+    const diff = compareFolders(leftEntries, rightEntries);
+    update('left', (current) => ({ ...current, selected: diff.leftMarked }));
+    update('right', (current) => ({ ...current, selected: diff.rightMarked }));
+  };
+
+  const openSync = (mode: SyncDirection = 'leftToRight') => {
+    const left = panesRef.current.left;
+    const right = panesRef.current.right;
+    if (!left.path || !right.path || left.zipPath || right.zipPath) return;
+    const actions = buildSyncPlan(
+      visibleEntries(left, showHiddenRef.current),
+      visibleEntries(right, showHiddenRef.current),
+      mode,
+    );
+    setDialog({ kind: 'sync', mode, actions });
+  };
+
+  const applySync = async (actions: SyncAction[]) => {
+    const left = panesRef.current.left;
+    const right = panesRef.current.right;
+    if (!left.path || !right.path || left.zipPath || right.zipPath) return;
+    const chosen = actions.filter((a) => a.selected);
+    if (!chosen.length) return;
+    try {
+      try {
+        for (const item of chosen) {
+          const fromPane = item.direction === 'leftToRight' ? left : right;
+          const toPane = item.direction === 'leftToRight' ? right : left;
+          const src = fullPath(fromPane, item.name);
+          const col: DriveCollision = item.existsAtDest ? 'overwrite' : 'fail';
+          await controller.driveCopy([src], toPane.path, col, setJob);
+        }
+      } finally {
+        await loadDirectory('left', left.path, 'keep');
+        await loadDirectory('right', right.path, 'keep');
+      }
+    } catch (error) {
+      showError(error);
+    }
   };
 
   const changeSort = (side: Side, sortKey: SortKey) => {
@@ -1214,7 +1263,9 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
         break;
       case 'F2':
         event.preventDefault();
-        if (pane.zipPath) void openZip(side, pane.zipPath);
+        if (event.shiftKey) {
+          compareBothPanes();
+        } else if (pane.zipPath) void openZip(side, pane.zipPath);
         else if (pane.path) void loadDirectory(side, pane.path, 'keep');
         break;
       case 'F3':
@@ -1370,6 +1421,23 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
           style={quietButton}
         >
           ★ {t('drive.favorites')}
+        </button>
+        <button
+          type="button"
+          data-testid="drive-compare-btn"
+          title="Shift+F2"
+          onClick={compareBothPanes}
+          style={quietButton}
+        >
+          {t('drive.compare')}
+        </button>
+        <button
+          type="button"
+          data-testid="drive-sync-btn"
+          onClick={() => openSync('leftToRight')}
+          style={quietButton}
+        >
+          {t('drive.sync')}
         </button>
         {job && !job.finished && (
           <span style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center', fontSize: 12 }}>
@@ -1642,6 +1710,66 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
             confirm={t('drive.unlock')}
             onCancel={() => finishArchivePassword(null)}
             onConfirm={() => finishArchivePassword(dialog.value)}
+          />
+        </Modal>
+      )}
+      {dialog?.kind === 'sync' && (
+        <Modal title={t('drive.syncTitle')} testId="drive-sync">
+          <div style={{ display: 'flex', gap: 6, marginBottom: 10 }}>
+            {(['leftToRight', 'rightToLeft', 'twoWay'] as SyncDirection[]).map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                data-testid={`drive-sync-mode-${mode}`}
+                onClick={() => openSync(mode)}
+                style={{
+                  ...quietButton,
+                  background: dialog.mode === mode ? 'var(--folio-accent)' : quietButton.background,
+                  color: dialog.mode === mode ? 'var(--folio-accent-contrast, white)' : quietButton.color,
+                }}
+              >
+                {mode === 'leftToRight' ? t('drive.syncLeftToRight') : mode === 'rightToLeft' ? t('drive.syncRightToLeft') : t('drive.syncTwoWay')}
+              </button>
+            ))}
+          </div>
+          {!dialog.actions.length ? (
+            <p style={copyStyle}>{t('drive.syncEmpty')}</p>
+          ) : (
+            <div style={{ maxHeight: 240, overflow: 'auto', display: 'flex', flexDirection: 'column', gap: 4 }}>
+              {dialog.actions.map((action, idx) => (
+                <label
+                  key={`${action.direction}-${action.name}`}
+                  data-testid={`drive-sync-row-${idx}`}
+                  style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 12, padding: '3px 4px', borderBottom: '1px solid var(--folio-border-light)' }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={action.selected}
+                    onChange={(event) => {
+                      const checked = event.target.checked;
+                      setDialog({
+                        ...dialog,
+                        actions: dialog.actions.map((item, i) => (i === idx ? { ...item, selected: checked } : item)),
+                      });
+                    }}
+                  />
+                  <span style={{ fontWeight: 600 }}>{action.direction === 'leftToRight' ? 'L → R' : 'R → L'}</span>
+                  <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{action.name}</span>
+                  <span style={{ fontSize: 11, color: 'var(--folio-ink-muted)' }}>
+                    {action.reason === 'missing' ? t('drive.syncMissing') : action.reason === 'newer' ? t('drive.syncNewer') : t('drive.syncDifferent')}
+                  </span>
+                </label>
+              ))}
+            </div>
+          )}
+          <DialogButtons
+            confirm={t('drive.syncApply')}
+            onCancel={() => setDialog(null)}
+            onConfirm={() => {
+              const items = dialog.actions;
+              setDialog(null);
+              void applySync(items);
+            }}
           />
         </Modal>
       )}

@@ -779,6 +779,17 @@
     "viewerText": "Text",
     "viewerImage": "Image",
     "viewerPrev": "Prev",
-    "viewerNext": "Next"
+    "viewerNext": "Next",
+    "compare": "Compare",
+    "sync": "Sync",
+    "syncTitle": "Synchronize folders",
+    "syncLeftToRight": "Left → Right",
+    "syncRightToLeft": "Right → Left",
+    "syncTwoWay": "Two-way (newer)",
+    "syncEmpty": "Folders are already in sync.",
+    "syncApply": "Synchronize",
+    "syncMissing": "missing",
+    "syncNewer": "newer",
+    "syncDifferent": "different size"
   }
 }
