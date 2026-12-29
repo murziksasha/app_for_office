@@ -21,6 +21,10 @@ import { ListerViewer, type ListerMode } from './ListerViewer';
 import { TextEditorModal } from './TextEditorModal';
 import { SettingsDialog } from './SettingsDialog';
 import { RecycleBinDialog } from './RecycleBinDialog';
+import { ChecksumFileDialog } from './ChecksumFileDialog';
+import { FileListExportDialog } from './FileListExportDialog';
+import { detectChecksumFormat, type ChecksumFormat } from './checksums';
+import { appendToCommandLine, decodeBase64, decodeUue, encodeBase64, encodeUue, formatCopiedNames, type CopyNamesMode } from './tcUtils';
 import {
   DEFAULT_DRIVE_SETTINGS,
   loadDriveSettings,
@@ -172,6 +176,8 @@ type Dialog =
   | { kind: 'settings' }
   | { kind: 'recycleBin' }
   | { kind: 'shortcut'; targetPath: string; value: string; destDir: string }
+  | { kind: 'checksumFile'; mode: 'create' | 'verify'; basePath: string; fileNames: string[]; format: ChecksumFormat; verifyFileName?: string }
+  | { kind: 'exportList'; basePath: string; entries: DriveEntry[] }
   | null;
 
 export interface DriveViewProps {
@@ -320,6 +326,7 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
   const [quickView, setQuickView] = useState(() => persistedInit.current?.quickView ?? false);
   const [historyMenu, setHistoryMenu] = useState<Side | null>(null);
   const [cmdInput, setCmdInput] = useState('');
+  const cmdInputRef = useRef<HTMLInputElement | null>(null);
   const [queueItems, setQueueItems] = useState<Array<{
     id: string;
     kind: 'copy' | 'move';
@@ -626,6 +633,90 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
     try {
       const outcome = await controller.driveStartDragOut(names.map((n) => joinPath(pane.path, n)));
       if (outcome === 'move') await refreshLocalPanes();
+    } catch (err) {
+      showError(err);
+    }
+  };
+
+
+  const copyNamesToClipboard = async (side: Side, mode: CopyNamesMode) => {
+    const pane = panesRef.current[side];
+    if (!pane.path) return;
+    const names = selectedOrCursorNames(side);
+    const allVisible = visibleEntries(pane, showHiddenRef.current);
+    const chosen = names.length > 0
+      ? allVisible.filter((e) => names.includes(e.name))
+      : allVisible;
+    if (chosen.length === 0) return;
+    const text = formatCopiedNames(chosen, pane.path, mode);
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      // ignore clipboard denial in headless test environments
+    }
+    setDialog({ kind: 'message', text: t('drive.copiedNamesCount', { count: chosen.length }) });
+  };
+
+  const measureAllFolders = async (side: Side) => {
+    const pane = panesRef.current[side];
+    if (!pane.path || pane.zipPath || pane.remoteSessionId) return;
+    const dirs = visibleEntries(pane, showHiddenRef.current).filter((e) => e.directory && !e.link);
+    if (dirs.length === 0) return;
+    try {
+      for (const dir of dirs) {
+        const size = await controller.driveSize(fullPath(pane, dir.name));
+        update(side, (current) => ({
+          ...current,
+          entries: current.entries.map((entry) => (entry.name === dir.name ? { ...entry, size } : entry)),
+        }));
+      }
+    } catch (err) {
+      showError(err);
+    }
+  };
+
+  const openCreateChecksumFile = (side: Side) => {
+    const pane = panesRef.current[side];
+    if (!pane.path || pane.zipPath || pane.remoteSessionId) return;
+    const names = selectedOrCursorNames(side).filter((name) => {
+      const entry = entryAt(pane, name);
+      return entry && !entry.directory;
+    });
+    if (names.length === 0) return;
+    setDialog({ kind: 'checksumFile', mode: 'create', basePath: pane.path, fileNames: names, format: 'sha256' });
+  };
+
+  const openVerifyChecksumFile = (side: Side, explicitName?: string) => {
+    const pane = panesRef.current[side];
+    if (!pane.path || pane.zipPath || pane.remoteSessionId) return;
+    const name = explicitName || rowNames(pane, showHiddenRef.current)[pane.cursor];
+    if (!name || name === '..') return;
+    const detected = detectChecksumFormat(name) ?? 'sha256';
+    setDialog({ kind: 'checksumFile', mode: 'verify', basePath: pane.path, fileNames: [], format: detected, verifyFileName: name });
+  };
+
+  const encodeOrDecodeFile = async (side: Side, op: 'b64enc' | 'b64dec' | 'uueenc' | 'uuedec', explicitName?: string) => {
+    const pane = panesRef.current[side];
+    if (!pane.path || pane.zipPath || pane.remoteSessionId || !controller.driveWriteFile) return;
+    const name = explicitName || rowNames(pane, showHiddenRef.current)[pane.cursor];
+    if (!name || name === '..') return;
+    try {
+      const bytes = await controller.driveRead(fullPath(pane, name), DRIVE_OPEN_LIMIT);
+      if (op === 'b64enc') {
+        const out = new TextEncoder().encode(encodeBase64(bytes));
+        await controller.driveWriteFile(joinPath(pane.path, `${name}.b64`), out);
+      } else if (op === 'b64dec') {
+        const out = decodeBase64(new TextDecoder('utf-8').decode(bytes));
+        const destName = name.toLowerCase().endsWith('.b64') ? name.slice(0, -4) : `${name}.decoded`;
+        await controller.driveWriteFile(joinPath(pane.path, destName), out);
+      } else if (op === 'uueenc') {
+        const out = new TextEncoder().encode(encodeUue(bytes, name));
+        await controller.driveWriteFile(joinPath(pane.path, `${name}.uue`), out);
+      } else {
+        const decoded = decodeUue(new TextDecoder('utf-8').decode(bytes));
+        await controller.driveWriteFile(joinPath(pane.path, decoded.filename), decoded.bytes);
+      }
+      await loadDirectory(side, pane.path, 'keep');
     } catch (err) {
       showError(err);
     }
@@ -1960,7 +2051,7 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
       onClose();
       return;
     }
-    if (event.altKey && event.key === 'Enter') {
+    if (event.altKey && !event.shiftKey && event.key === 'Enter') {
       event.preventDefault();
       openProperties(side);
       return;
@@ -2043,6 +2134,29 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
     if (event.altKey && event.key === 'F9') {
       event.preventDefault();
       openUnpackDialog();
+      return;
+    }
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key === 'Enter') {
+      event.preventDefault();
+      const curName = names[pane.cursor];
+      if (curName && curName !== '..') {
+        const token = event.shiftKey ? fullPath(pane, curName) : curName;
+        setCmdInput((prev) => appendToCommandLine(prev, token));
+        cmdInputRef.current?.focus();
+      }
+      return;
+    }
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'p') {
+      event.preventDefault();
+      if (pane.path) {
+        setCmdInput((prev) => appendToCommandLine(prev, pane.path));
+        cmdInputRef.current?.focus();
+      }
+      return;
+    }
+    if (event.altKey && event.shiftKey && !event.ctrlKey && !event.metaKey && event.key === 'Enter') {
+      event.preventDefault();
+      void measureAllFolders(side);
       return;
     }
     if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'c' && controller.driveClipboardCopy) {
@@ -2429,6 +2543,17 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
         )}
         <button
           type="button"
+          data-testid="drive-export-list-btn"
+          onClick={() => {
+            const p = panesRef.current[activeRef.current];
+            if (p.path) setDialog({ kind: 'exportList', basePath: p.path, entries: visibleEntries(p, showHiddenRef.current) });
+          }}
+          style={quietButton}
+        >
+          {t('drive.exportList')}
+        </button>
+        <button
+          type="button"
           data-testid="drive-settings-btn"
           title="Ctrl+,"
           onClick={() => setDialog({ kind: 'settings' })}
@@ -2601,6 +2726,7 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
           </span>
           <input
             data-testid="drive-cmdline-input"
+            ref={cmdInputRef}
             aria-label={t('drive.commandLine')}
             placeholder={t('drive.commandLinePlaceholder')}
             value={cmdInput}
@@ -3235,6 +3361,26 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
           />
         </Modal>
       )}
+      {dialog?.kind === 'checksumFile' && (
+        <ChecksumFileDialog
+          mode={dialog.mode}
+          basePath={dialog.basePath}
+          fileNames={dialog.fileNames}
+          initialFormat={dialog.format}
+          verifyFileName={dialog.verifyFileName}
+          readFile={(p, max) => controller.driveRead(p, max)}
+          writeFile={controller.driveWriteFile ? (p, bytes) => controller.driveWriteFile!(p, bytes) : undefined}
+          onSaved={() => void refreshLocalPanes()}
+          onClose={() => setDialog(null)}
+        />
+      )}
+      {dialog?.kind === 'exportList' && (
+        <FileListExportDialog
+          basePath={dialog.basePath}
+          entries={dialog.entries}
+          onClose={() => setDialog(null)}
+        />
+      )}
       {dialog?.kind === 'cmdOutput' && (
         <Modal title={`${t('drive.commandOutputTitle')} (${dialog.output.exitCode ?? '—'})`} testId="drive-cmd-output">
           <div style={{ fontSize: 11, fontFamily: 'monospace', color: 'var(--folio-ink-muted)', marginBottom: 6 }}>
@@ -3305,7 +3451,18 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
             { id: 'split', label: t('drive.splitFile'), run: () => openSplitCombine('split', contextMenu.side) },
             { id: 'combine', label: t('drive.combineFiles'), run: () => openSplitCombine('combine', contextMenu.side) },
             { id: 'properties', label: `Alt+Enter · ${t('drive.propertiesTitle')}`, run: () => openProperties(contextMenu.side, contextMenu.name) },
+            { id: 'copyNames', label: t('drive.copyNames'), run: () => void copyNamesToClipboard(contextMenu.side, 'names') },
+            { id: 'copyPaths', label: t('drive.copyFullPaths'), run: () => void copyNamesToClipboard(contextMenu.side, 'paths') },
+            { id: 'copyDetails', label: t('drive.copyWithDetails'), run: () => void copyNamesToClipboard(contextMenu.side, 'details') },
             { id: 'checksum', label: t('drive.propertiesChecksum'), run: () => void showChecksum() },
+            { id: 'createChecksumFile', label: t('drive.checksumCreateTitle'), run: () => openCreateChecksumFile(contextMenu.side) },
+            { id: 'verifyChecksumFile', label: t('drive.checksumVerifyTitle'), run: () => openVerifyChecksumFile(contextMenu.side, contextMenu.name) },
+            ...(controller.driveWriteFile ? [
+              { id: 'b64enc', label: t('drive.encodeBase64'), run: () => void encodeOrDecodeFile(contextMenu.side, 'b64enc', contextMenu.name) },
+              { id: 'b64dec', label: t('drive.decodeBase64'), run: () => void encodeOrDecodeFile(contextMenu.side, 'b64dec', contextMenu.name) },
+              { id: 'uueenc', label: t('drive.encodeUue'), run: () => void encodeOrDecodeFile(contextMenu.side, 'uueenc', contextMenu.name) },
+              { id: 'uuedec', label: t('drive.decodeUue'), run: () => void encodeOrDecodeFile(contextMenu.side, 'uuedec', contextMenu.name) },
+            ] : []),
           ].map((item) => (
             <button
               key={item.id}

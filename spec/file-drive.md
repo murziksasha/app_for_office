@@ -230,3 +230,12 @@ Those features need network access, process execution, or a plugin host. Folio s
 | `Shift+Enter` | Open selected file with default OS application (`ShellExecuteW`) |
 | `Shift+F10` | Open native Windows Explorer shell context menu (`IContextMenu`) |
 | `Ctrl+Shift+L` | Create Windows `.lnk` shortcut in opposite (or active) pane |
+
+### Stage 8 TC small features shortcuts
+
+| Shortcut | Action |
+|---|---|
+| `Ctrl+Enter` | Insert cursor filename into command line |
+| `Ctrl+Shift+Enter` | Insert cursor full path into command line |
+| `Ctrl+P` | Insert active pane folder path into command line |
+| `Alt+Shift+Enter` | Calculate sizes of all folders in the active pane |
