@@ -1,3 +1,5 @@
+import { computeBinaryDiff, computeTextDiff } from '../src/drive/diff';
+import { buildBatchRenamePlan } from '../src/drive/BatchRenameDialog';
 import { describe, expect, it } from 'vitest';
 import {
   applySelection,
@@ -182,5 +184,26 @@ describe('Total Commander-lite model helpers', () => {
     expect(fileIconKind('index.ts', false)).toBe('code');
     expect(fileIconKind('unknown.xyz', false)).toBe('file');
     expect(formatVolumeOption('C:\\', 'Windows', 1024, '1 KB free')).toBe('C:\\ (Windows) — 1 KB free');
+  });
+
+  it('computes line-by-line text diffs and binary byte diffs', () => {
+    const tdiff = computeTextDiff('a\nb\nc', 'a\nB\nc\nd');
+    expect(tdiff.filter((l) => l.kind === 'removed').map((l) => l.text)).toEqual(['b']);
+    expect(tdiff.filter((l) => l.kind === 'added').map((l) => l.text)).toEqual(['B', 'd']);
+
+    const bdiff = computeBinaryDiff(new Uint8Array([1, 2, 3]), new Uint8Array([1, 9, 3, 4]));
+    expect(bdiff.identical).toBe(false);
+    expect(bdiff.firstDiffOffset).toBe(1);
+    expect(bdiff.diffByteCount).toBe(2);
+  });
+
+  it('builds batch rename plans with regex, step, zero-padded digits, and case transforms', () => {
+    const plan = buildBatchRenamePlan(
+      ['photo_a.jpg', 'photo_b.jpg'],
+      ['photo_a.jpg', 'photo_b.jpg'],
+      { find: 'photo_', replace: 'img_', useRegex: false, prefix: '{n}_', suffix: '', startNumber: 2, step: 2, digits: 3, caseMode: 'upper' },
+    );
+    expect(plan.map((p) => p.to)).toEqual(['002_IMG_A.JPG', '004_IMG_B.JPG']);
+    expect(plan.every((p) => !p.conflict)).toBe(true);
   });
 });

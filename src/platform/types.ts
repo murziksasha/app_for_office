@@ -140,6 +140,10 @@ export interface PlatformAdapter {
   driveBatchRename(items: Array<[string, string]>): Promise<void>;
   driveContentSearch(root: string, query: string): Promise<ContentSearchMatch[]>;
   driveRunCommand?(cwd: string, command: string): Promise<DriveCommandOutput>;
+  driveBranchList?(root: string): Promise<DriveEntry[]>;
+  driveSetAttributes?(paths: string[], readOnly: boolean | null, modifiedMs: number | null): Promise<void>;
+  driveSplitFile?(source: string, destDir: string, chunkBytes: number): Promise<string[]>;
+  driveCombineFiles?(sources: string[], destPath: string): Promise<void>;
   listenDriveProgress(onProgress: (progress: DriveProgress) => void): Promise<() => void>;
 }
 

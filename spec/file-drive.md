@@ -210,3 +210,6 @@ Those features need network access, process execution, or a plugin host. Folio s
 | `Ctrl+U` | Swap left and right panes |
 | `Ctrl+Left` / `Ctrl+Right` | Open folder under cursor in left / right pane |
 | `Ctrl+\\` / `Ctrl+PageUp` | Navigate to root / parent folder |
+| `Ctrl+M` | Multi-rename tool (regex, counters, case, undo) |
+| `Ctrl+B` | Branch view (flat list of all files in subfolders) |
+| `F2` (in Copy/Move dialog) | Send transfer to background queue |

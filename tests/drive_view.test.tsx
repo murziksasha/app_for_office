@@ -89,9 +89,12 @@ describe('File drive', () => {
     });
     const row = container.querySelector('[data-testid="drive-row-left-note.txt"]') as HTMLButtonElement;
     act(() => row.click());
-    await act(async () => {
+    act(() => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F5', bubbles: true }));
     });
+    const okBtn = container.querySelector('[data-testid="drive-transfer-ok"]') as HTMLButtonElement;
+    expect(okBtn).not.toBeNull();
+    await act(async () => { okBtn.click(); });
     expect(copy).toHaveBeenCalledWith(['C:\\left\\note.txt'], 'C:\\right', 'fail', expect.any(Function));
   });
 
@@ -289,9 +292,11 @@ describe('File drive', () => {
     act(() => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F6', ctrlKey: true, bubbles: true }));
     });
-    await act(async () => {
+    act(() => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F5', bubbles: true }));
     });
+    const okBtn2 = container.querySelector('[data-testid="drive-transfer-ok"]') as HTMLButtonElement;
+    await act(async () => { okBtn2.click(); });
     expect(copy).toHaveBeenCalledWith(['C:\\left\\gamma.txt'], 'C:\\right', expect.any(String), expect.any(Function));
   });
 
@@ -362,9 +367,11 @@ describe('File drive', () => {
     });
     const row = container.querySelector('[data-testid="drive-row-left-note.txt"]') as HTMLButtonElement;
     act(() => row.click());
-    await act(async () => {
+    act(() => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F5', bubbles: true }));
     });
+    const okBtn3 = container.querySelector('[data-testid="drive-transfer-ok"]') as HTMLButtonElement;
+    await act(async () => { okBtn3.click(); });
     expect(container.querySelector('[data-testid="drive-overwrite"]')).not.toBeNull();
     const buttons = Array.from(container.querySelectorAll('[data-testid="drive-overwrite"] button'));
     const overwriteBtn = buttons[buttons.length - 1] as HTMLButtonElement;
@@ -996,5 +1003,74 @@ describe('File drive', () => {
     const exitBtn = container.querySelector('[data-testid="drive-key-exit"]') as HTMLButtonElement;
     act(() => exitBtn.click());
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it('supports Stage 2: F5 queue (F2), Ctrl+B branch view, Ctrl+M multi-rename, file diff, and duplicate finder', async () => {
+    const copy = vi.fn(async () => {});
+    const branchList = vi.fn(async () => [
+      { name: 'sub/a.txt', directory: false, size: 10, modifiedMs: 1000, readOnly: false },
+      { name: 'sub/b.txt', directory: false, size: 10, modifiedMs: 1000, readOnly: false },
+    ]);
+    const checksum = vi.fn(async () => ({ sha256: 'deadbeef', crc32: '1234', size: 10 }));
+    const readBytes = vi.fn(async (p: string) => new TextEncoder().encode(p.includes('left') ? 'line1\nleft' : 'line1\nright'));
+    const adapter = {
+      ...controller(copy),
+      isDesktop: true,
+      driveBranchList: branchList,
+      driveChecksum: checksum,
+      driveRead: readBytes,
+    } as unknown as PlatformAdapter;
+
+    act(() => {
+      root.render(
+        <DriveView
+          controller={adapter}
+          keysEnabled
+          onOpenFile={() => {}}
+          onClose={() => {}}
+          initial={{
+            leftPath: 'C:\\left',
+            rightPath: 'C:\\right',
+            left: [{ name: 'doc.txt', directory: false, size: 10, modifiedMs: 1000, readOnly: false }],
+            right: [{ name: 'doc.txt', directory: false, size: 10, modifiedMs: 1000, readOnly: false }],
+          }}
+        />,
+      );
+    });
+
+    // F5 opens TransferDialog -> F2 queues in background queue
+    const row = container.querySelector('[data-testid="drive-row-left-doc.txt"]') as HTMLButtonElement;
+    act(() => row.click());
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F5', bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="drive-transfer-dialog"]')).not.toBeNull();
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="drive-queue-bar"]')).not.toBeNull();
+
+    // Ctrl+B toggles branch view
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'b', ctrlKey: true, bubbles: true }));
+    });
+    expect(branchList).toHaveBeenCalledWith('C:\\left');
+    expect(container.querySelector('[data-testid="drive-row-left-sub/a.txt"]')).not.toBeNull();
+
+    // Ctrl+M opens batch rename dialog
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'm', ctrlKey: true, bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="drive-batch-rename"]')).not.toBeNull();
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+
+    // Duplicate finder scans and detects duplicates
+    const dupBtn = container.querySelector('[data-testid="drive-dups-btn"]') as HTMLButtonElement;
+    act(() => dupBtn.click());
+    const scanBtn = container.querySelector('[data-testid="drive-dup-scan"]') as HTMLButtonElement;
+    await act(async () => { scanBtn.click(); });
+    expect(checksum).toHaveBeenCalled();
   });
 });

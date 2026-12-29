@@ -452,6 +452,22 @@ export class DesktopPlatformAdapter implements PlatformAdapter {
     return tauriInvoke<DriveCommandOutput>('folio_drive_run_command', { cwd, command });
   }
 
+  async driveBranchList(root: string): Promise<DriveEntry[]> {
+    return tauriInvoke<DriveEntry[]>('folio_drive_branch_list', { root });
+  }
+
+  async driveSetAttributes(paths: string[], readOnly: boolean | null, modifiedMs: number | null): Promise<void> {
+    await tauriInvoke('folio_drive_set_attributes', { paths, readOnly, modifiedMs });
+  }
+
+  async driveSplitFile(source: string, destDir: string, chunkBytes: number): Promise<string[]> {
+    return tauriInvoke<string[]>('folio_drive_split_file', { source, destDir, chunkBytes });
+  }
+
+  async driveCombineFiles(sources: string[], destPath: string): Promise<void> {
+    await tauriInvoke('folio_drive_combine_files', { sources, destPath });
+  }
+
   async listenDriveProgress(onProgress: (progress: DriveProgress) => void): Promise<() => void> {
     const { listen } = await import('@tauri-apps/api/event');
     return listen<DriveProgress>('folio://drive-progress', (event) => onProgress(event.payload));

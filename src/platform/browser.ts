@@ -550,6 +550,37 @@ export class BrowserPlatformAdapter implements PlatformAdapter {
     return Promise.reject(new Error('This action is available in the desktop app.'));
   }
 
+  async driveBranchList(root: string): Promise<DriveEntry[]> {
+    const out: DriveEntry[] = [];
+    const walk = async (dir: string, prefix: string) => {
+      if (out.length >= 5000) return;
+      const entries = await browserDrive.list(dir);
+      for (const e of entries) {
+        if (out.length >= 5000) break;
+        const rel = prefix ? `${prefix}/${e.name}` : e.name;
+        if (e.directory) {
+          await walk(`${dir}/${e.name}`, rel);
+        } else {
+          out.push({ ...e, name: rel });
+        }
+      }
+    };
+    await walk(root, '');
+    return out;
+  }
+
+  driveSetAttributes(): Promise<void> {
+    return Promise.reject(new Error('This action is available in the desktop app.'));
+  }
+
+  driveSplitFile(): Promise<string[]> {
+    return Promise.reject(new Error('This action is available in the desktop app.'));
+  }
+
+  driveCombineFiles(): Promise<void> {
+    return Promise.reject(new Error('This action is available in the desktop app.'));
+  }
+
   listenDriveProgress(): Promise<() => void> {
     return Promise.resolve(() => {});
   }
