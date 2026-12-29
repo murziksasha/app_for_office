@@ -754,6 +754,7 @@
     "renameApply": "Перейменувати",
     "checksum": "Контрольна сума",
     "checksumTitle": "Контрольні суми файлу",
-    "searchInsideFiles": "Шукати всередині файлів"
+    "searchInsideFiles": "Шукати всередині файлів",
+    "packPasswordDesktopOnly": "Архіви з паролем доступні в десктопній версії Folio."
   }
 }

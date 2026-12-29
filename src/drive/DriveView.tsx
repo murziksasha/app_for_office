@@ -121,6 +121,7 @@ const DRIVE_ERRORS: Record<string, string> = {
   'Folio cannot save a RAR archive. Choose 7z or zip.': 'drive.rarWrite',
   'This archive format is available in the Folio desktop app.': 'drive.desktopArchive',
   'Choose one file for this archive format.': 'drive.oneFile',
+  'Password-protected archives are available in the Folio desktop app.': 'drive.packPasswordDesktopOnly',
 };
 
 function rawError(error: unknown): string {
@@ -138,6 +139,13 @@ function errorText(error: unknown): string {
 
 function needsGrant(error: unknown): boolean {
   return rawError(error).includes('DRIVE_GRANT_REQUIRED');
+}
+
+function conflictNameFromError(error: unknown): string | null {
+  const raw = rawError(error);
+  const idx = raw.indexOf('DRIVE_CONFLICT:');
+  if (idx < 0) return null;
+  return raw.slice(idx + 'DRIVE_CONFLICT:'.length).trim() || null;
 }
 
 function visibleEntries(pane: Pane): DriveEntry[] {
@@ -534,21 +542,36 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
       if (source.zipPath) {
         if (!dest.path || dest.zipPath) return;
         const inner = names.map((name) => zipFullName(source.zipPrefix, name, Boolean(entryAt(source, name)?.directory)));
-        let collision: DriveCollision = 'overwrite';
-        const conflict = names.find((name) => dest.entries.some((entry) => entry.name.toLowerCase() === name.replace(/\/$/, '').toLowerCase()));
+        const freshDest = await controller.driveList(dest.path).catch(() => dest.entries);
+        let collision: DriveCollision = 'fail';
+        const conflict = names.find((name) => freshDest.some((entry) => entry.name.toLowerCase() === name.replace(/\/$/, '').toLowerCase()));
         if (conflict) {
           const choice = await askOverwrite(conflict);
           if (!choice) return;
+          if (choice.collision === 'skip') return;
           collision = choice.collision;
         }
-        await withJob('extract', names[0] || '', async () => {
-          await withArchivePassword(source.zipPath!, (pw) =>
-            pw !== undefined
-              ? controller.driveArchiveExtract(source.zipPath!, inner, dest.path, collision, false, pw)
-              : controller.driveArchiveExtract(source.zipPath!, inner, dest.path, collision, false),
-          );
-        });
-        await loadDirectory(destSide, dest.path, 'keep');
+        const runExtract = (col: DriveCollision) =>
+          withJob('extract', names[0] || '', async () => {
+            await withArchivePassword(source.zipPath!, (pw) =>
+              pw !== undefined
+                ? controller.driveArchiveExtract(source.zipPath!, inner, dest.path, col, false, pw)
+                : controller.driveArchiveExtract(source.zipPath!, inner, dest.path, col, false),
+            );
+          });
+        try {
+          try {
+            await runExtract(collision);
+          } catch (err) {
+            const cname = conflictNameFromError(err);
+            if (!cname || collision !== 'fail') throw err;
+            const choice = await askOverwrite(cname);
+            if (!choice || choice.collision === 'skip') return;
+            await runExtract(choice.collision);
+          }
+        } finally {
+          await loadDirectory(destSide, dest.path, 'keep');
+        }
         return;
       }
       if (dest.zipPath) {
@@ -573,25 +596,46 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
           return;
         }
       }
+      const freshDest = await controller.driveList(dest.path).catch(() => dest.entries);
       let policy: DriveCollision | null = null;
-      for (const name of names) {
-        const conflict = dest.entries.some((entry) => entry.name.toLowerCase() === name.toLowerCase());
-        let collision: DriveCollision = 'overwrite';
-        if (conflict) {
-          if (policy) collision = policy;
-          else {
-            const choice = await askOverwrite(name);
-            if (!choice) return;
-            collision = choice.collision;
-            if (choice.rest) policy = collision;
+      try {
+        for (const name of names) {
+          const conflict = freshDest.some((entry) => entry.name.toLowerCase() === name.toLowerCase());
+          let collision: DriveCollision = 'fail';
+          if (conflict) {
+            if (policy) collision = policy;
+            else {
+              const choice = await askOverwrite(name);
+              if (!choice) return;
+              collision = choice.collision;
+              if (choice.rest) policy = collision;
+            }
+          }
+          if (collision === 'skip') continue;
+          const sources = [fullPath(source, name)];
+          const execOne = (col: DriveCollision) =>
+            kind === 'copy'
+              ? controller.driveCopy(sources, dest.path, col, setJob)
+              : controller.driveMove(sources, dest.path, col, setJob);
+          try {
+            await execOne(collision);
+          } catch (err) {
+            const cname = conflictNameFromError(err);
+            if (!cname || collision !== 'fail') throw err;
+            if (policy) {
+              if (policy !== 'skip') await execOne(policy);
+            } else {
+              const choice = await askOverwrite(cname);
+              if (!choice) return;
+              if (choice.rest) policy = choice.collision;
+              if (choice.collision !== 'skip') await execOne(choice.collision);
+            }
           }
         }
-        const sources = [fullPath(source, name)];
-        if (kind === 'copy') await controller.driveCopy(sources, dest.path, collision, setJob);
-        else await controller.driveMove(sources, dest.path, collision, setJob);
+      } finally {
+        await loadDirectory(destSide, dest.path, 'keep');
+        await loadDirectory(side, source.path, 'keep');
       }
-      await loadDirectory(destSide, dest.path, 'keep');
-      if (kind === 'move') await loadDirectory(side, source.path, 'keep');
     } catch (error) {
       showError(error);
     }
@@ -652,21 +696,36 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
         const dest = panesRef.current[destSide];
         if (!dest.path || dest.zipPath) return;
         const inner = names.map((name) => zipFullName(pane.zipPrefix, name, Boolean(entryAt(pane, name)?.directory)));
-        let collision: DriveCollision = 'overwrite';
-        const conflict = names.find((name) => dest.entries.some((entry) => entry.name.toLowerCase() === name.replace(/\/$/, '').toLowerCase()));
+        const freshDest = await controller.driveList(dest.path).catch(() => dest.entries);
+        let collision: DriveCollision = 'fail';
+        const conflict = names.find((name) => freshDest.some((entry) => entry.name.toLowerCase() === name.replace(/\/$/, '').toLowerCase()));
         if (conflict) {
           const choice = await askOverwrite(conflict);
           if (!choice) return;
+          if (choice.collision === 'skip') return;
           collision = choice.collision;
         }
-        await withJob('extract', names[0] || '', async () => {
-          await withArchivePassword(pane.zipPath!, (pw) =>
-            pw !== undefined
-              ? controller.driveArchiveExtract(pane.zipPath!, inner, dest.path, collision, false, pw)
-              : controller.driveArchiveExtract(pane.zipPath!, inner, dest.path, collision, false),
-          );
-        });
-        await loadDirectory(destSide, dest.path, 'keep');
+        const runExtract = (col: DriveCollision) =>
+          withJob('extract', names[0] || '', async () => {
+            await withArchivePassword(pane.zipPath!, (pw) =>
+              pw !== undefined
+                ? controller.driveArchiveExtract(pane.zipPath!, inner, dest.path, col, false, pw)
+                : controller.driveArchiveExtract(pane.zipPath!, inner, dest.path, col, false),
+            );
+          });
+        try {
+          try {
+            await runExtract(collision);
+          } catch (err) {
+            const cname = conflictNameFromError(err);
+            if (!cname || collision !== 'fail') throw err;
+            const choice = await askOverwrite(cname);
+            if (!choice || choice.collision === 'skip') return;
+            await runExtract(choice.collision);
+          }
+        } finally {
+          await loadDirectory(destSide, dest.path, 'keep');
+        }
         return;
       }
       if (!pane.path) return;
@@ -675,25 +734,39 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
         setDialog({ kind: 'message', text: t('drive.selectArchive') });
         return;
       }
-      for (const name of archives) {
-        const stem = archiveFolderStem(name);
-        let collision: DriveCollision = 'overwrite';
-        if (pane.entries.some((entry) => entry.name.toLowerCase() === stem.toLowerCase())) {
-          const choice = await askOverwrite(stem);
-          if (!choice) return;
-          if (choice.collision === 'skip') continue;
-          collision = choice.collision;
+      const freshPane = await controller.driveList(pane.path).catch(() => pane.entries);
+      try {
+        for (const name of archives) {
+          const stem = archiveFolderStem(name);
+          let collision: DriveCollision = 'fail';
+          if (freshPane.some((entry) => entry.name.toLowerCase() === stem.toLowerCase())) {
+            const choice = await askOverwrite(stem);
+            if (!choice) return;
+            if (choice.collision === 'skip') continue;
+            collision = choice.collision;
+          }
+          const runStem = (col: DriveCollision) =>
+            withJob('extract', name, async () => {
+              const archiveFull = fullPath(pane, name);
+              await withArchivePassword(archiveFull, (pw) =>
+                pw !== undefined
+                  ? controller.driveArchiveExtract(archiveFull, [], pane.path, col, true, pw)
+                  : controller.driveArchiveExtract(archiveFull, [], pane.path, col, true),
+              );
+            });
+          try {
+            await runStem(collision);
+          } catch (err) {
+            const cname = conflictNameFromError(err);
+            if (!cname || collision !== 'fail') throw err;
+            const choice = await askOverwrite(cname);
+            if (!choice) return;
+            if (choice.collision !== 'skip') await runStem(choice.collision);
+          }
         }
-        await withJob('extract', name, async () => {
-          const archiveFull = fullPath(pane, name);
-          await withArchivePassword(archiveFull, (pw) =>
-            pw !== undefined
-              ? controller.driveArchiveExtract(archiveFull, [], pane.path, collision, true, pw)
-              : controller.driveArchiveExtract(archiveFull, [], pane.path, collision, true),
-          );
-        });
+      } finally {
+        await loadDirectory(side, pane.path, 'keep');
       }
-      await loadDirectory(side, pane.path, 'keep');
     } catch (error) {
       showError(error);
     }
@@ -1178,16 +1251,22 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
             ))}
           </select>
           {(dialog.format === 'zip' || dialog.format === '7z') && (
-            <>
-              <label style={{ ...copyStyle, display: 'block' }}>{t('drive.packPasswordOptional')}</label>
-              <input
-                type="password"
-                data-testid="drive-pack-password"
-                value={dialog.password}
-                onChange={(event) => setDialog({ ...dialog, password: event.target.value })}
-                style={{ ...fieldStyle, width: '100%', marginBottom: 12 }}
-              />
-            </>
+            controller.isDesktop ? (
+              <>
+                <label style={{ ...copyStyle, display: 'block' }}>{t('drive.packPasswordOptional')}</label>
+                <input
+                  type="password"
+                  data-testid="drive-pack-password"
+                  value={dialog.password}
+                  onChange={(event) => setDialog({ ...dialog, password: event.target.value })}
+                  style={{ ...fieldStyle, width: '100%', marginBottom: 12 }}
+                />
+              </>
+            ) : (
+              <p data-testid="drive-pack-password-note" style={{ ...copyStyle, fontSize: 12, color: 'var(--folio-ink-muted)' }}>
+                {t('drive.packPasswordDesktopOnly')}
+              </p>
+            )
           )}
           <DialogButtons
             confirm={t('drive.packSave')}

@@ -73,6 +73,7 @@ enum Collision {
     Overwrite,
     Skip,
     Rename,
+    Fail,
 }
 
 struct BusyGuard<'a> {
@@ -339,6 +340,7 @@ fn parse_collision(value: &str) -> Result<Collision, String> {
         "overwrite" => Ok(Collision::Overwrite),
         "skip" => Ok(Collision::Skip),
         "rename" => Ok(Collision::Rename),
+        "fail" => Ok(Collision::Fail),
         _ => Err("Unknown copy choice.".into()),
     }
 }
@@ -434,6 +436,7 @@ impl<'a> Transfer<'a> {
             return Ok(Some(direct));
         }
         match self.collision {
+            Collision::Fail => Err(format!("DRIVE_CONFLICT:{name}")),
             Collision::Skip => Ok(None),
             Collision::Rename => Ok(Some(unique_dest(directory, &name))),
             Collision::Overwrite => {
@@ -484,10 +487,30 @@ impl<'a> Transfer<'a> {
         }
         output.sync_all().ok();
         drop(output);
+        let mut backup: Option<PathBuf> = None;
         if dest.exists() {
-            fs::remove_file(dest).map_err(|err| err.to_string())?;
+            let bak_name = format!(".{name}.folio-bak");
+            let bak = dest
+                .parent()
+                .ok_or_else(|| "That destination is not a folder.".to_string())?
+                .join(&bak_name);
+            let _ = fs::remove_file(&bak);
+            fs::rename(dest, &bak).map_err(|err| {
+                let _ = fs::remove_file(&tmp);
+                err.to_string()
+            })?;
+            backup = Some(bak);
         }
-        fs::rename(&tmp, dest).map_err(|err| err.to_string())?;
+        if let Err(err) = fs::rename(&tmp, dest) {
+            let _ = fs::remove_file(&tmp);
+            if let Some(bak) = backup {
+                let _ = fs::rename(&bak, dest);
+            }
+            return Err(err.to_string());
+        }
+        if let Some(bak) = backup {
+            let _ = fs::remove_file(&bak);
+        }
         if let Ok(modified) = fs::metadata(source).and_then(|meta| meta.modified()) {
             if let Ok(file) = File::options().write(true).open(dest) {
                 let _ = file.set_modified(modified);
@@ -1197,6 +1220,7 @@ fn name_collision(collision: Collision) -> crate::archive::NameCollision {
         Collision::Overwrite => crate::archive::NameCollision::Overwrite,
         Collision::Skip => crate::archive::NameCollision::Skip,
         Collision::Rename => crate::archive::NameCollision::Rename,
+        Collision::Fail => crate::archive::NameCollision::Fail,
     }
 }
 
@@ -1234,6 +1258,7 @@ fn stem_destination(archive: &Path, roots: &HashSet<PathBuf>, collision: Collisi
         return Err("A file is already there.".into());
     }
     match collision {
+        Collision::Fail => Err(format!("DRIVE_CONFLICT:{stem}")),
         Collision::Skip => Ok(None),
         Collision::Overwrite => Ok(Some(direct)),
         Collision::Rename => {

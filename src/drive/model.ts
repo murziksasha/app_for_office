@@ -8,7 +8,8 @@ export interface DriveEntry {
 }
 
 export type SortKey = 'name' | 'ext' | 'size' | 'date';
-export type DriveCollision = 'overwrite' | 'skip' | 'rename';
+export type DriveCollision = 'overwrite' | 'skip' | 'rename' | 'fail';
+export const DRIVE_CONFLICT = 'DRIVE_CONFLICT';
 
 export const DRIVE_GRANT_REQUIRED = 'DRIVE_GRANT_REQUIRED';
 export const DRIVE_LINK_ESCAPE = 'DRIVE_LINK_ESCAPE';

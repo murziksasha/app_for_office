@@ -91,7 +91,7 @@ describe('File drive', () => {
     await act(async () => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F5', bubbles: true }));
     });
-    expect(copy).toHaveBeenCalledWith(['C:\\left\\note.txt'], 'C:\\right', 'overwrite', expect.any(Function));
+    expect(copy).toHaveBeenCalledWith(['C:\\left\\note.txt'], 'C:\\right', 'fail', expect.any(Function));
   });
 
   it('does not handle F5 while a document is active', () => {
@@ -162,7 +162,7 @@ describe('File drive', () => {
     await act(async () => {
       (container.querySelector('[data-testid="drive-extract"]') as HTMLButtonElement).click();
     });
-    expect(extract).toHaveBeenCalledWith('C:\\left\\Report.tar.gz', [], 'C:\\left', 'overwrite', true);
+    expect(extract).toHaveBeenCalledWith('C:\\left\\Report.tar.gz', [], 'C:\\left', 'fail', true);
   });
 
   it('saves the selected folder as a zip archive', async () => {
@@ -336,5 +336,66 @@ describe('File drive', () => {
     expect(noteRow().getAttribute('data-cursor')).toBe('true');
     expect(noteRow().getAttribute('data-marked')).toBeNull();
     expect(docsRow().style.background).not.toBe(noteRow().style.background);
+  });
+
+  it('asks before overwriting when backend reports DRIVE_CONFLICT on stale listing and refreshes both panes', async () => {
+    let calls = 0;
+    const copy = vi.fn(async (_sources: string[], _dest: string, collision: string) => {
+      calls += 1;
+      if (calls === 1 && collision === 'fail') {
+        throw new Error('DRIVE_CONFLICT:note.txt');
+      }
+    });
+    const list = vi.fn(async () => []);
+    const adapter = { ...controller(copy), driveList: list } as unknown as PlatformAdapter;
+    act(() => {
+      root.render(
+        <DriveView
+          controller={adapter}
+          keysEnabled
+          onOpenFile={() => {}}
+          onClose={() => {}}
+          initial={{ leftPath: 'C:\\left', rightPath: 'C:\\right', left: [file], right: [] }}
+        />,
+      );
+    });
+    const row = container.querySelector('[data-testid="drive-row-left-note.txt"]') as HTMLButtonElement;
+    act(() => row.click());
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F5', bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="drive-overwrite"]')).not.toBeNull();
+    const buttons = Array.from(container.querySelectorAll('[data-testid="drive-overwrite"] button'));
+    const overwriteBtn = buttons[buttons.length - 1] as HTMLButtonElement;
+    await act(async () => overwriteBtn.click());
+    expect(copy).toHaveBeenNthCalledWith(1, ['C:\\left\\note.txt'], 'C:\\right', 'fail', expect.any(Function));
+    expect(copy).toHaveBeenNthCalledWith(2, ['C:\\left\\note.txt'], 'C:\\right', 'overwrite', expect.any(Function));
+    expect(list).toHaveBeenCalledWith('C:\\left');
+    expect(list).toHaveBeenCalledWith('C:\\right');
+  });
+
+  it('hides archive password input in browser mode and rejects password in browser adapter', async () => {
+    act(() => {
+      root.render(
+        <DriveView
+          controller={controller(vi.fn())}
+          keysEnabled
+          onOpenFile={() => {}}
+          onClose={() => {}}
+          initial={{ leftPath: 'C:\\left', rightPath: 'C:\\right', left: [file], right: [] }}
+        />,
+      );
+    });
+    const row = container.querySelector('[data-testid="drive-row-left-note.txt"]') as HTMLButtonElement;
+    act(() => row.click());
+    const packBtn = container.querySelector('[data-testid="drive-pack"]') as HTMLButtonElement;
+    act(() => packBtn.click());
+    expect(container.querySelector('[data-testid="drive-pack-password"]')).toBeNull();
+    expect(container.querySelector('[data-testid="drive-pack-password-note"]')).not.toBeNull();
+
+    const { browserAdapter } = await import('../src/platform/browser');
+    await expect(browserAdapter.driveArchivePack('browser-drive://1/a.zip', ['browser-drive://1/note.txt'], 'secret')).rejects.toThrow(
+      'Password-protected archives are available in the Folio desktop app.',
+    );
   });
 });

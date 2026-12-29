@@ -317,6 +317,7 @@ export class BrowserDrive {
       }
     }
     if (!exists) return name;
+    if (collision === 'fail') throw new Error(`DRIVE_CONFLICT:${name}`);
     if (collision === 'skip') return null;
     if (collision === 'overwrite') return name;
     const dot = name.lastIndexOf('.');
@@ -552,6 +553,7 @@ export class BrowserDrive {
       const stem = archiveFolderStem(base);
       const parent = await directoryAt(this.root(destDir).handle, parse(destDir).rel);
       const exists = await existsIn(parent, stem);
+      if (exists && collision === 'fail') throw new Error(`DRIVE_CONFLICT:${stem}`);
       if (exists && collision === 'skip') return;
       let folderName = stem;
       if (exists && collision === 'rename') {

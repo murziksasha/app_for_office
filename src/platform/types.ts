@@ -44,7 +44,7 @@ export interface DriveEntry {
   link?: boolean;
 }
 
-export type DriveCollision = 'overwrite' | 'skip' | 'rename';
+export type DriveCollision = 'overwrite' | 'skip' | 'rename' | 'fail';
 
 export interface DriveProgress {
   jobId: string;
