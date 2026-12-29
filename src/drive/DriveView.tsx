@@ -2554,7 +2554,7 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
   };
 
   return (
-    <div data-testid="drive-view" data-theme={driveSettings.theme} style={{ ...themeStyleVars(driveSettings), display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, background: 'var(--folio-bg)', color: 'var(--folio-ink)' }}>
+    <div data-testid="drive-view" data-drive-theme={driveSettings.theme} style={{ ...themeStyleVars(driveSettings), display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, background: 'var(--folio-bg)', color: 'var(--folio-ink)' }}>
       <header style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', borderBottom: '1px solid var(--folio-border)', background: 'var(--folio-ribbon-bg)' }}>
         <FileDriveButton active onClick={onClose} />
         <strong style={{ fontSize: 13 }}>{t('drive.title')}</strong>

@@ -276,9 +276,8 @@ export const StartScreen: React.FC<StartScreenProps> = ({
             {/* New Document */}
             <div
               onClick={() => onNew('document')}
-              className="folio-action-card"
+              className="folio-action-card folio-start-surface"
               style={{
-                backgroundColor: 'var(--folio-panel)',
                 border: '1px solid var(--folio-border)',
                 borderRadius: 'var(--folio-radius-lg)',
                 padding: '24px 20px',
@@ -314,9 +313,8 @@ export const StartScreen: React.FC<StartScreenProps> = ({
             {/* New Spreadsheet */}
             <div
               onClick={() => onNew('spreadsheet')}
-              className="folio-action-card"
+              className="folio-action-card folio-start-surface"
               style={{
-                backgroundColor: 'var(--folio-panel)',
                 border: '1px solid var(--folio-border)',
                 borderRadius: 'var(--folio-radius-lg)',
                 padding: '24px 20px',
@@ -352,9 +350,8 @@ export const StartScreen: React.FC<StartScreenProps> = ({
             {/* New Presentation */}
             <div
               onClick={() => onNew('presentation')}
-              className="folio-action-card"
+              className="folio-action-card folio-start-surface"
               style={{
-                backgroundColor: 'var(--folio-panel)',
                 border: '1px solid var(--folio-border)',
                 borderRadius: 'var(--folio-radius-lg)',
                 padding: '24px 20px',
@@ -390,9 +387,8 @@ export const StartScreen: React.FC<StartScreenProps> = ({
             {/* Open File Button Card */}
             <div
               onClick={onOpen}
-              className="folio-action-card"
+              className="folio-action-card folio-start-surface"
               style={{
-                backgroundColor: 'var(--folio-panel)',
                 border: '1px dashed var(--folio-teal)',
                 borderRadius: 'var(--folio-radius-lg)',
                 padding: '24px 20px',
@@ -430,10 +426,11 @@ export const StartScreen: React.FC<StartScreenProps> = ({
 
         {/* Drag and Drop Zone */}
         <div
+              className="folio-start-surface folio-start-dropzone"
+              data-dragging={isDragging ? 'true' : undefined}
           style={{
             border: isDragging ? '2px dashed var(--folio-teal)' : '2px dashed var(--folio-border)',
             borderRadius: 'var(--folio-radius-lg)',
-            backgroundColor: isDragging ? 'var(--folio-teal-tint)' : 'var(--folio-panel)',
             padding: '32px 24px',
             textAlign: 'center',
             display: 'flex',
@@ -486,8 +483,8 @@ export const StartScreen: React.FC<StartScreenProps> = ({
 
           {recentFiles.length === 0 ? (
             <div
+              className="folio-start-surface"
               style={{
-                backgroundColor: 'var(--folio-panel)',
                 border: '1px solid var(--folio-border)',
                 borderRadius: 'var(--folio-radius-md)',
                 padding: '32px',
@@ -500,8 +497,8 @@ export const StartScreen: React.FC<StartScreenProps> = ({
             </div>
           ) : (
             <div
+              className="folio-start-surface"
               style={{
-                backgroundColor: 'var(--folio-panel)',
                 border: '1px solid var(--folio-border)',
                 borderRadius: 'var(--folio-radius-md)',
                 overflow: 'hidden',
@@ -530,7 +527,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                       transition: 'background-color 0.1s ease',
                     }}
                     onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--folio-bg)')}
-                    onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'var(--folio-panel)')}
+                    onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
                   >
                     <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
                       <span

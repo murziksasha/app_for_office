@@ -9,7 +9,7 @@
   --folio-ribbon-border: #d6d6d6;
   --folio-ink: #242424;
   --folio-ink-muted: #616161;
-  --folio-ink-faint: #8a8a8a;
+  --folio-ink-faint: #6b6b6b;
   --folio-border: #d1d1d1;
   --folio-border-light: #ececec;
   --folio-accent: #0f6cbd;
@@ -72,11 +72,11 @@
   --folio-amber: #fde047;
   --folio-amber-light: #3f3508;
   --folio-badge-doc-bg: #0e3a5f;
-  --folio-badge-doc-color: #4ea3f1;
+  --folio-badge-doc-color: #7cc0f7;
   --folio-badge-sheet-bg: #0e3b1c;
   --folio-badge-sheet-color: #54b054;
   --folio-badge-slides-bg: #5a2416;
-  --folio-badge-slides-color: #f07a55;
+  --folio-badge-slides-color: #f5997a;
   --folio-badge-pdf-bg: #4a1515;
   --folio-badge-pdf-color: #f87171;
   --folio-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
@@ -380,31 +380,84 @@ input, select, textarea {
   transform: translateY(-1px);
 }
 
-.folio-card-icon-doc {
-  background-color: #e0f2fe;
-  color: #0284c7;
+
+
+
+
+
+/* Start screen surfaces. Backgrounds live here (not in inline styles) so the
+   theme tokens always decide the card, drop zone and recent-files colors. */
+.folio-start-surface {
+  background-color: var(--folio-panel);
+  color: var(--folio-ink);
 }
-[data-theme='dark'] .folio-card-icon-doc {
-  background-color: #0e3a5f;
-  color: #4ea3f1;
+
+.folio-start-dropzone[data-dragging='true'] {
+  background-color: var(--folio-teal-tint);
+}
+
+.folio-card-icon-doc {
+  background-color: var(--folio-badge-doc-bg);
+  color: var(--folio-badge-doc-color);
 }
 
 .folio-card-icon-sheet {
-  background-color: #dcfce7;
-  color: #16a34a;
-}
-[data-theme='dark'] .folio-card-icon-sheet {
-  background-color: #0e3b1c;
-  color: #54b054;
+  background-color: var(--folio-badge-sheet-bg);
+  color: var(--folio-badge-sheet-color);
 }
 
 .folio-card-icon-slides {
-  background-color: #ffedd5;
-  color: #ea580c;
-}
-[data-theme='dark'] .folio-card-icon-slides {
-  background-color: #5a2416;
-  color: #f07a55;
+  background-color: var(--folio-badge-slides-bg);
+  color: var(--folio-badge-slides-color);
 }
 
+/* Form controls follow the theme even when a component forgets to style them. */
+input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']):not([type='file']),
+select,
+textarea {
+  background-color: var(--folio-panel);
+  color: var(--folio-ink);
+}
 
+input::placeholder,
+textarea::placeholder {
+  color: var(--folio-ink-muted);
+  opacity: 1;
+}
+
+option {
+  background-color: var(--folio-panel);
+  color: var(--folio-ink);
+}
+
+button:disabled,
+input:disabled,
+select:disabled,
+textarea:disabled {
+  opacity: 0.55;
+}
+
+[data-theme='dark'] ::-webkit-scrollbar-thumb {
+  background: #5a5a5a;
+}
+[data-theme='dark'] ::-webkit-scrollbar-thumb:hover {
+  background: #6e6e6e;
+}
+
+/* Authored page and slide content keeps its own colors. */
+.folio-paper-sheet input,
+.folio-paper-sheet select,
+.folio-paper-sheet textarea,
+.folio-prose input,
+.folio-prose textarea,
+.folio-slide-canvas input,
+.folio-slide-canvas select,
+.folio-slide-canvas textarea {
+  background-color: transparent;
+  color: inherit;
+}
+
+.folio-paper-sheet input::placeholder,
+.folio-paper-sheet textarea::placeholder {
+  color: #6b7280;
+}

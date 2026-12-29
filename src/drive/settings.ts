@@ -446,6 +446,19 @@ export function themeStyleVars(settings: DriveSettings): React.CSSProperties {
     base['--folio-accent'] = '#00aaaa';
     base['--folio-accent-contrast'] = '#000000';
     base['--folio-hover'] = 'rgba(85, 255, 255, 0.18)';
+    base['--folio-bg-alt'] = '#000066';
+    base['--folio-bg-subtle'] = '#000055';
+    base['--folio-ink-faint'] = '#c8c8c8';
+    base['--folio-badge-doc-bg'] = '#00004d';
+    base['--folio-badge-doc-color'] = '#ffff55';
+    base['--folio-badge-sheet-bg'] = '#00004d';
+    base['--folio-badge-sheet-color'] = '#ffff55';
+    base['--folio-badge-slides-bg'] = '#00004d';
+    base['--folio-badge-slides-color'] = '#ffff55';
+    base['--folio-badge-pdf-bg'] = '#00004d';
+    base['--folio-badge-pdf-color'] = '#ffff55';
+    base['--folio-amber'] = '#ffff55';
+    base['--folio-amber-light'] = '#00004d';
   } else if (settings.theme === 'dark-commander') {
     base['--folio-bg'] = '#18181b';
     base['--folio-panel'] = '#27272a';
@@ -455,8 +468,11 @@ export function themeStyleVars(settings: DriveSettings): React.CSSProperties {
     base['--folio-border'] = '#3f3f46';
     base['--folio-border-light'] = '#2e2e33';
     base['--folio-accent'] = '#3b82f6';
-    base['--folio-accent-contrast'] = '#ffffff';
+    base['--folio-accent-contrast'] = '#0b1220';
     base['--folio-hover'] = 'rgba(255, 255, 255, 0.08)';
+    base['--folio-bg-alt'] = '#121214';
+    base['--folio-bg-subtle'] = '#202024';
+    base['--folio-ink-faint'] = '#a1a1aa';
   } else if (settings.theme === 'high-contrast') {
     base['--folio-bg'] = '#000000';
     base['--folio-panel'] = '#0a0a0a';
@@ -468,6 +484,17 @@ export function themeStyleVars(settings: DriveSettings): React.CSSProperties {
     base['--folio-accent'] = '#facc15';
     base['--folio-accent-contrast'] = '#000000';
     base['--folio-hover'] = 'rgba(255, 255, 255, 0.2)';
+    base['--folio-bg-alt'] = '#000000';
+    base['--folio-bg-subtle'] = '#111111';
+    base['--folio-ink-faint'] = '#ffffff';
+    base['--folio-badge-doc-bg'] = '#000000';
+    base['--folio-badge-doc-color'] = '#ffffff';
+    base['--folio-badge-sheet-bg'] = '#000000';
+    base['--folio-badge-sheet-color'] = '#ffffff';
+    base['--folio-badge-slides-bg'] = '#000000';
+    base['--folio-badge-slides-color'] = '#ffffff';
+    base['--folio-badge-pdf-bg'] = '#000000';
+    base['--folio-badge-pdf-color'] = '#ffffff';
   }
   if (settings.accentColor) {
     base['--folio-accent'] = settings.accentColor;
