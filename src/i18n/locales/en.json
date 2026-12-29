@@ -774,6 +774,11 @@
     "noFavorites": "No favorite folders yet.",
     "remove": "Remove",
     "open": "Open",
-    "propertiesChecksum": "Properties / Checksum"
+    "propertiesChecksum": "Properties / Checksum",
+    "viewerHex": "Hex",
+    "viewerText": "Text",
+    "viewerImage": "Image",
+    "viewerPrev": "Prev",
+    "viewerNext": "Next"
   }
 }

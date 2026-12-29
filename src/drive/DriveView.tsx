@@ -12,6 +12,7 @@ import {
   DRIVE_PREVIEW_LIMIT,
   extensionOf,
   formatBytes,
+  formatHexDump,
   formatWhen,
   imageMime,
   isBrowserDrivePath,
@@ -226,7 +227,14 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
   const [volumes, setVolumes] = useState<DriveVolume[] | null>(null);
   const [dialog, setDialog] = useState<Dialog>(null);
   const [job, setJob] = useState<DriveProgress | null>(null);
-  const [viewer, setViewer] = useState<{ name: string; text?: string; url?: string } | null>(null);
+  const [viewer, setViewer] = useState<{
+    side: Side;
+    name: string;
+    mode: 'text' | 'image' | 'hex';
+    text?: string;
+    url?: string;
+    hex: string;
+  } | null>(null);
   const [showHidden, setShowHidden] = useState(false);
   const showHiddenRef = useRef(showHidden);
   const [contextMenu, setContextMenu] = useState<{ side: Side; name: string; x: number; y: number } | null>(null);
@@ -581,15 +589,15 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
     }
   };
 
-  const showViewer = (next: { name: string; text?: string; url?: string }) => {
+  const showViewer = (next: NonNullable<typeof viewer>) => {
     const previous = viewerRef.current?.url;
     if (previous && previous !== next.url) URL.revokeObjectURL(previous);
     setViewer(next);
   };
 
-  const preview = async (side: Side) => {
+  const preview = async (side: Side, explicitName?: string) => {
     const pane = panesRef.current[side];
-    const name = selectedOrCursor(side)[0];
+    const name = explicitName ?? selectedOrCursor(side)[0];
     if (!name) return;
     const entry = entryAt(pane, name);
     if (!entry || entry.directory || entry.link) {
@@ -607,19 +615,36 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
           })()
         : await controller.driveRead(fullPath(pane, name), DRIVE_PREVIEW_LIMIT);
       if (!bytes) return;
+      const hex = formatHexDump(bytes);
       if (isImageName(name)) {
         const url = URL.createObjectURL(new Blob([bytes.slice().buffer], { type: imageMime(name) }));
-        showViewer({ name, url });
+        showViewer({ side, name, mode: 'image', url, hex });
         return;
       }
       if (isTextName(name)) {
-        showViewer({ name, text: new TextDecoder().decode(bytes) });
+        showViewer({ side, name, mode: 'text', text: new TextDecoder().decode(bytes), hex });
         return;
       }
-      setDialog({ kind: 'message', text: t('drive.cannotOpen') });
+      showViewer({ side, name, mode: 'hex', hex });
     } catch (error) {
       showError(error);
     }
+  };
+
+  const stepViewer = (delta: -1 | 1) => {
+    const current = viewerRef.current;
+    if (!current) return;
+    const pane = panesRef.current[current.side];
+    const files = visibleEntries(pane, showHiddenRef.current).filter((e) => !e.directory && !e.link);
+    if (files.length <= 1) return;
+    const idx = files.findIndex((e) => e.name === current.name);
+    if (idx < 0) return;
+    const nextFile = files[(idx + delta + files.length) % files.length];
+    if (!nextFile) return;
+    const names = rowNames(pane, showHiddenRef.current);
+    const nextRow = names.indexOf(nextFile.name);
+    if (nextRow >= 0) update(current.side, (p) => ({ ...p, cursor: nextRow }));
+    void preview(current.side, nextFile.name);
   };
 
   const askOverwrite = (name: string) => new Promise<OverwriteChoice | null>((resolve) => {
@@ -1001,6 +1026,27 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
         setViewer(null);
         if (dialogRef.current?.kind === 'overwrite') finishOverwrite(null);
         else setDialog(null);
+        return;
+      }
+      if (viewerRef.current && !dialogRef.current) {
+        if (event.key === 'ArrowLeft' || event.key.toLowerCase() === 'p') {
+          event.preventDefault();
+          stepViewer(-1);
+        } else if (event.key === 'ArrowRight' || event.key.toLowerCase() === 'n') {
+          event.preventDefault();
+          stepViewer(1);
+        } else if (event.key === '3' || event.key.toLowerCase() === 'h') {
+          event.preventDefault();
+          setViewer((cur) => {
+            if (!cur) return cur;
+            if (cur.mode === 'hex') {
+              if (cur.url) return { ...cur, mode: 'image' };
+              if (cur.text !== undefined) return { ...cur, mode: 'text' };
+              return cur;
+            }
+            return { ...cur, mode: 'hex' };
+          });
+        }
       }
       return;
     }
@@ -1690,8 +1736,59 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
       )}
       {viewer && (
         <Modal title={viewer.name} testId="drive-viewer">
-          {viewer.url ? <img src={viewer.url} alt={viewer.name} style={{ maxWidth: '100%', maxHeight: 360 }} /> : <pre style={{ maxHeight: 360, overflow: 'auto', whiteSpace: 'pre-wrap', fontSize: 12 }}>{viewer.text}</pre>}
-          <DialogButtons confirm={t('drive.close')} onCancel={() => { if (viewer.url) URL.revokeObjectURL(viewer.url); setViewer(null); }} onConfirm={() => { if (viewer.url) URL.revokeObjectURL(viewer.url); setViewer(null); }} />
+          <div style={{ display: 'flex', gap: 6, marginBottom: 8, alignItems: 'center' }}>
+            <button type="button" data-testid="drive-viewer-prev" onClick={() => stepViewer(-1)} style={quietButton}>
+              ← {t('drive.viewerPrev')}
+            </button>
+            <button type="button" data-testid="drive-viewer-next" onClick={() => stepViewer(1)} style={quietButton}>
+              {t('drive.viewerNext')} →
+            </button>
+            <button
+              type="button"
+              data-testid="drive-viewer-hex"
+              onClick={() =>
+                setViewer((cur) => {
+                  if (!cur) return cur;
+                  if (cur.mode === 'hex') {
+                    if (cur.url) return { ...cur, mode: 'image' };
+                    if (cur.text !== undefined) return { ...cur, mode: 'text' };
+                    return cur;
+                  }
+                  return { ...cur, mode: 'hex' };
+                })
+              }
+              style={{
+                ...quietButton,
+                marginLeft: 'auto',
+                background: viewer.mode === 'hex' ? 'var(--folio-accent)' : quietButton.background,
+                color: viewer.mode === 'hex' ? 'var(--folio-accent-contrast, white)' : quietButton.color,
+              }}
+            >
+              {viewer.mode === 'hex'
+                ? viewer.url
+                  ? t('drive.viewerImage')
+                  : viewer.text !== undefined
+                    ? t('drive.viewerText')
+                    : t('drive.viewerHex')
+                : t('drive.viewerHex')}
+            </button>
+          </div>
+          {viewer.mode === 'image' && viewer.url ? (
+            <img src={viewer.url} alt={viewer.name} style={{ maxWidth: '100%', maxHeight: 360 }} />
+          ) : viewer.mode === 'hex' ? (
+            <pre data-testid="drive-viewer-hex-content" style={{ maxHeight: 360, overflow: 'auto', whiteSpace: 'pre', fontFamily: 'monospace', fontSize: 11 }}>
+              {viewer.hex}
+            </pre>
+          ) : (
+            <pre data-testid="drive-viewer-text-content" style={{ maxHeight: 360, overflow: 'auto', whiteSpace: 'pre-wrap', fontSize: 12 }}>
+              {viewer.text}
+            </pre>
+          )}
+          <DialogButtons
+            confirm={t('drive.close')}
+            onCancel={() => { if (viewer.url) URL.revokeObjectURL(viewer.url); setViewer(null); }}
+            onConfirm={() => { if (viewer.url) URL.revokeObjectURL(viewer.url); setViewer(null); }}
+          />
         </Modal>
       )}
       {contextMenu && (

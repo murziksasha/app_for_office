@@ -686,4 +686,42 @@ describe('File drive', () => {
     expect(container.querySelector('[data-testid="drive-context-menu"]')).toBeNull();
     expect(container.querySelector('[data-testid="drive-name"]')).not.toBeNull();
   });
+
+  it('supports F3 hex view mode and prev/next file navigation in viewer', async () => {
+    const entries = [
+      { name: 'first.txt', directory: false, size: 5, modifiedMs: 1, readOnly: false },
+      { name: 'second.bin', directory: false, size: 4, modifiedMs: 2, readOnly: false },
+    ];
+    const read = vi.fn(async (p: string) =>
+      p.endsWith('first.txt') ? new TextEncoder().encode('Hello') : new Uint8Array([0xde, 0xad, 0xbe, 0xef]),
+    );
+    const adapter = { ...controller(vi.fn()), driveRead: read } as unknown as PlatformAdapter;
+    act(() => {
+      root.render(
+        <DriveView
+          controller={adapter}
+          keysEnabled
+          onOpenFile={() => {}}
+          onClose={() => {}}
+          initial={{ leftPath: 'C:\\left', rightPath: 'C:\\right', left: entries, right: [] }}
+        />,
+      );
+    });
+    const firstRow = container.querySelector('[data-testid="drive-row-left-first.txt"]') as HTMLButtonElement;
+    act(() => firstRow.click());
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F3', bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="drive-viewer-text-content"]')?.textContent).toBe('Hello');
+
+    // Toggle to Hex view
+    const hexBtn = container.querySelector('[data-testid="drive-viewer-hex"]') as HTMLButtonElement;
+    act(() => hexBtn.click());
+    expect(container.querySelector('[data-testid="drive-viewer-hex-content"]')?.textContent).toContain('48 65 6c 6c 6f');
+
+    // Step to next file (second.bin opens in hex mode)
+    const nextBtn = container.querySelector('[data-testid="drive-viewer-next"]') as HTMLButtonElement;
+    await act(async () => nextBtn.click());
+    expect(container.querySelector('[data-testid="drive-viewer-hex-content"]')?.textContent).toContain('de ad be ef');
+  });
 });

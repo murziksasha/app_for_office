@@ -402,3 +402,28 @@ export function matchesQuickFilter(name: string, filter: string): boolean {
   }
   return name.toLowerCase().includes(trimmed.toLowerCase());
 }
+
+export function formatHexDump(bytes: Uint8Array, maxBytes = 64 * 1024): string {
+  const limit = Math.min(bytes.length, maxBytes);
+  const lines: string[] = [];
+  for (let offset = 0; offset < limit; offset += 16) {
+    const addr = offset.toString(16).padStart(8, '0');
+    let hexPart = '';
+    let asciiPart = '';
+    for (let i = 0; i < 16; i += 1) {
+      if (offset + i < limit) {
+        const b = bytes[offset + i];
+        hexPart += b.toString(16).padStart(2, '0') + ' ';
+        asciiPart += b >= 0x20 && b <= 0x7e ? String.fromCharCode(b) : '.';
+      } else {
+        hexPart += '   ';
+      }
+      if (i === 7) hexPart += ' ';
+    }
+    lines.push(`${addr}  ${hexPart} |${asciiPart}|`);
+  }
+  if (bytes.length > limit) {
+    lines.push(`... (${bytes.length - limit} more bytes)`);
+  }
+  return lines.join('\n');
+}

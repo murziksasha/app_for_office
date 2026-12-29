@@ -774,6 +774,11 @@
     "noFavorites": "Обраних папок ще немає.",
     "remove": "Видалити",
     "open": "Відкрити",
-    "propertiesChecksum": "Властивості / Контрольна сума"
+    "propertiesChecksum": "Властивості / Контрольна сума",
+    "viewerHex": "Hex",
+    "viewerText": "Текст",
+    "viewerImage": "Зображення",
+    "viewerPrev": "Попередній",
+    "viewerNext": "Наступний"
   }
 }
