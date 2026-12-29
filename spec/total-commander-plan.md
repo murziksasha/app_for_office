@@ -225,7 +225,8 @@ Target branch: `feat/total-commander-lite` → PR into `likeTotalCommander`.
 | 5. Viewer & editor | `feat/tc-stage-5-viewer-editor` | #18 | Done |
 | 6. Settings | `feat/tc-stage-6-settings` | #19 | Done |
 | 7. Windows integration | `feat/tc-stage-7-windows-integration` | #20 | Done |
-| 8. TC small features | `feat/tc-stage-8-tc-small-features` | stacked on #20 | Done |
+| 8. TC small features | `feat/tc-stage-8-tc-small-features` | #21 | Done |
+| 9. User buttons, Start menu & custom columns | `feat/tc-stage-9-user-buttons-columns` | stacked on #21 | Done |
 
 ---
 
@@ -253,3 +254,14 @@ Target branch: `feat/total-commander-lite` → PR into `likeTotalCommander`.
   - Export / Print file list: TXT and RFC 4180 CSV (with UTF-8 BOM) export plus browser print preview.
   - Encode / Decode: Base64 (`.b64`) and UUEncode (`.uue`) encode/decode.
 - **Files**: `src/drive/{checksums.ts,tcUtils.ts,ChecksumFileDialog.tsx,FileListExportDialog.tsx,DriveView.tsx}`, `src/i18n/locales/{en,uk}.json`, `tests/drive_stage8_small_features.test.tsx`, `spec/{total-commander-plan,file-drive}.md`.
+
+---
+
+## Stage 9 — User buttons, Start menu & custom columns (`feat/tc-stage-9-user-buttons-columns`)
+
+- **Scope**:
+  - User-defined button bar (desktop only; hidden in browser): configurable icon, label, tooltip, command, params with `%P`, `%T`, `%N`, `%S`, `%P%N` placeholders, and start path. Runs through the existing command confirmation modal (`cmdConfirm`).
+  - "Start" user menu (desktop only): grouped by optional submenu, supports per-item hotkeys.
+  - Custom column sets per pane: built-in presets (`Standard`, `Attributes`, `Photos`, `Audio`, `Executables`) plus user-defined sets choosing from `name`, `ext`, `size`, `date`, `attributes`, `dimensions`, `exifDate`, `exifCamera`, `audioTitle`, `audioArtist`, `audioDuration`, `fileVersion`. Extended fields load lazily in the background (reading up to 64 KB per file).
+  - All user buttons, Start menu items, and custom column sets persist in `DriveSettings` and round-trip through JSON import/export.
+- **Files**: `src/drive/{metadata.ts,userCommands.ts,settings.ts,SettingsDialog.tsx,DriveView.tsx}`, `src/i18n/locales/{en,uk}.json`, `tests/drive_stage9_user_buttons_columns.test.tsx`, `spec/{total-commander-plan,file-drive}.md`.

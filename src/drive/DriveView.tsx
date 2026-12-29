@@ -25,6 +25,9 @@ import { ChecksumFileDialog } from './ChecksumFileDialog';
 import { FileListExportDialog } from './FileListExportDialog';
 import { detectChecksumFormat, type ChecksumFormat } from './checksums';
 import { appendToCommandLine, decodeBase64, decodeUue, encodeBase64, encodeUue, formatCopiedNames, type CopyNamesMode } from './tcUtils';
+import { BUILTIN_COLUMN_SETS, extractFileMetadata, needsLazyMetadata, type CustomColumnFieldId, type CustomColumnSet, type FileMetadata } from './metadata';
+import { buildUserCommandLine } from './userCommands';
+import { matchesHotkey } from './settings';
 import {
   DEFAULT_DRIVE_SETTINGS,
   loadDriveSettings,
@@ -325,6 +328,8 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
   const [treeVisible, setTreeVisible] = useState(() => persistedInit.current?.treeVisible ?? false);
   const [quickView, setQuickView] = useState(() => persistedInit.current?.quickView ?? false);
   const [historyMenu, setHistoryMenu] = useState<Side | null>(null);
+  const [startMenuOpen, setStartMenuOpen] = useState(false);
+  const [paneColumnSetId, setPaneColumnSetId] = useState<{ left: string; right: string }>({ left: 'standard', right: 'standard' });
   const [cmdInput, setCmdInput] = useState('');
   const cmdInputRef = useRef<HTMLInputElement | null>(null);
   const [queueItems, setQueueItems] = useState<Array<{
@@ -720,6 +725,25 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
     } catch (err) {
       showError(err);
     }
+  };
+
+  const allColumnSets: CustomColumnSet[] = [...BUILTIN_COLUMN_SETS, ...driveSettings.customColumnSets];
+
+  const runUserCommandItem = (item: { command: string; params: string; startPath: string }) => {
+    if (!controller.isDesktop || !controller.driveRunCommand) return;
+    const side = activeRef.current;
+    const pane = panesRef.current[side];
+    const otherPane = panesRef.current[side === 'left' ? 'right' : 'left'];
+    if (!pane.path) return;
+    const cursorName = rowNames(pane, showHiddenRef.current)[pane.cursor] || '';
+    const { cwd, commandLine } = buildUserCommandLine(item, {
+      activePath: pane.path,
+      targetPath: otherPane.path || '',
+      cursorName,
+      selectedNames: pane.selected,
+    });
+    if (!commandLine) return;
+    setDialog({ kind: 'cmdConfirm', cwd: cwd || pane.path, command: commandLine });
   };
 
   const openProperties = (side: Side, explicitName?: string) => {
@@ -2154,6 +2178,14 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
       }
       return;
     }
+    if (controller.isDesktop && driveSettings.startMenu.length > 0) {
+      const matchedStart = driveSettings.startMenu.find((item) => item.hotkey && matchesHotkey(event, item.hotkey));
+      if (matchedStart) {
+        event.preventDefault();
+        runUserCommandItem(matchedStart);
+        return;
+      }
+    }
     if (event.altKey && event.shiftKey && !event.ctrlKey && !event.metaKey && event.key === 'Enter') {
       event.preventDefault();
       void measureAllFolders(side);
@@ -2539,6 +2571,76 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
                 {t('drive.recycleBin')}
               </button>
             )}
+            <div style={{ position: 'relative' }}>
+              <button
+                type="button"
+                data-testid="drive-start-menu-btn"
+                onClick={() => setStartMenuOpen((prev) => !prev)}
+                style={quietButton}
+              >
+                {t('drive.startMenu')} ▾
+              </button>
+              {startMenuOpen && (
+                <div
+                  data-testid="drive-start-menu-dropdown"
+                  style={{
+                    position: 'absolute',
+                    top: '100%',
+                    left: 0,
+                    zIndex: 80,
+                    minWidth: 200,
+                    background: 'var(--folio-panel, var(--folio-bg))',
+                    border: '1px solid var(--folio-border)',
+                    borderRadius: 6,
+                    boxShadow: '0 6px 18px rgba(0,0,0,0.2)',
+                    padding: 4,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 2,
+                  }}
+                >
+                  {driveSettings.startMenu.length === 0 ? (
+                    <div style={{ padding: '4px 8px', fontSize: 11, color: 'var(--folio-ink-muted)' }}>
+                      {t('drive.startMenuEmpty')}
+                    </div>
+                  ) : (
+                    (() => {
+                      const grouped = new Map<string, typeof driveSettings.startMenu>();
+                      for (const item of driveSettings.startMenu) {
+                        const key = item.submenu.trim();
+                        const list = grouped.get(key) ?? [];
+                        list.push(item);
+                        grouped.set(key, list);
+                      }
+                      return Array.from(grouped.entries()).map(([sub, items]) => (
+                        <div key={sub || '__root'}>
+                          {sub && (
+                            <div style={{ padding: '3px 8px', fontSize: 10, fontWeight: 700, color: 'var(--folio-ink-muted)', textTransform: 'uppercase' }}>
+                              {sub}
+                            </div>
+                          )}
+                          {items.map((item) => (
+                            <button
+                              key={item.id}
+                              type="button"
+                              data-testid={`drive-start-item-${item.id}`}
+                              onClick={() => {
+                                setStartMenuOpen(false);
+                                runUserCommandItem(item);
+                              }}
+                              style={{ ...quietButton, border: 'none', width: '100%', display: 'flex', justifyContent: 'space-between', gap: 12, padding: '4px 8px', textAlign: 'left' }}
+                            >
+                              <span>{item.label}</span>
+                              {item.hotkey && <span style={{ fontSize: 10, color: 'var(--folio-ink-muted)' }}>{item.hotkey}</span>}
+                            </button>
+                          ))}
+                        </div>
+                      ));
+                    })()
+                  )}
+                </div>
+              )}
+            </div>
           </>
         )}
         <button
@@ -2577,6 +2679,32 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
           </span>
         )}
       </header>
+      {controller.isDesktop && driveSettings.userButtons.length > 0 && (
+        <div
+          data-testid="drive-user-button-bar"
+          style={{
+            display: 'flex',
+            gap: 4,
+            flexWrap: 'wrap',
+            padding: '4px 10px',
+            borderBottom: '1px solid var(--folio-border-light)',
+            background: 'var(--folio-panel, var(--folio-bg))',
+          }}
+        >
+          {driveSettings.userButtons.map((btn) => (
+            <button
+              key={btn.id}
+              type="button"
+              data-testid={`drive-user-btn-${btn.id}`}
+              title={btn.tooltip || `${btn.command} ${btn.params}`.trim()}
+              onClick={() => runUserCommandItem(btn)}
+              style={{ ...quietButton, fontSize: 11, padding: '2px 8px' }}
+            >
+              {btn.icon ? `${btn.icon} ` : ''}{btn.label || btn.command}
+            </button>
+          ))}
+        </div>
+      )}
       <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>
         {treeVisible && (
           <TreePanel
@@ -2625,6 +2753,9 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
             driveSelectRef={(el) => { driveSelectRefs.current[side] = el; }}
             controller={controller}
             columns={driveSettings.columns}
+            columnSetId={paneColumnSetId[side]}
+            allColumnSets={allColumnSets}
+            onChangeColumnSet={(id) => setPaneColumnSetId((prev) => ({ ...prev, [side]: id }))}
             fontSize={driveSettings.fontSize}
             active={activeSide === side}
             volumes={volumes}
@@ -3503,6 +3634,9 @@ function PaneView({
   driveSelectRef,
   controller,
   columns,
+  columnSetId,
+  allColumnSets,
+  onChangeColumnSet,
   fontSize,
   active,
   volumes,
@@ -3544,6 +3678,9 @@ function PaneView({
   driveSelectRef: (el: HTMLSelectElement | null) => void;
   controller: PlatformAdapter;
   columns: DriveColumnConfig[];
+  columnSetId: string;
+  allColumnSets: CustomColumnSet[];
+  onChangeColumnSet: (id: string) => void;
   fontSize: number;
   active: boolean;
   volumes: DriveVolume[] | null;
@@ -3609,6 +3746,34 @@ function PaneView({
   const selectedBytes = pane.selected.reduce((sum, name) => sum + (byName.get(name)?.size || 0), 0);
   const totalBytes = entries.reduce((sum, entry) => sum + (entry.size || 0), 0);
   const [thumbs, setThumbs] = useState<Record<string, string>>({});
+  const activeColSet = allColumnSets.find((s) => s.id === columnSetId) ?? allColumnSets[0];
+  const isCustomColMode = activeColSet && activeColSet.id !== 'standard';
+  const [metaMap, setMetaMap] = useState<Record<string, FileMetadata>>({});
+  useEffect(() => {
+    if (!isCustomColMode || !pane.path || pane.zipPath || pane.remoteSessionId) return undefined;
+    if (!needsLazyMetadata(activeColSet.fields)) return undefined;
+    let alive = true;
+    const files = entries.filter((e) => !e.directory).slice(0, 60);
+    void (async () => {
+      for (const file of files) {
+        if (!alive) break;
+        const key = `${pane.path}::${file.name}::${file.modifiedMs ?? 0}`;
+        try {
+          const bytes = await controller.driveRead(joinPath(pane.path, file.name), 64 * 1024);
+          if (!alive) break;
+          const meta = extractFileMetadata(bytes, file.name);
+          if (Object.keys(meta).length > 0) {
+            setMetaMap((prev) => ({ ...prev, [key]: meta }));
+          }
+        } catch {
+          // ignore unreadable metadata
+        }
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [isCustomColMode, activeColSet?.id, pane.path, pane.zipPath, pane.remoteSessionId, entries.length]);
   useEffect(() => {
     if (pane.viewMode !== 'thumbnails' || !pane.path || pane.zipPath) return undefined;
     let alive = true;
@@ -3866,6 +4031,17 @@ function PaneView({
           }}
           style={{ ...fieldStyle, flex: 1, fontSize: 11, padding: '2px 6px' }}
         />
+        <select
+          data-testid={`drive-colset-${side}`}
+          aria-label={t('drive.columnSet')}
+          value={columnSetId}
+          onChange={(e) => onChangeColumnSet(e.target.value)}
+          style={{ ...fieldStyle, fontSize: 11, padding: '2px 4px', maxWidth: 115 }}
+        >
+          {allColumnSets.map((s) => (
+            <option key={s.id} value={s.id}>{s.name}</option>
+          ))}
+        </select>
         {pane.filter && (
           <button
             type="button"
@@ -3879,10 +4055,29 @@ function PaneView({
         )}
       </div>
       {pane.viewMode === 'full' && (() => {
+        if (isCustomColMode) {
+          const gridCols = activeColSet.fields.map((f) => (f === 'name' ? '1.5fr' : '0.8fr')).join(' ');
+          return (
+            <div data-testid={`drive-colheader-${side}`} style={{ display: 'grid', gridTemplateColumns: gridCols, gap: 4, padding: '0 8px 4px', fontSize: Math.max(10, fontSize - 1), color: 'var(--folio-ink-muted)' }}>
+              {activeColSet.fields.map((f) => (
+                <button
+                  key={f}
+                  type="button"
+                  onClick={() => {
+                    if (f === 'name' || f === 'ext' || f === 'size' || f === 'date') onSort(f);
+                  }}
+                  style={headerButton}
+                >
+                  {f === 'name' || f === 'ext' || f === 'size' || f === 'date' ? t(`drive.${f}`) : f}
+                </button>
+              ))}
+            </div>
+          );
+        }
         const visCols = columns.filter((c) => c.visible);
         const gridCols = visCols.map((c) => `${c.width}fr`).join(' ');
         return (
-          <div style={{ display: 'grid', gridTemplateColumns: gridCols, gap: 4, padding: '0 8px 4px', fontSize: Math.max(10, fontSize - 1), color: 'var(--folio-ink-muted)' }}>
+          <div data-testid={`drive-colheader-${side}`} style={{ display: 'grid', gridTemplateColumns: gridCols, gap: 4, padding: '0 8px 4px', fontSize: Math.max(10, fontSize - 1), color: 'var(--folio-ink-muted)' }}>
             {visCols.map((c) => (
               <button key={c.id} type="button" onClick={() => onSort(c.id)} style={headerButton}>
                 {t(`drive.${c.id}`)}
@@ -4055,7 +4250,9 @@ function PaneView({
                   right: 0,
                   height: rowHeight,
                   display: 'grid',
-                  gridTemplateColumns: columns.filter((c) => c.visible).map((c) => `${c.width}fr`).join(' '),
+                  gridTemplateColumns: isCustomColMode
+                    ? activeColSet.fields.map((f) => (f === 'name' ? '1.5fr' : '0.8fr')).join(' ')
+                    : columns.filter((c) => c.visible).map((c) => `${c.width}fr`).join(' '),
                   gap: 4,
                   alignItems: 'center',
                   padding: '0 8px',
@@ -4070,16 +4267,33 @@ function PaneView({
                   cursor: 'pointer',
                 }}
               >
-                {columns.filter((c) => c.visible).map((c) => {
-                  switch (c.id) {
+                {(isCustomColMode ? activeColSet.fields : columns.filter((c) => c.visible).map((c) => c.id as CustomColumnFieldId)).map((fieldId) => {
+                  const meta = entry ? metaMap[`${pane.path}::${entry.name}::${entry.modifiedMs ?? 0}`] : undefined;
+                  switch (fieldId) {
                     case 'name':
-                      return <span key={c.id} style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{name === '..' ? t('drive.parent') : name}</span>;
+                      return <span key={fieldId} style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{name === '..' ? t('drive.parent') : name}</span>;
                     case 'ext':
-                      return <span key={c.id}>{name === '..' || entry?.directory ? '' : extensionOf(name)}</span>;
+                      return <span key={fieldId}>{name === '..' || entry?.directory ? '' : extensionOf(name)}</span>;
                     case 'size':
-                      return <span key={c.id} data-testid={`drive-size-${side}-${name}`}>{name === '..' ? '' : entry?.directory ? (entry.size != null ? formatBytes(entry.size) : '') : formatBytes(entry?.size)}</span>;
+                      return <span key={fieldId} data-testid={`drive-size-${side}-${name}`}>{name === '..' ? '' : entry?.directory ? (entry.size != null ? formatBytes(entry.size) : '') : formatBytes(entry?.size)}</span>;
                     case 'date':
-                      return <span key={c.id} style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{formatWhen(entry?.modifiedMs ?? null)}</span>;
+                      return <span key={fieldId} style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{formatWhen(entry?.modifiedMs ?? null)}</span>;
+                    case 'attributes':
+                      return <span key={fieldId} style={{ fontFamily: 'monospace' }}>{name === '..' || !entry ? '' : `${entry.directory ? 'd' : '-'}${entry.readOnly ? 'r' : '-'}${entry.hidden ? 'h' : '-'}`}</span>;
+                    case 'dimensions':
+                      return <span key={fieldId} data-testid={`drive-meta-dimensions-${side}-${name}`}>{meta?.dimensions ?? ''}</span>;
+                    case 'exifDate':
+                      return <span key={fieldId}>{meta?.exifDate ?? ''}</span>;
+                    case 'exifCamera':
+                      return <span key={fieldId} style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{meta?.exifCamera ?? ''}</span>;
+                    case 'audioTitle':
+                      return <span key={fieldId} style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{meta?.audioTitle ?? ''}</span>;
+                    case 'audioArtist':
+                      return <span key={fieldId} style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{meta?.audioArtist ?? ''}</span>;
+                    case 'audioDuration':
+                      return <span key={fieldId}>{meta?.audioDuration ?? ''}</span>;
+                    case 'fileVersion':
+                      return <span key={fieldId}>{meta?.fileVersion ?? ''}</span>;
                     default:
                       return null;
                   }
