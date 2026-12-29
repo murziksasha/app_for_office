@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { t } from '../i18n/instance';
 import type { ArchiveInfo, ArchiveTestResult, DriveCollision, DriveCommandOutput, DriveEntry, DriveProgress, DriveVolume, PlatformAdapter, PlatformFileResult, ZipEntryInfo } from '../platform';
 import { FileDriveButton } from './FileDriveButton';
@@ -61,7 +61,7 @@ import {
   archiveFolderStem,
   isArchiveName,
   isHiddenEntry,
-  matchesQuickFilter,
+  compileQuickFilter,
   isZipName,
   joinPath,
   parentPath,
@@ -264,9 +264,10 @@ function conflictNameFromError(error: unknown): string | null {
 
 function visibleEntries(pane: Pane, showHidden = false): DriveEntry[] {
   const source = pane.zipPath ? zipChildEntries(pane.zipEntries, pane.zipPrefix) : pane.entries;
+  const matcher = pane.filter ? compileQuickFilter(pane.filter) : null;
   const filtered = source.filter((entry) => {
     if (!showHidden && isHiddenEntry(entry)) return false;
-    if (pane.filter && !matchesQuickFilter(entry.name, pane.filter)) return false;
+    if (matcher && !matcher(entry.name)) return false;
     return true;
   });
   return sortEntries(filtered, pane.sortKey, pane.sortAsc);
@@ -3864,9 +3865,17 @@ function PaneView({
   onPaneDrop: (event: React.DragEvent) => void;
   onRowContextMenu: (index: number, name: string, x: number, y: number) => void;
 }) {
-  const names = rowNames(pane, showHidden);
-  const entries = visibleEntries(pane, showHidden);
-  const byName = new Map(entries.map((entry) => [entry.name, entry]));
+  const entries = useMemo(
+    () => visibleEntries(pane, showHidden),
+    [pane.entries, pane.zipPath, pane.zipEntries, pane.zipPrefix, pane.filter, pane.sortKey, pane.sortAsc, showHidden],
+  );
+  const names = useMemo(() => {
+    const list = entries.map((entry) => entry.name);
+    const showParent = Boolean(pane.zipPath || parentPath(pane.path));
+    return showParent ? ['..', ...list] : list;
+  }, [entries, pane.zipPath, pane.path]);
+  const byName = useMemo(() => new Map(entries.map((entry) => [entry.name, entry])), [entries]);
+  const selectedSet = useMemo(() => new Set(pane.selected), [pane.selected]);
   const [scroll, setScroll] = useState(0);
   const [height, setHeight] = useState(280);
   const scroller = useRef<HTMLDivElement>(null);
@@ -3903,8 +3912,14 @@ function PaneView({
   }, [pane.cursor, height]);
   const start = Math.max(0, Math.floor(scroll / rowHeight) - 4);
   const end = Math.min(names.length, start + Math.ceil(height / rowHeight) + 8);
-  const selectedBytes = pane.selected.reduce((sum, name) => sum + (byName.get(name)?.size || 0), 0);
-  const totalBytes = entries.reduce((sum, entry) => sum + (entry.size || 0), 0);
+  const selectedBytes = useMemo(
+    () => pane.selected.reduce((sum, name) => sum + (byName.get(name)?.size || 0), 0),
+    [pane.selected, byName],
+  );
+  const totalBytes = useMemo(
+    () => entries.reduce((sum, entry) => sum + (entry.size || 0), 0),
+    [entries],
+  );
   const [thumbs, setThumbs] = useState<Record<string, string>>({});
   const activeColSet = allColumnSets.find((s) => s.id === columnSetId) ?? allColumnSets[0];
   const isCustomColMode = activeColSet && activeColSet.id !== 'standard';
@@ -4282,7 +4297,7 @@ function PaneView({
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: 2, padding: 4 }}>
             {names.map((name, index) => {
               const entry = byName.get(name);
-              const isMarked = pane.selected.includes(name);
+              const isMarked = selectedSet.has(name);
               const isCursor = pane.cursor === index;
               const rowBg = isMarked && isCursor
                 ? 'var(--folio-accent)'
@@ -4338,7 +4353,7 @@ function PaneView({
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(108px, 1fr))', gap: 8, padding: 8 }}>
             {names.map((name, index) => {
               const entry = byName.get(name);
-              const isMarked = pane.selected.includes(name);
+              const isMarked = selectedSet.has(name);
               const isCursor = pane.cursor === index;
               const thumbUrl = thumbs[`${pane.path}::${name}`];
               return (
@@ -4389,7 +4404,7 @@ function PaneView({
           {names.slice(start, end).map((name, offset) => {
             const index = start + offset;
             const entry = byName.get(name);
-            const isMarked = pane.selected.includes(name);
+            const isMarked = selectedSet.has(name);
             const isCursor = pane.cursor === index;
             const rowBg = isMarked && isCursor
               ? 'var(--folio-accent)'
