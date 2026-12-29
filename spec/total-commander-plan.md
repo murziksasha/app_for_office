@@ -223,4 +223,19 @@ Target branch: `feat/total-commander-lite` → PR into `likeTotalCommander`.
 | 3. Archiver | `feat/tc-stage-3-archiver` | #16 | Done (ISO/CAB read deferred) |
 | 4. Network & FTP | `feat/tc-stage-4-network-ftp` | #17 | Done |
 | 5. Viewer & editor | `feat/tc-stage-5-viewer-editor` | #18 | Done |
-| 6. Settings | `feat/tc-stage-6-settings` | stacked on #18 | Done |
+| 6. Settings | `feat/tc-stage-6-settings` | #19 | Done |
+| 7. Windows integration | `feat/tc-stage-7-windows-integration` | stacked on #19 | Done |
+
+---
+
+## Stage 7 — Windows integration (`feat/tc-stage-7-windows-integration`)
+
+- **Scope**: Desktop-only Windows Explorer integration (hidden/omitted in browser):
+  - OS clipboard interop (`CF_HDROP` + `Preferred DropEffect`): `Ctrl+C` copy, `Ctrl+X` cut, `Ctrl+V` paste into active pane using the safe collision/rollback transfer engine.
+  - Windows shell context menu (`IContextMenu` via `Shift+F10` or context menu item).
+  - Recycle Bin dialog: lists `$Recycle.Bin` `$I`/`$R` items (v1 and v2 metadata parser), restores selected items to original paths (auto-renaming on collision), empties via `SHEmptyRecycleBinW`, or opens `shell:RecycleBinFolder`.
+  - Create Windows `.lnk` shortcut (`IShellLinkW` + `IPersistFile`, `Ctrl+Shift+L` or context menu).
+  - Open with default OS app (`Shift+Enter` / `ShellExecuteW`) and "Open with…" dialog (`SHOpenWithDialog`).
+  - Drag-and-drop with Explorer: external drops into Drive copy files/folders into the active pane (`win_drop.rs` `DRIVE_DROP_ACTIVE`); OLE drag-out via `DoDragDrop` + `IShellFolder::GetUIObjectOf(IDataObject)`.
+- **Security**: All source/target paths remain gated by `resolve_granted_for_state`; external paste/drop sources are verified directly from the live OS clipboard or OLE drop event and allowed only ephemerally for that transfer into a granted destination folder.
+- **Files**: `src-tauri/src/{win_shell.rs,win_drop.rs,drive.rs,lib.rs}`, `src-tauri/Cargo.toml`, `src/platform/{types.ts,desktop.ts}`, `src/drive/{DriveView.tsx,RecycleBinDialog.tsx}`, `src/i18n/locales/{en,uk}.json`, `tests/drive_stage7_windows.test.tsx`, `spec/{total-commander-plan,file-drive,security}.md`.

@@ -858,6 +858,45 @@ fn wide(value: &str) -> Vec<u16> {
         .collect()
 }
 
+pub fn transfer_external_sources(
+    app: &tauri::AppHandle,
+    state: &AppState,
+    sources: Vec<PathBuf>,
+    dest_dir: String,
+    collision: String,
+    moving: bool,
+) -> Result<(), String> {
+    let _guard = begin_job(state)?;
+    let job_id = JOB_IDS.fetch_add(1, Ordering::Relaxed).to_string();
+    let base_roots = roots_of(state);
+    // Destination must still be inside an explicitly granted drive root
+    resolve_granted(&base_roots, Path::new(&dest_dir))?;
+    // Allow only the OS-verified source paths ephemerally for this transfer
+    let mut effective_roots = base_roots;
+    for src in &sources {
+        if let Ok(canon) = src.canonicalize() {
+            effective_roots.insert(canon);
+        } else {
+            effective_roots.insert(src.clone());
+        }
+    }
+    let collision = parse_collision(&collision)?;
+    let result = transfer_trees(
+        &effective_roots,
+        &sources,
+        Path::new(&dest_dir),
+        collision,
+        moving,
+        &state.drive_cancel,
+        &job_id,
+        |progress| {
+            let _ = app.emit("folio://drive-progress", progress.clone());
+        },
+    );
+    emit_done(app, &job_id, result.as_ref().err().cloned());
+    result
+}
+
 pub fn resolve_granted_for_state(state: &AppState, path: &Path) -> Result<PathBuf, String> {
     resolve_granted(&roots_of(state), path)
 }

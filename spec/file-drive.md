@@ -221,3 +221,12 @@ Those features need network access, process execution, or a plugin host. Folio s
 | `F4` (on text file) | Open built-in plain-text editor (safe save, encoding preserved) |
 | `Ctrl+,` | Open File drive Settings (theme, fonts, columns, hotkeys, button bar, JSON import/export) |
 | Configurable (Settings → Hotkeys) | Defaults: `F3` View, `F4` Edit, `F5` Copy, `F6` Move, `F7` New folder, `F8` Delete, `Alt+F7` Search, `Ctrl+U` Swap panes, `Ctrl+Q` Quick view, `Ctrl+F8` Tree, `Ctrl+B` Branch view, `Ctrl+M` Multi-rename, `Ctrl+F` Remote connect. Rebound keys replace the default; duplicates and reserved navigation keys are rejected. |
+
+### Stage 7 Windows integration shortcuts (desktop only)
+
+| Shortcut | Action |
+|---|---|
+| `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | Copy / cut / paste files with Windows Explorer (`CF_HDROP` + `Preferred DropEffect`) |
+| `Shift+Enter` | Open selected file with default OS application (`ShellExecuteW`) |
+| `Shift+F10` | Open native Windows Explorer shell context menu (`IContextMenu`) |
+| `Ctrl+Shift+L` | Create Windows `.lnk` shortcut in opposite (or active) pane |

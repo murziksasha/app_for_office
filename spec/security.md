@@ -90,3 +90,10 @@ Browsing a folder is a session choice. Saving a document is a separate grant. Mi
 - **Session-scoped permissions**: Local paths transferred to or from remote sessions must pass `resolve_granted` (`drive_roots`). Active remote sessions live in memory only and are dropped on exit.
 - **Confirmed command execution**: The desktop command line prompts for confirmation showing the exact command and granted working directory before executing.
 - **No binary plugins**: Total Commander binary DLL plugins (WCX/WFX) are explicitly out of scope.
+
+---
+
+## Windows Shell Integration (Desktop File Drive)
+
+- External open (`ShellExecuteW`), "Open with…" (`SHOpenWithDialog`), Explorer context menu (`IContextMenu`), shortcut creation (`IShellLinkW`), and OLE drag-out (`DoDragDrop`) are desktop-only, explicit user-initiated actions gated by `resolve_granted_for_state`.
+- Clipboard paste (`CF_HDROP`) and Explorer drag-in read source paths directly from the OS clipboard or OLE drop payload in Rust and copy/move them only into an already-granted destination folder without expanding the persistent `drive_roots` set.
