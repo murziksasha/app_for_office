@@ -995,6 +995,18 @@
     "encodeBase64": "Encode Base64 (.b64)",
     "decodeBase64": "Decode Base64",
     "encodeUue": "Encode UUE (.uue)",
-    "decodeUue": "Decode UUE"
+    "decodeUue": "Decode UUE",
+    "startMenu": "Start",
+    "startMenuEmpty": "No Start menu items configured. Add them in Settings → User tools.",
+    "settingsCustomColumns": "Custom columns",
+    "settingsUserTools": "User tools",
+    "customColumnsHint": "Create custom column sets (including lazy-loaded image, EXIF, audio, and PE version fields).",
+    "addColumnSet": "Add column set",
+    "userButtonsTitle": "User button bar (desktop)",
+    "addUserButton": "Add button",
+    "startMenuTitle": "Start menu items (desktop)",
+    "addStartMenuItem": "Add menu item",
+    "placeholdersHint": "Placeholders: %P (active path), %T (target path), %N (filename), %S (selected names), %P%N (full path).",
+    "columnSet": "Column set"
   }
 }

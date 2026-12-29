@@ -1,4 +1,6 @@
 import type React from 'react';
+import { ALL_CUSTOM_FIELDS, type CustomColumnFieldId, type CustomColumnSet } from './metadata';
+import type { StartMenuItem, UserButton } from './userCommands';
 
 export type DriveThemeId = 'default' | 'classic-blue' | 'dark-commander' | 'high-contrast';
 
@@ -49,6 +51,9 @@ export interface DriveSettings {
   columns: DriveColumnConfig[];
   buttonBar: ButtonBarId[];
   hotkeys: DriveHotkeys;
+  userButtons: UserButton[];
+  startMenu: StartMenuItem[];
+  customColumnSets: CustomColumnSet[];
 }
 
 export const HOTKEY_ACTIONS: HotkeyAction[] = [
@@ -109,6 +114,9 @@ export const DEFAULT_DRIVE_SETTINGS: DriveSettings = {
     multiRename: 'Ctrl+M',
     remoteConnect: 'Ctrl+F',
   },
+  userButtons: [],
+  startMenu: [],
+  customColumnSets: [],
 };
 
 export const SETTINGS_STORAGE_KEY = 'folio_drive_settings_v1';
@@ -329,7 +337,54 @@ export function sanitizeDriveSettings(raw: unknown): DriveSettings {
     if (validateHotkeys(hotkeys).length) Object.assign(hotkeys, DEFAULT_DRIVE_SETTINGS.hotkeys);
   }
 
-  return { theme, accentColor, fontFamily, fontSize, columns, buttonBar, hotkeys };
+  const validFieldSet = new Set<string>(ALL_CUSTOM_FIELDS);
+  const userButtons: UserButton[] = Array.isArray(obj.userButtons)
+    ? obj.userButtons
+        .filter((b): b is Record<string, unknown> => Boolean(b && typeof b === 'object'))
+        .map((b, idx) => ({
+          id: typeof b.id === 'string' && b.id.trim() ? b.id.trim() : `btn-${idx}`,
+          label: typeof b.label === 'string' ? b.label.slice(0, 60) : '',
+          icon: typeof b.icon === 'string' ? b.icon.slice(0, 8) : '⚡',
+          tooltip: typeof b.tooltip === 'string' ? b.tooltip.slice(0, 160) : '',
+          command: typeof b.command === 'string' ? b.command.slice(0, 300) : '',
+          params: typeof b.params === 'string' ? b.params.slice(0, 300) : '',
+          startPath: typeof b.startPath === 'string' ? b.startPath.slice(0, 300) : '',
+        }))
+        .filter((b) => b.command.trim().length > 0)
+    : [];
+
+  const startMenu: StartMenuItem[] = Array.isArray(obj.startMenu)
+    ? obj.startMenu
+        .filter((m): m is Record<string, unknown> => Boolean(m && typeof m === 'object'))
+        .map((m, idx) => ({
+          id: typeof m.id === 'string' && m.id.trim() ? m.id.trim() : `menu-${idx}`,
+          label: typeof m.label === 'string' ? m.label.slice(0, 80) : '',
+          submenu: typeof m.submenu === 'string' ? m.submenu.slice(0, 60) : '',
+          hotkey: typeof m.hotkey === 'string' ? normalizeHotkey(m.hotkey) ?? '' : '',
+          command: typeof m.command === 'string' ? m.command.slice(0, 300) : '',
+          params: typeof m.params === 'string' ? m.params.slice(0, 300) : '',
+          startPath: typeof m.startPath === 'string' ? m.startPath.slice(0, 300) : '',
+        }))
+        .filter((m) => m.label.trim().length > 0 && m.command.trim().length > 0)
+    : [];
+
+  const customColumnSets: CustomColumnSet[] = Array.isArray(obj.customColumnSets)
+    ? obj.customColumnSets
+        .filter((s): s is Record<string, unknown> => Boolean(s && typeof s === 'object'))
+        .map((s, idx) => {
+          const rawFields = Array.isArray(s.fields)
+            ? s.fields.filter((f): f is CustomColumnFieldId => typeof f === 'string' && validFieldSet.has(f))
+            : [];
+          const dedup = [...new Set<CustomColumnFieldId>(['name', ...rawFields])];
+          return {
+            id: typeof s.id === 'string' && s.id.trim() ? s.id.trim() : `cset-${idx}`,
+            name: typeof s.name === 'string' && s.name.trim() ? s.name.trim().slice(0, 60) : `Custom ${idx + 1}`,
+            fields: dedup,
+          };
+        })
+    : [];
+
+  return { theme, accentColor, fontFamily, fontSize, columns, buttonBar, hotkeys, userButtons, startMenu, customColumnSets };
 }
 
 export function loadDriveSettings(): DriveSettings {

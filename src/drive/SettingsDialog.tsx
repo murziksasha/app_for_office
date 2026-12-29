@@ -23,7 +23,9 @@ interface SettingsDialogProps {
   onClose: () => void;
 }
 
-type TabId = 'appearance' | 'columns' | 'hotkeys' | 'buttons' | 'importExport';
+import { ALL_CUSTOM_FIELDS, type CustomColumnFieldId } from './metadata';
+
+type TabId = 'appearance' | 'columns' | 'customColumns' | 'hotkeys' | 'buttons' | 'userTools' | 'importExport';
 
 const ACTION_LABEL_KEYS: Record<HotkeyAction, string> = {
   view: 'drive.view',
@@ -335,7 +337,237 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({ settings, onSave
             </div>
           )}
 
-          {tab === 'importExport' && (
+  
+        {tab === 'customColumns' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span style={{ fontSize: 12, color: 'var(--folio-ink-muted)' }}>{t('drive.customColumnsHint')}</span>
+              <button
+                type="button"
+                data-testid="drive-settings-add-colset"
+                onClick={() =>
+                  setDraft({
+                    ...draft,
+                    customColumnSets: [
+                      ...draft.customColumnSets,
+                      { id: `cset-${Date.now()}`, name: `Custom ${draft.customColumnSets.length + 1}`, fields: ['name', 'ext', 'size', 'attributes'] },
+                    ],
+                  })
+                }
+              >
+                + {t('drive.addColumnSet')}
+              </button>
+            </div>
+            {draft.customColumnSets.map((set, idx) => (
+              <div key={set.id} style={{ border: '1px solid var(--folio-border)', borderRadius: 6, padding: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                  <input
+                    type="text"
+                    value={set.name}
+                    onChange={(e) => {
+                      const next = [...draft.customColumnSets];
+                      next[idx] = { ...set, name: e.target.value };
+                      setDraft({ ...draft, customColumnSets: next });
+                    }}
+                    style={{ flex: 1, padding: '3px 6px' }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDraft({ ...draft, customColumnSets: draft.customColumnSets.filter((_, i) => i !== idx) })
+                    }
+                  >
+                    {t('drive.delete')}
+                  </button>
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, fontSize: 11 }}>
+                  {ALL_CUSTOM_FIELDS.map((field) => {
+                    const checked = set.fields.includes(field);
+                    return (
+                      <label key={field} style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          disabled={field === 'name'}
+                          onChange={() => {
+                            const nextFields: CustomColumnFieldId[] = checked
+                              ? set.fields.filter((f) => f !== field)
+                              : [...set.fields, field];
+                            const next = [...draft.customColumnSets];
+                            next[idx] = { ...set, fields: nextFields };
+                            setDraft({ ...draft, customColumnSets: next });
+                          }}
+                        />
+                        {field}
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {tab === 'userTools' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                <strong style={{ fontSize: 12 }}>{t('drive.userButtonsTitle')}</strong>
+                <button
+                  type="button"
+                  data-testid="drive-settings-add-userbtn"
+                  onClick={() =>
+                    setDraft({
+                      ...draft,
+                      userButtons: [
+                        ...draft.userButtons,
+                        { id: `ubtn-${Date.now()}`, label: 'Tool', icon: '⚡', tooltip: '', command: '', params: '%P%N', startPath: '' },
+                      ],
+                    })
+                  }
+                >
+                  + {t('drive.addUserButton')}
+                </button>
+              </div>
+              <div style={{ fontSize: 11, color: 'var(--folio-ink-muted)', marginBottom: 6 }}>
+                {t('drive.placeholdersHint')}
+              </div>
+              {draft.userButtons.map((btn, idx) => (
+                <div key={btn.id} style={{ display: 'grid', gridTemplateColumns: '44px 1fr 1fr 1fr auto', gap: 4, marginBottom: 4 }}>
+                  <input
+                    type="text"
+                    value={btn.icon}
+                    placeholder="⚡"
+                    onChange={(e) => {
+                      const next = [...draft.userButtons];
+                      next[idx] = { ...btn, icon: e.target.value };
+                      setDraft({ ...draft, userButtons: next });
+                    }}
+                  />
+                  <input
+                    type="text"
+                    value={btn.label}
+                    placeholder="Label"
+                    onChange={(e) => {
+                      const next = [...draft.userButtons];
+                      next[idx] = { ...btn, label: e.target.value };
+                      setDraft({ ...draft, userButtons: next });
+                    }}
+                  />
+                  <input
+                    type="text"
+                    value={btn.command}
+                    placeholder="Command"
+                    onChange={(e) => {
+                      const next = [...draft.userButtons];
+                      next[idx] = { ...btn, command: e.target.value };
+                      setDraft({ ...draft, userButtons: next });
+                    }}
+                  />
+                  <input
+                    type="text"
+                    value={btn.params}
+                    placeholder="%P %N %S"
+                    onChange={(e) => {
+                      const next = [...draft.userButtons];
+                      next[idx] = { ...btn, params: e.target.value };
+                      setDraft({ ...draft, userButtons: next });
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setDraft({ ...draft, userButtons: draft.userButtons.filter((_, i) => i !== idx) })}
+                  >
+                    ×
+                  </button>
+                </div>
+              ))}
+            </div>
+
+            <div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                <strong style={{ fontSize: 12 }}>{t('drive.startMenuTitle')}</strong>
+                <button
+                  type="button"
+                  data-testid="drive-settings-add-startitem"
+                  onClick={() =>
+                    setDraft({
+                      ...draft,
+                      startMenu: [
+                        ...draft.startMenu,
+                        { id: `sm-${Date.now()}`, label: 'Action', submenu: '', hotkey: '', command: '', params: '%P%N', startPath: '' },
+                      ],
+                    })
+                  }
+                >
+                  + {t('drive.addStartMenuItem')}
+                </button>
+              </div>
+              {draft.startMenu.map((item, idx) => (
+                <div key={item.id} style={{ display: 'grid', gridTemplateColumns: '1fr 90px 1fr 1fr 80px auto', gap: 4, marginBottom: 4 }}>
+                  <input
+                    type="text"
+                    value={item.label}
+                    placeholder="Label"
+                    onChange={(e) => {
+                      const next = [...draft.startMenu];
+                      next[idx] = { ...item, label: e.target.value };
+                      setDraft({ ...draft, startMenu: next });
+                    }}
+                  />
+                  <input
+                    type="text"
+                    value={item.submenu}
+                    placeholder="Submenu"
+                    onChange={(e) => {
+                      const next = [...draft.startMenu];
+                      next[idx] = { ...item, submenu: e.target.value };
+                      setDraft({ ...draft, startMenu: next });
+                    }}
+                  />
+                  <input
+                    type="text"
+                    value={item.command}
+                    placeholder="Command"
+                    onChange={(e) => {
+                      const next = [...draft.startMenu];
+                      next[idx] = { ...item, command: e.target.value };
+                      setDraft({ ...draft, startMenu: next });
+                    }}
+                  />
+                  <input
+                    type="text"
+                    value={item.params}
+                    placeholder="%P %N %S"
+                    onChange={(e) => {
+                      const next = [...draft.startMenu];
+                      next[idx] = { ...item, params: e.target.value };
+                      setDraft({ ...draft, startMenu: next });
+                    }}
+                  />
+                  <input
+                    type="text"
+                    value={item.hotkey}
+                    placeholder="Alt+1"
+                    onChange={(e) => {
+                      const next = [...draft.startMenu];
+                      next[idx] = { ...item, hotkey: e.target.value };
+                      setDraft({ ...draft, startMenu: next });
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setDraft({ ...draft, startMenu: draft.startMenu.filter((_, i) => i !== idx) })}
+                  >
+                    ×
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {tab === 'importExport' && (
             <>
               <textarea
                 data-testid="drive-settings-json"

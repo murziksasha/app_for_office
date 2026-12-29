@@ -995,6 +995,18 @@
     "encodeBase64": "Кодувати Base64 (.b64)",
     "decodeBase64": "Декодувати Base64",
     "encodeUue": "Кодувати UUE (.uue)",
-    "decodeUue": "Декодувати UUE"
+    "decodeUue": "Декодувати UUE",
+    "startMenu": "Запуск",
+    "startMenuEmpty": "Пункти меню «Запуск» не налаштовані. Додайте їх у Налаштування → Користувацькі інструменти.",
+    "settingsCustomColumns": "Колонки (набори)",
+    "settingsUserTools": "Інструменти",
+    "customColumnsHint": "Створюйте власні набори колонок (включно з розмірами фото, EXIF, аудіо-тегами та версією PE).",
+    "addColumnSet": "Додати набір колонок",
+    "userButtonsTitle": "Панель кнопок користувача (десктоп)",
+    "addUserButton": "Додати кнопку",
+    "startMenuTitle": "Пункти меню «Запуск» (десктоп)",
+    "addStartMenuItem": "Додати пункт",
+    "placeholdersHint": "Підстановки: %P (поточний шлях), %T (сусідній шлях), %N (ім'я файлу), %S (вибрані імена), %P%N (повний шлях).",
+    "columnSet": "Набір колонок"
   }
 }
