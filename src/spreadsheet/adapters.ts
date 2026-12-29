@@ -1,8 +1,10 @@
 import ExcelJS from 'exceljs';
+import JSZip from 'jszip';
 import { ImportReport, ImportWarning } from '../types';
 import { applyConditionalFormatting, type ConditionalFormatRule } from './conditionalFormat';
 import type { DataValidationRule, ValidationErrorStyle } from './dataValidation';
 import { evaluateSheets } from './formula/eval';
+import { insertConstantNames, readDefinedNamesXml, type DefinedName } from './names';
 import { dateToSerial, formatCellValue, formatGeneral, isDateFormat, isKnownNumberFormat } from './numberFormat';
 import { normalizePrintSetup, type SheetPrintSetup } from './sheetPrint';
 
@@ -357,7 +359,7 @@ function noteSkipped(skippedFeatures: string[], warnings: ImportWarning[], item:
 export async function importXlsx(
   buffer: ArrayBuffer,
   fileName: string
-): Promise<{ sheets: FortuneSheetData[]; report: ImportReport }> {
+): Promise<{ sheets: FortuneSheetData[]; names?: DefinedName[]; report: ImportReport }> {
   const warnings: ImportWarning[] = [];
   const skippedFeatures: string[] = [];
   const packed = new TextDecoder('latin1').decode(buffer);
@@ -673,14 +675,32 @@ export async function importXlsx(
   }
   if (!sheets.some((sheet) => sheet.status === 1) && sheets[0]) sheets[0].status = 1;
 
-  const calc = evaluateSheets(sheets);
+  let definedNames: DefinedName[] | undefined;
+  try {
+    const zip = await JSZip.loadAsync(buffer);
+    const bookXml = await zip.file('xl/workbook.xml')?.async('string');
+    if (bookXml) {
+      const read = readDefinedNamesXml(bookXml);
+      if (read.names.length) definedNames = read.names;
+      if (read.external) {
+        noteSkipped(skippedFeatures, warnings, 'External names', 'Names that point at another workbook are not calculated');
+      }
+      if (read.sheetLocal || read.unsupported) {
+        noteSkipped(skippedFeatures, warnings, 'Defined names', 'Only a workbook name that is one range or a constant is kept');
+      }
+    }
+  } catch {
+    // A workbook without a readable name table still imports its sheets.
+  }
+
+  const calc = evaluateSheets(sheets, { names: definedNames });
   for (const name of calc.unknown) unknownFns.add(name);
   if (calc.threeDimensional) {
     noteSkipped(
       skippedFeatures,
       warnings,
       'Three-dimensional references',
-      'References across a span of sheets keep their cached values',
+      'A sheet span keeps its cached value unless it is a direct argument of SUM, COUNT, COUNTA, AVERAGE, MIN, MAX, SUMIF, SUMIFS, COUNTIF, or COUNTIFS',
     );
   }
   for (const sheet of sheets) applyConditionalFormatting(sheet);
@@ -703,6 +723,7 @@ export async function importXlsx(
 
   return {
     sheets,
+    names: definedNames,
     report: {
       fileName,
       format: 'xlsx',
@@ -769,7 +790,7 @@ function collectBorders(info: FortuneBorder[] | undefined): Map<string, ExcelSid
 /**
  * Exports FortuneSheet data to an XLSX blob.
  */
-export async function exportXlsx(sheets: FortuneSheetData[]): Promise<Blob> {
+export async function exportXlsx(sheets: FortuneSheetData[], names?: DefinedName[]): Promise<Blob> {
   const workbook = new ExcelJS.Workbook();
   workbook.calcProperties.fullCalcOnLoad = true;
   const active = Math.max(0, sheets.findIndex((sheet) => sheet.status === 1));
@@ -968,7 +989,26 @@ export async function exportXlsx(sheets: FortuneSheetData[]): Promise<Blob> {
     }
   });
 
-  const buffer = await workbook.xlsx.writeBuffer();
+  for (const defined of names || []) {
+    if (defined.kind !== 'range' || !defined.ref) continue;
+    try {
+      workbook.definedNames.add(defined.ref, defined.name);
+    } catch {
+      // A name ExcelJS cannot place is still kept on the sheet model.
+    }
+  }
+
+  let buffer = await workbook.xlsx.writeBuffer();
+  const constants = (names || []).filter((defined) => defined.kind === 'const');
+  if (constants.length) {
+    const zip = await JSZip.loadAsync(buffer);
+    const bookFile = zip.file('xl/workbook.xml');
+    if (bookFile) {
+      const xml = insertConstantNames(await bookFile.async('string'), constants);
+      zip.file('xl/workbook.xml', xml);
+      buffer = await zip.generateAsync({ type: 'arraybuffer' });
+    }
+  }
   return new Blob([buffer], {
     type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   });

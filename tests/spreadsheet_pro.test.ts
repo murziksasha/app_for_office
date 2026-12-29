@@ -5,6 +5,9 @@ import { exportXlsx, importXlsx, type FortuneSheetData } from '../src/spreadshee
 import { resolveValidationList } from '../src/spreadsheet/dataValidation';
 import { evaluateSheets } from '../src/spreadsheet/formula/eval';
 import { dateToSerial } from '../src/spreadsheet/numberFormat';
+import { duplicateActiveSheet } from '../src/spreadsheet/sheetCommands';
+import { editorPayload, tabFromDraft } from '../src/files/tabs';
+import { createMonthSheetData } from '../src/templates';
 
 function countFormulas(sheets: { data?: ({ f?: string } | null)[][] }[]): number {
   return sheets.reduce((total, sheet) => (
@@ -357,5 +360,257 @@ describe('complex spreadsheet workbooks', () => {
     expect(sheets[0].data[0][2]?.v).toBe(0);
     evaluateSheets(sheets);
     expect(sheets[0].data[0][2]?.v).toBe(99);
+  });
+
+  it('sums a sheet span in tab order, skips blanks, and recalculates after a day changes', () => {
+    const sheet = (name: string, amount: number | string | null, between = false): FortuneSheetData => ({
+      name,
+      id: name,
+      status: name === 'Свод' ? 1 : 0,
+      order: 0,
+      row: 2,
+      column: 2,
+      data: [[
+        typeof amount === 'number' ? { v: amount, m: String(amount) } : amount ? { v: amount, m: String(amount) } : null,
+        between ? { v: 1, m: '1' } : null,
+      ]],
+    });
+    const sheets = [
+      sheet('1', 5),
+      sheet('10', 100),
+      sheet('2', null),
+      sheet('Свод', 0),
+    ];
+    sheets[3].data[0][0] = { v: 0, m: '0', f: "=SUM('1:2'!A1)" };
+    sheets[3].data[0][1] = { v: 0, m: '0', f: "=SUMIF('1:2'!A1,\">0\")" };
+    evaluateSheets(sheets);
+    expect(sheets[3].data[0][0]?.v).toBe(105);
+    expect(sheets[3].data[0][1]?.v).toBe(105);
+
+    sheets[1].data[0][0] = { v: 3, m: '3' };
+    evaluateSheets(sheets, { roots: [{ sheet: '10', r: 0, c: 0 }] });
+    expect(sheets[3].data[0][0]?.v).toBe(8);
+  });
+
+  it('returns #REF! when a sheet span names a missing tab and keeps a mixed formula cached', async () => {
+    const workbook = new ExcelJS.Workbook();
+    workbook.addWorksheet('1');
+    const total = workbook.addWorksheet('Свод');
+    total.getCell('A1').value = { formula: "SUM('1:9'!A1)", result: 4 };
+    total.getCell('B1').value = { formula: "SUM('1:9'!A1)+FOO('1:9'!B1)", result: 11 };
+    total.getCell('C1').value = { formula: "'1:9'!A1", result: 6 };
+
+    const imported = await importXlsx(await workbook.xlsx.writeBuffer(), 'span-miss.xlsx');
+    const sheet = imported.sheets.find((item) => item.name === 'Свод')!;
+    expect(sheet.data[0][0]?.v).toBe('#REF!');
+    expect(sheet.data[0][1]?.v).toBe(11);
+    expect(sheet.data[0][1]?.f).toBe("=SUM('1:9'!A1)+FOO('1:9'!B1)");
+    expect(sheet.data[0][2]?.v).toBe(6);
+    expect(imported.report.skippedFeatures).toContain('Three-dimensional references');
+  });
+
+  it('calculates lazy errors, criteria, rounding, lookup, and dates', () => {
+    const sheets = [{
+      name: 'S',
+      id: 's',
+      status: 1,
+      order: 0,
+      row: 4,
+      column: 6,
+      data: [
+        [
+          { v: 'Alpha', m: 'Alpha' },
+          { v: 10, m: '10' },
+          { v: '', m: '' },
+          { v: 4, m: '4' },
+          { v: 'beta', m: 'beta' },
+          { f: '=IFERROR(1/0,7)', v: 0, m: '0' },
+        ],
+        [
+          { f: '=IFERROR(3,1/0)', v: 0, m: '0' },
+          { f: '=IFNA(1/0,4)', v: 0, m: '0' },
+          { f: '=IFNA(F4,4)', v: 0, m: '0' },
+          { f: '=SUMIFS(B1:B1,A1:A1,"Alpha")', v: 0, m: '0' },
+          { f: '=COUNTIF(A1:A2,"Alpha")', v: 0, m: '0' },
+          { f: '=COUNTIFS(A1:A1,"Alpha",B1:B1,">0")', v: 0, m: '0' },
+        ],
+        [
+          { f: '=ROUND(-1.5,0)', v: 0, m: '0' },
+          { f: '=ROUNDUP(1.1,0)', v: 0, m: '0' },
+          { f: '=VLOOKUP("ALPHA",A1:B1,2,FALSE)', v: 0, m: '0' },
+          { f: '=MATCH("BETA",E1:E1,0)', v: 0, m: '0' },
+          { f: '=INDEX(A1:B1,1,2)', v: 0, m: '0' },
+          { f: '=TEXT(DATE(2024,1,1),"dd.mm.yyyy")', v: 0, m: '0' },
+        ],
+        [
+          { f: '=DAY(DATE(2024,1,1))', v: 0, m: '0' },
+          { f: '=MONTH(DATE(2024,1,1))', v: 0, m: '0' },
+          { f: '=YEAR(DATE(2024,1,1))', v: 0, m: '0' },
+          { f: '=WEEKDAY(DATE(2024,1,1),2)', v: 0, m: '0' },
+          { v: 'note', m: 'note' },
+          { v: '#N/A', m: '#N/A' },
+        ],
+      ],
+    }] as FortuneSheetData[];
+    evaluateSheets(sheets);
+    const rows = sheets[0].data;
+    expect(rows[0][5]?.v).toBe(7);
+    expect(rows[1][0]?.v).toBe(3);
+    expect(rows[1][1]?.v).toBe('#DIV/0!');
+    expect(rows[1][2]?.v).toBe(4);
+    expect(rows[1][3]?.v).toBe(10);
+    expect(rows[1][4]?.v).toBe(1);
+    expect(rows[1][5]?.v).toBe(1);
+    expect(rows[2][0]?.v).toBe(-2);
+    expect(rows[2][1]?.v).toBe(2);
+    expect(rows[2][2]?.v).toBe(10);
+    expect(rows[2][3]?.v).toBe(1);
+    expect(rows[2][4]?.v).toBe(10);
+    expect(rows[2][5]?.v).toBe('01.01.2024');
+    expect(rows[3][0]?.v).toBe(1);
+    expect(rows[3][1]?.v).toBe(1);
+    expect(rows[3][2]?.v).toBe(2024);
+    expect(rows[3][3]?.v).toBe(1);
+  });
+
+  it('keeps a workbook range name and a constant through save', async () => {
+    const workbook = new ExcelJS.Workbook();
+    const sheet = workbook.addWorksheet('Data');
+    sheet.getCell('A1').value = 6;
+    sheet.getCell('A2').value = { formula: 'Amount*Rate', result: 0 };
+    workbook.definedNames.add('Data!$A$1', 'Amount');
+    const raw = await workbook.xlsx.writeBuffer();
+    const zip = await JSZip.loadAsync(raw);
+    const xml = await zip.file('xl/workbook.xml')!.async('string');
+    zip.file('xl/workbook.xml', xml.replace('</workbook>', '<definedNames><definedName name="Rate">2</definedName></definedNames></workbook>'));
+    const imported = await importXlsx(await zip.generateAsync({ type: 'arraybuffer' }), 'names.xlsx');
+    expect(imported.names?.map((item) => item.name).sort()).toEqual(['Amount', 'Rate']);
+    expect(imported.sheets[0].data[1][0]?.v).toBe(12);
+
+    const saved = await exportXlsx(imported.sheets, imported.names);
+    const again = await importXlsx(await saved.arrayBuffer(), 'names-again.xlsx');
+    expect(again.sheets[0].data[1][0]?.v).toBe(12);
+    expect(again.names?.find((item) => item.name === 'Rate')?.value).toBe(2);
+
+    const payload = editorPayload({
+      kind: 'spreadsheet',
+      spreadsheetData: again.sheets,
+      spreadsheetNames: again.names,
+    });
+    expect(Array.isArray(payload)).toBe(false);
+    const restored = tabFromDraft({
+      id: 'd1',
+      name: 'names.xlsx',
+      kind: 'spreadsheet',
+      format: 'xlsx',
+      content: [{ name: 'Only' }],
+      updatedAt: 1,
+    });
+    expect(restored.spreadsheetNames).toBeUndefined();
+    expect(restored.spreadsheetData).toEqual([{ name: 'Only' }]);
+
+    const named = tabFromDraft({
+      id: 'd2',
+      name: 'names.xlsx',
+      kind: 'spreadsheet',
+      format: 'xlsx',
+      content: {
+        sheets: [{ name: 'Data' }],
+        names: [{ name: 'Rate', kind: 'const', value: 2 }],
+      },
+      updatedAt: 1,
+    });
+    expect(named.spreadsheetData).toEqual([{ name: 'Data' }]);
+    expect(named.spreadsheetNames).toEqual([{ name: 'Rate', kind: 'const', value: 2 }]);
+  });
+
+  it('builds a month book and duplicates a sheet without rewriting formulas', () => {
+    const month = createMonthSheetData() as FortuneSheetData[];
+    expect(month.map((sheet) => sheet.name)).toEqual([
+      'Справочники',
+      ...Array.from({ length: 31 }, (_, index) => String(index + 1)),
+      'Свод',
+      'Дашборд',
+    ]);
+    const summary = month.find((sheet) => sheet.name === 'Свод')!;
+    expect(summary.data[0][1]?.f).toBe("=SUM('1:31'!B2)");
+    expect(summary.data[0][1]?.v).toBe(0);
+    const day = month.find((sheet) => sheet.name === '1')!;
+    expect(day.dataValidations?.[0]?.source).toEqual({ kind: 'range', ref: 'Справочники!$A$2:$A$3' });
+    expect(day.conditionalFormats?.[0]?.kind).toBe('equal');
+
+    day.data[1][1] = { v: 4, m: '4', f: "='Справочники'!A1" };
+    day.config = { columnlen: { 0: 80 } };
+    const copy = duplicateActiveSheet(month.map((sheet) => ({ ...sheet, status: sheet.name === '1' ? 1 : 0 })));
+    const duplicated = copy?.find((sheet) => sheet.name === '1 (2)');
+    expect(duplicated?.data[1][1]?.f).toBe("='Справочники'!A1");
+    expect(duplicated?.dataValidations).toEqual(day.dataValidations);
+    expect(duplicated?.conditionalFormats).toEqual(day.conditionalFormats);
+    expect(duplicated?.config?.columnlen).toEqual({ 0: 80 });
+    expect(copy?.filter((sheet) => sheet.status === 1)).toHaveLength(1);
+  });
+
+  it('sums an unquoted rectangle, ignores text, returns a span error, and keeps a mixed span cached', () => {
+    const cell = (value: number | string | null) => (
+      value == null ? null : { v: value, m: String(value) }
+    );
+    const sheet = (name: string, rows: (number | string | null)[][]): FortuneSheetData => ({
+      name,
+      id: name,
+      status: name === 'Total' ? 1 : 0,
+      order: 0,
+      row: 2,
+      column: 4,
+      data: rows.map((row) => row.map(cell)),
+    });
+    const sheets = [
+      sheet('Day1', [[1, 2], [3, null]]),
+      sheet('Mid', [['note', 7], [null, null]]),
+      sheet('Day2', [[null, null], ['#DIV/0!', null]]),
+      sheet('Total', [[0, 0, 0, 0]]),
+    ];
+    sheets[3].data = [[
+      { v: 0, m: '0', f: '=SUM(Day1:Day2!A1:B1)' },
+      { v: 0, m: '0', f: '=COUNT(Day1:Day2!A1)' },
+      { v: 0, m: '0', f: '=SUM(Day1:Day2!A2)' },
+      { v: 9, m: '9', f: '=SUM(Day1:Day2!A1+1)' },
+    ]];
+    const result = evaluateSheets(sheets);
+    expect(sheets[3].data[0][0]?.v).toBe(10);
+    expect(sheets[3].data[0][1]?.v).toBe(1);
+    expect(sheets[3].data[0][2]?.v).toBe('#DIV/0!');
+    expect(sheets[3].data[0][3]?.v).toBe(9);
+    expect(result.threeDimensional).toBe(true);
+
+    const kept = [{
+      name: '1',
+      id: '1',
+      status: 1,
+      order: 0,
+      row: 1,
+      column: 1,
+      data: [[{ f: "='1:2:3'!A1", v: 4, m: '4' }]],
+    }] as FortuneSheetData[];
+    const odd = evaluateSheets(kept);
+    expect(odd.threeDimensional).toBe(true);
+    expect(kept[0].data[0][0]?.v).toBe(4);
+  });
+
+  it('marks a circular formula as #CYCLE!', () => {
+    const sheets = [{
+      name: 'S',
+      id: 's',
+      status: 1,
+      order: 0,
+      row: 1,
+      column: 2,
+      data: [[
+        { f: '=B1', v: 1, m: '1' },
+        { f: '=A1', v: 1, m: '1' },
+      ]],
+    }] as FortuneSheetData[];
+    evaluateSheets(sheets);
+    expect(sheets[0].data[0][0]?.v).toBe('#CYCLE!');
+    expect(sheets[0].data[0][1]?.v).toBe('#CYCLE!');
   });
 });

@@ -1,8 +1,9 @@
 import formulajs from '@formulajs/formulajs';
 import type { FortuneCell, FortuneSheetData } from '../adapters';
-import { formatCellValue, formatGeneral, isKnownNumberFormat } from '../numberFormat';
+import type { DefinedName } from '../names';
+import { dateToSerial, formatCellValue, formatGeneral, isKnownNumberFormat, serialToDate } from '../numberFormat';
 import { excelText } from './text';
-import { formulaHas3D, readRefAt, type CellRef } from './refs';
+import { formulaHas3D, parseSheetRange, readRefAt, sheetsInSpan, type CellRef } from './refs';
 
 type Val = number | string | boolean | null;
 
@@ -123,7 +124,7 @@ function tokenize(formula: string): Tok[] | string {
 class FormulaParser {
   private i = 0;
 
-  constructor(private tokens: Tok[]) {}
+  constructor(private tokens: Tok[], private names: DefinedName[] = []) {}
 
   parse(): Ast {
     if (this.tokens.length === 0) return { k: 'err', v: '#VALUE!' };
@@ -212,7 +213,7 @@ class FormulaParser {
       this.i += 1;
       const name = tok.v.toUpperCase();
       if (name === 'TRUE' || name === 'FALSE') return { k: 'bool', v: name === 'TRUE' };
-      if (this.peek()?.t !== 'lp') return { k: 'err', v: '#NAME?' };
+      if (this.peek()?.t !== 'lp') return this.nameNode(tok.v);
       this.i += 1;
       const args: Ast[] = [];
       if (this.peek()?.t !== 'rp') {
@@ -234,6 +235,19 @@ class FormulaParser {
       return inner;
     }
     return { k: 'err', v: '#VALUE!' };
+  }
+
+  private nameNode(raw: string): Ast {
+    const found = this.names.find((item) => item.name.toLowerCase() === raw.toLowerCase());
+    if (!found) return { k: 'err', v: '#NAME?' };
+    if (found.kind === 'const') {
+      if (typeof found.value === 'number') return { k: 'num', v: found.value };
+      if (typeof found.value === 'boolean') return { k: 'bool', v: found.value };
+      return { k: 'str', v: found.value == null ? '' : String(found.value) };
+    }
+    const ref = parseSheetRange(found.ref || '');
+    if (!ref) return { k: 'err', v: '#NAME?' };
+    return { k: 'ref', ref };
   }
 }
 
@@ -368,6 +382,256 @@ function scalar(value: Val | string | (Val | string)[][]): unknown {
   return value;
 }
 
+const SPAN_FNS = new Set(['SUM', 'COUNT', 'COUNTA', 'AVERAGE', 'MIN', 'MAX', 'SUMIF', 'SUMIFS', 'COUNTIF', 'COUNTIFS']);
+
+function containsSpan(ast: Ast): boolean {
+  if (ast.k === 'ref') return Boolean(ast.ref.sheetTo);
+  if (ast.k === 'op' || ast.k === 'call') return ast.args.some(containsSpan);
+  return false;
+}
+
+/** `keep` means a sheet span sits where a scalar is required, so the cached value stays. */
+function spanClass(ast: Ast): 'none' | 'ok' | 'keep' {
+  let any = false;
+  let bad = false;
+  const visit = (node: Ast, direct: boolean, parent: string | null) => {
+    if (node.k === 'ref') {
+      if (node.ref.sheetTo) {
+        any = true;
+        if (!(direct && parent && SPAN_FNS.has(parent))) bad = true;
+      }
+      return;
+    }
+    if (node.k === 'call') node.args.forEach((arg) => visit(arg, true, node.name));
+    else if (node.k === 'op') node.args.forEach((arg) => visit(arg, false, parent));
+  };
+  visit(ast, false, null);
+  if (!any) return 'none';
+  return bad ? 'keep' : 'ok';
+}
+
+function cellOn(sheet: FortuneSheetData, r: number, c: number): Val | string {
+  const cell = sheet.data?.[r]?.[c];
+  if (!cell || cell.v == null || cell.v === '') return null;
+  if (isError(cell.v)) return cell.v;
+  if (typeof cell.v === 'number' || typeof cell.v === 'string' || typeof cell.v === 'boolean') return cell.v;
+  return String(cell.v);
+}
+
+function cellsOf(ctx: EvalCtx, ref: CellRef): (Val | string)[] | string {
+  let book: FortuneSheetData[];
+  if (ref.sheetTo) {
+    const span = sheetsInSpan(ctx.sheets, ref.sheet || '', ref.sheetTo);
+    if (!span) return '#REF!';
+    book = span;
+  } else {
+    const sheet = sheetByName(ctx, ref.sheet);
+    if (!sheet) return '#REF!';
+    book = [sheet];
+  }
+  const values: (Val | string)[] = [];
+  for (const sheet of book) {
+    for (let r = ref.r1; r <= ref.r2; r += 1) {
+      for (let c = ref.c1; c <= ref.c2; c += 1) values.push(cellOn(sheet, r, c));
+    }
+  }
+  return values;
+}
+
+function matrixOf(ctx: EvalCtx, ref: CellRef): (Val | string)[][] | string {
+  if (ref.sheetTo) return '#VALUE!';
+  const sheet = sheetByName(ctx, ref.sheet);
+  if (!sheet) return '#REF!';
+  const rows: (Val | string)[][] = [];
+  for (let r = ref.r1; r <= ref.r2; r += 1) {
+    const row: (Val | string)[] = [];
+    for (let c = ref.c1; c <= ref.c2; c += 1) row.push(cellOn(sheet, r, c));
+    rows.push(row);
+  }
+  return rows;
+}
+
+interface Flat {
+  values: (Val | string)[];
+  scalar: boolean;
+}
+
+function flattenArg(ast: Ast, ctx: EvalCtx): Flat | string {
+  if (ast.k === 'ref') {
+    const values = cellsOf(ctx, ast.ref);
+    if (typeof values === 'string') return values;
+    return { values, scalar: false };
+  }
+  const value = evalAst(ast, ctx);
+  if (typeof value === 'string' && isError(value)) return value;
+  if (Array.isArray(value)) return { values: (value as (Val | string)[][]).flat(), scalar: false };
+  return { values: [value as Val], scalar: true };
+}
+
+function numbersIn(flat: Flat): number[] | string {
+  const nums: number[] = [];
+  for (const value of flat.values) {
+    if (isError(value)) return value;
+    if (flat.scalar) {
+      const n = asNumber(value);
+      if (typeof n === 'string') return n;
+      nums.push(n);
+    } else if (typeof value === 'number') nums.push(value);
+  }
+  return nums;
+}
+
+function wildcardEq(value: Val | string, pattern: string): boolean {
+  const text = String(value ?? '').toLowerCase();
+  let source = '^';
+  for (let i = 0; i < pattern.length; i += 1) {
+    const ch = pattern[i];
+    if (ch === '~' && i + 1 < pattern.length) {
+      source += pattern[i + 1].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      i += 1;
+      continue;
+    }
+    if (ch === '*') source += '.*';
+    else if (ch === '?') source += '.';
+    else source += ch.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+  return new RegExp(`${source}$`).test(text);
+}
+
+function criteriaMatch(value: Val | string, criteria: Val | string): boolean {
+  if (isError(value)) return false;
+  if (typeof criteria === 'number') {
+    if (value == null || value === '') return criteria === 0;
+    return typeof value === 'number' && value === criteria;
+  }
+  if (typeof criteria === 'boolean') return value === criteria;
+  if (criteria == null || criteria === '') return value == null || value === '';
+  const text = String(criteria);
+  const op = /^(<=|>=|<>|=|<|>)/.exec(text);
+  if (!op) return wildcardEq(value, text);
+  const rhs = text.slice(op[1].length);
+  const numeric = rhs.trim() !== '' && Number.isFinite(Number(rhs));
+  if (numeric) {
+    const left = value == null || value === '' ? 0 : typeof value === 'number' ? value : Number.NaN;
+    if (!Number.isFinite(left)) return op[1] === '<>';
+    const n = Number(rhs);
+    if (op[1] === '>') return left > n;
+    if (op[1] === '>=') return left >= n;
+    if (op[1] === '<') return left < n;
+    if (op[1] === '<=') return left <= n;
+    if (op[1] === '<>') return left !== n;
+    return left === n;
+  }
+  if (op[1] === '=' ) return wildcardEq(value, rhs);
+  if (op[1] === '<>') return !wildcardEq(value, rhs);
+  const left = String(value ?? '').toLowerCase();
+  const right = rhs.toLowerCase();
+  if (op[1] === '>') return left > right;
+  if (op[1] === '>=') return left >= right;
+  if (op[1] === '<') return left < right;
+  return left <= right;
+}
+
+function sumNums(flats: Flat[]): Val | string {
+  let total = 0;
+  for (const flat of flats) {
+    const nums = numbersIn(flat);
+    if (typeof nums === 'string') return nums;
+    for (const n of nums) total += n;
+  }
+  return total;
+}
+
+function countNums(flats: Flat[]): Val | string {
+  let total = 0;
+  for (const flat of flats) {
+    for (const value of flat.values) {
+      if (isError(value)) return value;
+      if (typeof value === 'number') total += 1;
+    }
+  }
+  return total;
+}
+
+function countAny(flats: Flat[]): Val | string {
+  let total = 0;
+  for (const flat of flats) {
+    for (const value of flat.values) {
+      if (isError(value)) return value;
+      if (value != null && value !== '') total += 1;
+    }
+  }
+  return total;
+}
+
+function averageNums(flats: Flat[]): Val | string {
+  let total = 0;
+  let count = 0;
+  for (const flat of flats) {
+    const nums = numbersIn(flat);
+    if (typeof nums === 'string') return nums;
+    for (const n of nums) {
+      total += n;
+      count += 1;
+    }
+  }
+  return count === 0 ? '#DIV/0!' : total / count;
+}
+
+function extreme(flats: Flat[], max: boolean): Val | string {
+  let found: number | null = null;
+  for (const flat of flats) {
+    const nums = numbersIn(flat);
+    if (typeof nums === 'string') return nums;
+    for (const n of nums) {
+      if (found == null || (max ? n > found : n < found)) found = n;
+    }
+  }
+  return found == null ? 0 : found;
+}
+
+function sumIf(range: (Val | string)[], criteria: Val | string, sumRange: (Val | string)[]): Val | string {
+  let total = 0;
+  for (let i = 0; i < range.length; i += 1) {
+    if (isError(range[i])) return range[i];
+    const value = sumRange[i];
+    if (isError(value)) return value;
+    if (!criteriaMatch(range[i], criteria)) continue;
+    if (typeof value === 'number') total += value;
+  }
+  return total;
+}
+
+function countIf(range: (Val | string)[], criteria: Val | string): Val | string {
+  let total = 0;
+  for (const value of range) {
+    if (isError(value)) return value;
+    if (criteriaMatch(value, criteria)) total += 1;
+  }
+  return total;
+}
+
+function excelRound(value: number, digits: number, up: boolean): number {
+  const factor = 10 ** digits;
+  const shifted = value * factor;
+  const sign = shifted < 0 ? -1 : 1;
+  const abs = Math.abs(shifted);
+  const rounded = up ? (Number.isInteger(abs) ? abs : Math.ceil(abs - 1e-10)) : Math.round(abs);
+  return (sign * rounded) / factor;
+}
+
+function sameValue(a: Val | string, b: Val | string): boolean {
+  if (typeof a === 'string' || typeof b === 'string') return String(a ?? '').toLowerCase() === String(b ?? '').toLowerCase();
+  return a === b;
+}
+
+function oneScalar(ast: Ast | undefined, ctx: EvalCtx): Val | string {
+  if (!ast) return null;
+  const value = evalAst(ast, ctx);
+  if (Array.isArray(value)) return '#VALUE!';
+  return value;
+}
+
 function evalCall(name: string, args: Ast[], ctx: EvalCtx): Val | string {
   if (name === 'IF') {
     const test = evalAst(args[0], ctx);
@@ -380,6 +644,14 @@ function evalCall(name: string, args: Ast[], ctx: EvalCtx): Val | string {
     if (Array.isArray(value)) return '#VALUE!';
     return value;
   }
+  if (name === 'IFERROR' || name === 'IFNA') {
+    const value = evalAst(args[0], ctx);
+    if (Array.isArray(value)) return '#VALUE!';
+    const caught = name === 'IFNA' ? value === '#N/A' : isError(value);
+    if (!caught) return value;
+    const fallback = oneScalar(args[1], ctx);
+    return fallback;
+  }
   if (name === 'TEXT') {
     const value = evalAst(args[0], ctx);
     const format = evalAst(args[1], ctx);
@@ -387,6 +659,134 @@ function evalCall(name: string, args: Ast[], ctx: EvalCtx): Val | string {
     if (isError(value)) return value;
     if (isError(format)) return format;
     return excelText(value, format);
+  }
+  if (name === 'DATE') {
+    const parts = args.map((arg) => oneScalar(arg, ctx));
+    if (parts.some((part) => typeof part === 'string' && isError(part))) return parts.find((part) => typeof part === 'string' && isError(part)) as string;
+    const nums = parts.map((part) => asNumber(part as Val));
+    if (nums.some((part) => typeof part === 'string')) return nums.find((part) => typeof part === 'string') as string;
+    return dateToSerial(new Date(Date.UTC(nums[0] as number, (nums[1] as number) - 1, nums[2] as number)));
+  }
+  if (name === 'DAY' || name === 'MONTH' || name === 'YEAR' || name === 'WEEKDAY') {
+    const value = oneScalar(args[0], ctx);
+    if (typeof value === 'string' && isError(value)) return value;
+    const serial = asNumber(value as Val);
+    if (typeof serial === 'string') return serial;
+    const date = serialToDate(serial);
+    if (name === 'DAY') return date.getUTCDate();
+    if (name === 'MONTH') return date.getUTCMonth() + 1;
+    if (name === 'YEAR') return date.getUTCFullYear();
+    const kind = args[1] ? oneScalar(args[1], ctx) : 1;
+    if (typeof kind === 'string' && isError(kind)) return kind;
+    const type = kind == null ? 1 : asNumber(kind as Val);
+    if (typeof type === 'string') return type;
+    const day = date.getUTCDay();
+    if (type === 1) return day + 1;
+    if (type === 2) return day === 0 ? 7 : day;
+    if (type === 3) return day === 0 ? 6 : day - 1;
+    return '#NUM!';
+  }
+  if (name === 'ROUND' || name === 'ROUNDUP') {
+    const value = oneScalar(args[0], ctx);
+    const digits = args[1] ? oneScalar(args[1], ctx) : 0;
+    if (typeof value === 'string' && isError(value)) return value;
+    if (typeof digits === 'string' && isError(digits)) return digits;
+    const n = asNumber(value as Val);
+    const d = asNumber(digits as Val);
+    if (typeof n === 'string') return n;
+    if (typeof d === 'string') return d;
+    return excelRound(n, d, name === 'ROUNDUP');
+  }
+  if (name === 'VLOOKUP' && args[0]?.k !== undefined && args.length >= 4) {
+    const exactFlag = oneScalar(args[3], ctx);
+    if (exactFlag === false || exactFlag === 0) {
+      const needle = oneScalar(args[0], ctx);
+      const col = oneScalar(args[2], ctx);
+      if (typeof needle === 'string' && isError(needle)) return needle;
+      if (typeof col === 'string' && isError(col)) return col;
+      const index = asNumber(col as Val);
+      if (typeof index === 'string') return index;
+      if (index < 1) return '#VALUE!';
+      if (args[1].k !== 'ref') return '#VALUE!';
+      const table = matrixOf(ctx, args[1].ref);
+      if (typeof table === 'string') return table;
+      for (const row of table) {
+        if (!sameValue(row[0], needle)) continue;
+        if (index > row.length) return '#REF!';
+        const found = row[index - 1];
+        return found == null ? null : found;
+      }
+      return '#N/A';
+    }
+  }
+  if (name === 'MATCH' && args.length >= 3) {
+    const mode = oneScalar(args[2], ctx);
+    if (mode === 0) {
+      const needle = oneScalar(args[0], ctx);
+      if (typeof needle === 'string' && isError(needle)) return needle;
+      const flat = flattenArg(args[1], ctx);
+      if (typeof flat === 'string') return flat;
+      const at = flat.values.findIndex((value) => sameValue(value, needle));
+      return at < 0 ? '#N/A' : at + 1;
+    }
+  }
+  if (name === 'INDEX' && args[0]?.k === 'ref') {
+    const rowN = oneScalar(args[1], ctx);
+    const colN = args[2] ? oneScalar(args[2], ctx) : 1;
+    if (typeof rowN === 'string' && isError(rowN)) return rowN;
+    if (typeof colN === 'string' && isError(colN)) return colN;
+    const row = asNumber(rowN as Val);
+    const col = asNumber(colN as Val);
+    if (typeof row === 'string') return row;
+    if (typeof col === 'string') return col;
+    if (row < 1 || col < 1) return '#VALUE!';
+    const table = matrixOf(ctx, args[0].ref);
+    if (typeof table === 'string') return table;
+    if (row > table.length) return '#REF!';
+    const line = table[row - 1];
+    if (col > line.length) return '#REF!';
+    const found = line[col - 1];
+    return found == null ? null : found;
+  }
+  if (name === 'SUMIF' || name === 'COUNTIF' || name === 'SUMIFS' || name === 'COUNTIFS' || (SPAN_FNS.has(name) && args.some(containsSpan))) {
+    const flats = args.map((arg) => flattenArg(arg, ctx));
+    const err = flats.find((item) => typeof item === 'string');
+    if (typeof err === 'string') return err;
+    const ready = flats as Flat[];
+    if (name === 'SUM') return sumNums(ready);
+    if (name === 'COUNT') return countNums(ready);
+    if (name === 'COUNTA') return countAny(ready);
+    if (name === 'AVERAGE') return averageNums(ready);
+    if (name === 'MIN') return extreme(ready, false);
+    if (name === 'MAX') return extreme(ready, true);
+    if (name === 'SUMIF' || name === 'COUNTIF') {
+      const criteria = ready[1];
+      if (!criteria || !criteria.scalar) return '#VALUE!';
+      const range = ready[0]?.values || [];
+      if (name === 'COUNTIF') return countIf(range, criteria.values[0]);
+      const sumRange = ready[2]?.values || range;
+      return sumIf(range, criteria.values[0], sumRange);
+    }
+    if (name === 'SUMIFS' || name === 'COUNTIFS') {
+      const base = ready[0]?.values || [];
+      const firstPair = name === 'SUMIFS' ? 1 : 0;
+      let total = 0;
+      for (let i = 0; i < base.length; i += 1) {
+        if (isError(base[i])) return base[i] as string;
+        let ok = true;
+        for (let pair = firstPair; pair + 1 < ready.length; pair += 2) {
+          const range = ready[pair];
+          const criteria = ready[pair + 1];
+          if (!criteria?.scalar) return '#VALUE!';
+          if (isError(range.values[i])) return range.values[i] as string;
+          if (!criteriaMatch(range.values[i], criteria.values[0])) ok = false;
+        }
+        if (!ok) continue;
+        if (name === 'COUNTIFS') total += 1;
+        else if (typeof base[i] === 'number') total += base[i] as number;
+      }
+      return total;
+    }
   }
   const evaluated = args.map((arg) => scalar(evalAst(arg, ctx)));
   if (evaluated.some((item) => !Array.isArray(item) && isError(item))) {
@@ -408,11 +808,10 @@ function evalCall(name: string, args: Ast[], ctx: EvalCtx): Val | string {
   }
 }
 
-function parseFormula(formula: string): Ast | string {
-  if (formulaHas3D(formula)) return '#REF!';
+function parseFormula(formula: string, names?: DefinedName[]): Ast | string {
   const tokens = tokenize(formula);
   if (typeof tokens === 'string') return tokens;
-  return new FormulaParser(tokens).parse();
+  return new FormulaParser(tokens, names).parse();
 }
 
 function cellKey(sheet: string, r: number, c: number): string {
@@ -454,12 +853,15 @@ export interface EvalRoot {
   c: number;
 }
 
-function refContains(ref: CellRef, ownerSheet: string, sheet: string, r: number, c: number): boolean {
-  const name = ref.sheet || ownerSheet;
-  return name === sheet && r >= ref.r1 && r <= ref.r2 && c >= ref.c1 && c <= ref.c2;
+function refContains(ref: CellRef, ownerSheet: string, sheet: string, r: number, c: number, book: { name: string }[]): boolean {
+  if (ref.sheetTo) {
+    const span = sheetsInSpan(book, ref.sheet || '', ref.sheetTo);
+    if (!span?.some((item) => item.name === sheet)) return false;
+  } else if ((ref.sheet || ownerSheet) !== sheet) return false;
+  return r >= ref.r1 && r <= ref.r2 && c >= ref.c1 && c <= ref.c2;
 }
 
-function formulaEdges(nodes: Node[]): { deps: Map<string, string[]>; users: Map<string, string[]>; self: Set<string> } {
+function formulaEdges(nodes: Node[], book: { name: string }[]): { deps: Map<string, string[]>; users: Map<string, string[]>; self: Set<string> } {
   const bySheet = new Map<string, Node[]>();
   for (const node of nodes) {
     const list = bySheet.get(node.sheet.name) || [];
@@ -472,8 +874,10 @@ function formulaEdges(nodes: Node[]): { deps: Map<string, string[]>; users: Map<
   for (const node of nodes) {
     const edges = new Set<string>();
     for (const ref of node.refs) {
-      const name = ref.sheet || node.sheet.name;
-      for (const other of bySheet.get(name) || []) {
+      const names = ref.sheetTo
+        ? (sheetsInSpan(book, ref.sheet || '', ref.sheetTo)?.map((item) => item.name) ?? [])
+        : [ref.sheet || node.sheet.name];
+      for (const name of names) for (const other of bySheet.get(name) || []) {
         if (other.r < ref.r1 || other.r > ref.r2 || other.c < ref.c1 || other.c > ref.c2) continue;
         if (other.key === node.key) self.add(node.key);
         else edges.add(other.key);
@@ -491,13 +895,13 @@ function formulaEdges(nodes: Node[]): { deps: Map<string, string[]>; users: Map<
 }
 
 /** Formulas whose range contains a root, plus formulas that depend on those formulas. `null` means every formula. */
-function closureOf(nodes: Node[], users: Map<string, string[]>, roots: EvalRoot[] | undefined): Set<string> | null {
+function closureOf(nodes: Node[], users: Map<string, string[]>, roots: EvalRoot[] | undefined, book: { name: string }[]): Set<string> | null {
   if (!roots) return null;
   const selected = new Set<string>();
   for (const root of roots) {
     for (const node of nodes) {
       if (node.sheet.name === root.sheet && node.r === root.r && node.c === root.c) selected.add(node.key);
-      if (node.refs.some((ref) => refContains(ref, node.sheet.name, root.sheet, root.r, root.c))) selected.add(node.key);
+      if (node.refs.some((ref) => refContains(ref, node.sheet.name, root.sheet, root.r, root.c, book))) selected.add(node.key);
     }
   }
   const queue = [...selected];
@@ -517,27 +921,37 @@ function closureOf(nodes: Node[], users: Map<string, string[]>, roots: EvalRoot[
  * Without `roots`, every known formula is recalculated.
  * With `roots`, only the formulas that depend on those cells are recalculated.
  * An empty root list calculates nothing.
- * Unknown functions and three-dimensional references keep the cached value.
+ * Unknown functions keep the cached value.
+ * A sheet span is calculated when it is a direct argument of SUM, COUNT, COUNTA, AVERAGE, MIN, MAX, SUMIF, SUMIFS, COUNTIF, or COUNTIFS.
+ * Any other sheet span keeps the cached value and is reported as three-dimensional.
  */
 export function evaluateSheets(
   sheets: FortuneSheetData[],
-  options?: { roots?: EvalRoot[] },
+  options?: { roots?: EvalRoot[]; names?: DefinedName[] },
 ): { unknown: string[]; threeDimensional: boolean } {
   const unknown = new Set<string>();
   let threeDimensional = false;
   const nodes: Node[] = [];
   const byKey = new Map<string, Node>();
+  const handled = new Set(['IF', 'IFERROR', 'IFNA', 'TEXT', 'DATE', 'DAY', 'MONTH', 'YEAR', 'WEEKDAY', 'ROUND', 'ROUNDUP', 'INDEX', ...SPAN_FNS]);
 
   for (const sheet of sheets) {
     sheet.data?.forEach((row, r) => {
       row?.forEach((cell, c) => {
         if (!cell?.f) return;
-        if (formulaHas3D(cell.f)) {
+        const ast = parseFormula(cell.f, options?.names);
+        if (typeof ast === 'string') {
+          if (formulaHas3D(cell.f)) threeDimensional = true;
+          return;
+        }
+        if (ast.k === 'err') {
+          if (ast.v === '#NAME?') writeResult(cell, '#NAME?');
+          return;
+        }
+        if (spanClass(ast) === 'keep') {
           threeDimensional = true;
           return;
         }
-        const ast = parseFormula(cell.f);
-        if (typeof ast === 'string' || ast.k === 'err') return;
         const refs: CellRef[] = [];
         walkRefs(ast, refs);
         const node: Node = { key: cellKey(sheet.name, r, c), sheet, r, c, ast, refs };
@@ -547,8 +961,8 @@ export function evaluateSheets(
     });
   }
 
-  const { deps, users, self } = formulaEdges(nodes);
-  const limit = closureOf(nodes, users, options?.roots);
+  const { deps, users, self } = formulaEdges(nodes, sheets);
+  const limit = closureOf(nodes, users, options?.roots, sheets);
   if (limit && limit.size === 0) return { unknown: [], threeDimensional };
 
   const active = limit ? nodes.filter((node) => limit.has(node.key)) : nodes;
@@ -584,7 +998,7 @@ export function evaluateSheets(
     };
     see(node.ast);
     const bag = fnBag();
-    const missing = [...calls].filter((name) => name !== 'IF' && name !== 'TEXT' && typeof bag[name] !== 'function');
+    const missing = [...calls].filter((name) => !handled.has(name) && typeof bag[name] !== 'function');
     if (missing.length) {
       missing.forEach((name) => unknown.add(name));
       continue;

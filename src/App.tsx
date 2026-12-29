@@ -1431,6 +1431,7 @@ export const App: React.FC = () => {
               <SpreadsheetEditor
                 key={`${activeTab.id}-${activeTab.historyEpoch || 0}`}
                 sheets={activeTab.spreadsheetData || []}
+                names={activeTab.spreadsheetNames}
                 onChange={(sheets) => updateActive({ spreadsheetData: sheets })}
                 onSaveShortcut={() => void actionsRef.current.saveActive()}
                 onWorkbookReady={handleWorkbookReady}

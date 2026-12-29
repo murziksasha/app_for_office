@@ -13,15 +13,21 @@ import { SheetTabBar } from './SheetTabBar';
 import { findValidationForCell, isValidationValueValid, resolveValidationList } from './dataValidation';
 import { applyConditionalFormatting } from './conditionalFormat';
 import { evaluateSheets } from './formula/eval';
+import type { DefinedName } from './names';
+import { duplicateActiveSheet } from './sheetCommands';
 import { captureInputs, changedRoots, type InputSnap } from './formula/inputs';
 import { installSheetDefaultFont } from './defaultFont';
 
 // FortuneSheet rebuilds its imperative API on every internal change, and the
 // getters close over that render's context. A handle captured once keeps
 // reading the sheet from when the editor opened.
-function liveWorkbook(ref: React.RefObject<WorkbookInstance | null>): WorkbookInstance {
+function liveWorkbook(
+  ref: React.RefObject<WorkbookInstance | null>,
+  duplicateSheet: () => void,
+): WorkbookInstance {
   return new Proxy({} as WorkbookInstance, {
     get(_target, prop) {
+      if (prop === 'duplicateSheet') return duplicateSheet;
       const api = ref.current;
       if (!api) return undefined;
       const value = api[prop as keyof WorkbookInstance];
@@ -85,6 +91,7 @@ function writeCalculatedCells(
 
 interface SpreadsheetEditorProps {
   sheets: FortuneSheetData[];
+  names?: DefinedName[];
   onChange: (sheets: FortuneSheetData[]) => void;
   onSaveShortcut?: () => void;
   onWorkbookReady?: (api: WorkbookInstance | null) => void;
@@ -96,6 +103,7 @@ interface SpreadsheetEditorProps {
 
 export const SpreadsheetEditor: React.FC<SpreadsheetEditorProps> = memo(({
   sheets,
+  names,
   onChange,
   onSaveShortcut,
   onWorkbookReady,
@@ -106,7 +114,8 @@ export const SpreadsheetEditor: React.FC<SpreadsheetEditorProps> = memo(({
 }) => {
   const workbookRef = useRef<WorkbookInstance>(null);
   const liveRef = useRef<WorkbookInstance | null>(null);
-  if (!liveRef.current) liveRef.current = liveWorkbook(workbookRef);
+  const duplicateRef = useRef<() => void>(() => {});
+  if (!liveRef.current) liveRef.current = liveWorkbook(workbookRef, () => duplicateRef.current());
   const cellKeyRef = useRef<string | null>(null);
   const inputsRef = useRef<InputSnap | null>(null);
   if (inputsRef.current === null) inputsRef.current = captureInputs(sheets);
@@ -126,6 +135,12 @@ export const SpreadsheetEditor: React.FC<SpreadsheetEditorProps> = memo(({
   const seenFindRequest = useRef(0);
   const sheetsRef = useRef(sheets);
   sheetsRef.current = sheets;
+  const namesRef = useRef(names);
+  namesRef.current = names;
+  duplicateRef.current = () => {
+    const next = duplicateActiveSheet(sheetsRef.current);
+    if (next) onChangeRef.current(next);
+  };
   const onFindRequestHandledRef = useRef(onFindRequestHandled);
   onFindRequestHandledRef.current = onFindRequestHandled;
   const [focusedCell, setFocusedCell] = useState<{ row: number; col: number } | null>(null);
@@ -269,8 +284,8 @@ export const SpreadsheetEditor: React.FC<SpreadsheetEditorProps> = memo(({
     }
     const canWrite = book === incoming ? !frozen : true;
     if (canWrite && mustCalc) {
-      if (diff.full) evaluateSheets(book);
-      else evaluateSheets(book, { roots: diff.roots });
+      if (diff.full) evaluateSheets(book, { names: namesRef.current });
+      else evaluateSheets(book, { roots: diff.roots, names: namesRef.current });
     }
     if (canWrite) {
       for (const sheet of book) applyConditionalFormatting(sheet);
