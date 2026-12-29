@@ -169,3 +169,17 @@ Target branch: `feat/total-commander-lite` → PR into `likeTotalCommander`.
   - Context menu: Test archive integrity (`folio_drive_archive_test`) and Archive properties with compression ratio & comment (`folio_drive_archive_info`).
 - **Files**: `src-tauri/src/{archive,drive,lib}.rs`, `src/drive/{ArchivePackDialog,ArchiveUnpackDialog,DriveView}.tsx`, `src/platform/{types,desktop,browser}.ts`, `src/i18n/locales/{en,uk}.json`, `tests/drive_view.test.tsx`.
 - **Acceptance**: Typecheck, lint, vitest, Vite build, and Rust `cargo check` (Linux + Windows GNU) + `cargo test` all pass.
+
+---
+
+## Stage 4: Network & FTP (`feat/tc-stage-4-network-ftp`)
+- **Status**: Done (SFTP uses OS OpenSSH `sftp` batch client with SSH keys/agent; FTP & FTPS are native pure-Rust via `suppaftp` + `rustls`)
+- **Goal**: Desktop-only UNC browsing, Windows Network Neighborhood & map/disconnect drive, FTP/FTPS/SFTP client with OS Credential Manager storage, hidden in browser.
+- **UX / Keys**:
+  - `Ctrl+F` Connect dialog (saved profiles in `localStorage` without passwords; secrets in OS Credential Manager via `keyring`; FTP, FTPS/TLS, SFTP; passive mode; resume on download).
+  - `Ctrl+Shift+F` Disconnect active remote session.
+  - Network dialog (Windows `WNetEnumResourceW` shares, UNC `\\server\share` grant & open, `WNetAddConnection2W` / `WNetCancelConnection2W` map/unmap drive).
+  - Remote panes support listing, navigation, `F5`/`F6` upload/download between local and remote panes, `F7` mkdir, `F8` delete, and `Shift+F6` rename.
+  - Updated `AGENTS.md`, `spec/file-drive.md`, and `spec/security.md`.
+- **Files**: `src-tauri/src/{network,drive,lib}.rs`, `src-tauri/Cargo.toml`, `src/drive/{RemoteConnectDialog,NetworkDialog,DriveView}.tsx`, `src/platform/{types,desktop}.ts`, `AGENTS.md`, `spec/{file-drive,security,total-commander-plan}.md`, `src/i18n/locales/{en,uk}.json`, `tests/drive_view.test.tsx`.
+- **Acceptance**: Typecheck, lint, vitest, Vite build, and Rust `cargo check` (Linux + Windows GNU) + `cargo test` all pass.

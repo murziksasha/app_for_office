@@ -889,6 +889,25 @@
     "compressedSize": "Compressed",
     "encryptedLabel": "Encrypted",
     "archiveTestOk": "Archive integrity OK ({{count}} files verified).",
-    "archiveTestFailed": "Archive test failed: {{error}}"
+    "archiveTestFailed": "Archive test failed: {{error}}",
+    "network": "Network",
+    "disconnect": "Disconnect",
+    "remoteConnectTitle": "Connect to FTP / FTPS / SFTP",
+    "savedConnections": "Saved connections",
+    "noSavedConnections": "No saved connections yet.",
+    "saveConnection": "Save profile",
+    "connectionName": "Name",
+    "protocol": "Protocol",
+    "host": "Host",
+    "port": "Port",
+    "username": "Username",
+    "initialPath": "Initial path",
+    "passiveMode": "Passive mode (PASV)",
+    "saveInKeychain": "Save password in OS Credential Manager",
+    "connect": "Connect",
+    "networkNeighborhood": "Network Neighborhood & UNC",
+    "mapDrive": "Map drive",
+    "unmapDrive": "Disconnect drive",
+    "noNetworkShares": "No network shares detected."
   }
 }

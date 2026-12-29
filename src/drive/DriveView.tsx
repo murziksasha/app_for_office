@@ -15,6 +15,8 @@ import { AdvancedSearchDialog } from './AdvancedSearchDialog';
 import { DuplicateFinderDialog } from './DuplicateFinderDialog';
 import { ArchivePackDialog, type PackSubmitPayload } from './ArchivePackDialog';
 import { ArchiveUnpackDialog } from './ArchiveUnpackDialog';
+import { RemoteConnectDialog } from './RemoteConnectDialog';
+import { NetworkDialog } from './NetworkDialog';
 import { loadDriveState, saveDriveState } from './persistence';
 import {
   applySelection,
@@ -75,6 +77,8 @@ interface Pane {
   locked: boolean;
   viewMode: ViewMode;
   branchMode?: boolean;
+  remoteSessionId?: string | null;
+  remoteLabel?: string;
 }
 
 interface PaneTabs {
@@ -148,6 +152,8 @@ type Dialog =
   | { kind: 'unpack'; archiveNames: string[]; archivePaths: string[]; defaultDest: string }
   | { kind: 'archiveInfo'; name: string; info: ArchiveInfo }
   | { kind: 'archiveTest'; name: string; result: ArchiveTestResult }
+  | { kind: 'remoteConnect'; side: Side }
+  | { kind: 'network'; side: Side }
   | null;
 
 export interface DriveViewProps {
@@ -533,6 +539,37 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
     const destPane = panesRef.current[otherSide(side)];
     const names = overrideNames ?? selectedOrCursor(side);
     if (!names.length || !sourcePane.path) return;
+    if (sourcePane.remoteSessionId || destPane.remoteSessionId) {
+      void (async () => {
+        try {
+          if (sourcePane.remoteSessionId && !destPane.remoteSessionId && destPane.path && controller.driveRemoteDownload) {
+            await withJob('download', names[0], async () => {
+              for (const n of names) {
+                await controller.driveRemoteDownload!(sourcePane.remoteSessionId!, remoteJoin(sourcePane.path, n), joinPath(destPane.path, n), true);
+                if (kind === 'move' && controller.driveRemoteDelete) {
+                  const e = entryAt(sourcePane, n);
+                  await controller.driveRemoteDelete(sourcePane.remoteSessionId!, remoteJoin(sourcePane.path, n), Boolean(e?.directory));
+                }
+              }
+            });
+            await loadDirectory(otherSide(side), destPane.path, 'keep');
+            if (kind === 'move') await loadRemoteDirectory(side, sourcePane.remoteSessionId, sourcePane.path);
+          } else if (!sourcePane.remoteSessionId && destPane.remoteSessionId && controller.driveRemoteUpload) {
+            await withJob('upload', names[0], async () => {
+              for (const n of names) {
+                await controller.driveRemoteUpload!(destPane.remoteSessionId!, fullPath(sourcePane, n), remoteJoin(destPane.path, n));
+                if (kind === 'move') await controller.driveDelete([fullPath(sourcePane, n)], false);
+              }
+            });
+            await loadRemoteDirectory(otherSide(side), destPane.remoteSessionId, destPane.path);
+            if (kind === 'move') await loadDirectory(side, sourcePane.path, 'keep');
+          }
+        } catch (err) {
+          showError(err);
+        }
+      })();
+      return;
+    }
     if (destPane.zipPath || sourcePane.zipPath) {
       void transfer(kind, side, names);
       return;
@@ -785,6 +822,51 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
     }
   };
 
+  const remoteJoin = (dir: string, name: string): string => {
+    const clean = dir.replace(/\/+$/, '');
+    return clean ? `${clean}/${name}` : `/${name}`;
+  };
+
+  const loadRemoteDirectory = async (side: Side, sessionId: string, remotePath: string, label?: string) => {
+    if (!controller.driveRemoteList) return false;
+    try {
+      const entries = await controller.driveRemoteList(sessionId, remotePath);
+      update(side, (cur) => ({
+        ...cur,
+        path: remotePath,
+        entries,
+        zipPath: null,
+        zipPrefix: '',
+        zipEntries: [],
+        branchMode: false,
+        remoteSessionId: sessionId,
+        remoteLabel: label ?? cur.remoteLabel,
+        cursor: 0,
+        anchor: 0,
+        selected: [],
+      }));
+      return true;
+    } catch (error) {
+      showError(error);
+      return false;
+    }
+  };
+
+  const disconnectRemote = async (side: Side) => {
+    const pane = panesRef.current[side];
+    if (!pane.remoteSessionId) return;
+    const sid = pane.remoteSessionId;
+    try {
+      if (controller.driveRemoteDisconnect) await controller.driveRemoteDisconnect(sid);
+    } finally {
+      update(side, (cur) => ({
+        ...emptyPane(),
+        locked: cur.locked,
+        viewMode: cur.viewMode,
+      }));
+    }
+  };
+
   const loadDirectory = async (
     side: Side,
     path: string,
@@ -945,6 +1027,13 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
 
   const goUp = (side: Side) => {
     const pane = panesRef.current[side];
+    if (pane.remoteSessionId) {
+      const trimmed = pane.path.replace(/\/+$/, '');
+      const idx = trimmed.lastIndexOf('/');
+      const up = idx > 0 ? trimmed.slice(0, idx) : '/';
+      void loadRemoteDirectory(side, pane.remoteSessionId, up);
+      return;
+    }
     if (pane.zipPath) {
       const prefix = pane.zipPrefix.replace(/\/$/, '');
       const slash = prefix.lastIndexOf('/');
@@ -1236,6 +1325,11 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
   const createFolder = async (name: string) => {
     const side = activeRef.current;
     const pane = panesRef.current[side];
+    if (pane.remoteSessionId && controller.driveRemoteMkdir && name.trim()) {
+      await controller.driveRemoteMkdir(pane.remoteSessionId, remoteJoin(pane.path, name.trim()));
+      await loadRemoteDirectory(side, pane.remoteSessionId, pane.path);
+      return;
+    }
     if (!name || !pane.path || pane.zipPath) return;
     await controller.driveMkdir(pane.path, name);
     const ok = await loadDirectory(side, pane.path, 'keep');
@@ -1264,6 +1358,13 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
   const renameEntry = async (name: string) => {
     const side = activeRef.current;
     const pane = panesRef.current[side];
+    if (pane.remoteSessionId && controller.driveRemoteRename && name.trim()) {
+      const target = selectedOrCursor(side)[0];
+      if (!target) return;
+      await controller.driveRemoteRename(pane.remoteSessionId, remoteJoin(pane.path, target), remoteJoin(pane.path, name.trim()));
+      await loadRemoteDirectory(side, pane.remoteSessionId, pane.path);
+      return;
+    }
     const current = selectedOrCursor(side)[0];
     if (!name || !current || !pane.path || pane.zipPath) return;
     await controller.driveRename(fullPath(pane, current), name);
@@ -1279,6 +1380,15 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
   const removeSelected = async (permanent: boolean) => {
     const side = activeRef.current;
     const pane = panesRef.current[side];
+    if (pane.remoteSessionId && controller.driveRemoteDelete) {
+      const names = selectedOrCursor(side);
+      for (const n of names) {
+        const e = entryAt(pane, n);
+        await controller.driveRemoteDelete(pane.remoteSessionId, remoteJoin(pane.path, n), Boolean(e?.directory));
+      }
+      await loadRemoteDirectory(side, pane.remoteSessionId, pane.path);
+      return;
+    }
     const names = selectedOrCursor(side);
     if (!names.length) return;
     if (!controller.isDesktop && !permanent) {
@@ -1652,6 +1762,12 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
     if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'q') {
       event.preventDefault();
       setQuickView((prev) => !prev);
+      return;
+    }
+    if (controller.isDesktop && (event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'f') {
+      event.preventDefault();
+      if (event.shiftKey) void disconnectRemote(side);
+      else setDialog({ kind: 'remoteConnect', side });
       return;
     }
     if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'm') {
@@ -2033,6 +2149,38 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
         >
           {t('drive.duplicateFinder')}
         </button>
+        {controller.isDesktop && (
+          <>
+            <button
+              type="button"
+              data-testid="drive-remote-btn"
+              title="Ctrl+F"
+              onClick={() => setDialog({ kind: 'remoteConnect', side: activeSide })}
+              style={quietButton}
+            >
+              FTP / SFTP
+            </button>
+            {panes[activeSide].remoteSessionId && (
+              <button
+                type="button"
+                data-testid="drive-remote-disconnect-btn"
+                title="Ctrl+Shift+F"
+                onClick={() => void disconnectRemote(activeSide)}
+                style={quietButton}
+              >
+                {t('drive.disconnect')}
+              </button>
+            )}
+            <button
+              type="button"
+              data-testid="drive-network-btn"
+              onClick={() => setDialog({ kind: 'network', side: activeSide })}
+              style={quietButton}
+            >
+              {t('drive.network')}
+            </button>
+          </>
+        )}
         <button
           type="button"
           data-testid="drive-quickview-toggle"
@@ -2720,6 +2868,29 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
             const p = panesRef.current[activeRef.current];
             if (p.path) await loadDirectory(activeRef.current, p.path, 'keep');
           }}
+          onClose={() => setDialog(null)}
+        />
+      )}
+      {dialog?.kind === 'remoteConnect' && controller.isDesktop && (
+        <RemoteConnectDialog
+          onClose={() => setDialog(null)}
+          onDeleteSecret={async (id) => {
+            if (controller.driveRemoteDeleteSecret) await controller.driveRemoteDeleteSecret(id);
+          }}
+          onConnect={async (config, password, savePw) => {
+            if (!controller.driveRemoteConnect) throw new Error(t('drive.desktopOnly'));
+            if (savePw && password && controller.driveRemoteSaveSecret) {
+              await controller.driveRemoteSaveSecret(config.id, password);
+            }
+            const res = await controller.driveRemoteConnect(config, password || undefined);
+            await loadRemoteDirectory(dialog.side, res.sessionId, res.currentPath, `${config.protocol}://${config.host}`);
+          }}
+        />
+      )}
+      {dialog?.kind === 'network' && controller.isDesktop && (
+        <NetworkDialog
+          controller={controller}
+          onOpenUnc={(uncPath) => void prepareGrant(dialog.side, uncPath)}
           onClose={() => setDialog(null)}
         />
       )}

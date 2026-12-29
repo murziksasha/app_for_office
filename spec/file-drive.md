@@ -31,7 +31,7 @@ A grant is the canonical directory the user confirmed. `folio_drive_prepare` che
 
 The confirm dialog appears only after an explicit request: a volume button, Choose folder, or submitting the path field. Listing a child, going up, or jumping history does not offer a grant.
 
-Acceptance requires a real directory on a fixed or removable drive. Folio refuses an empty path, a `..` segment, a UNC path, a remote or mapped drive, a missing folder, and a file. A lexical path that sits under a grant and canonicalizes outside it is refused with `DRIVE_LINK_ESCAPE`.
+Acceptance requires a real directory on a fixed or removable drive. Folio refuses an empty path, a `..` segment, a missing folder, and a file. On desktop, explicit user-confirmed session grants may cover fixed, removable, mapped network drives, or UNC paths (`\\server\share`). A lexical path that sits under a grant and canonicalizes outside it is refused with `DRIVE_LINK_ESCAPE`.
 
 Inside a grant, paths are compared by components after canonicalize, with the Windows `\\?\` prefix removed. `C:\temp` does not cover `C:\template`. A new file is checked through its nearest existing parent.
 
@@ -147,7 +147,7 @@ File drive has no FTP, no plugins, and no "open with" the operating system. Shel
 Those features need network access, process execution, or a plugin host. Folio stays local and opens files through its own pipeline.
 
 ### The Check
-`src-tauri/src/lib.rs` registers only the `folio_drive_*` commands in `drive.rs`. No FTP client, plugin host, or shell-execute command is registered.
+`src-tauri/src/lib.rs` registers only the `folio_drive_*` commands in `drive.rs`. Desktop builds register explicit user-initiated Network/UNC (`folio_drive_net_*`), FTP/FTPS/SFTP (`folio_drive_remote_*`), and confirmed command-line (`folio_drive_run_command`) commands under the session grant model. Binary TC plugins (WCX/WFX) remain out of scope.
 
 ---
 
@@ -215,3 +215,5 @@ Those features need network access, process execution, or a plugin host. Folio s
 | `F2` (in Copy/Move dialog) | Send transfer to background queue |
 | `Alt+F5` | Pack selected items to archive (levels, AES-256, volumes, comment, move) |
 | `Alt+F9` | Unpack selected archive(s) (optional separate folder per archive) |
+| `Ctrl+F` | Connect to FTP / FTPS / SFTP server (Desktop only) |
+| `Ctrl+Shift+F` | Disconnect active remote session (Desktop only) |

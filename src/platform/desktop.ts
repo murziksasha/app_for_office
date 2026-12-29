@@ -16,6 +16,9 @@ import {
   ArchiveInfo,
   ArchivePackExOptions,
   ArchiveTestResult,
+  NetworkShareInfo,
+  RemoteConnectResult,
+  RemoteProfileConfig,
   ZipEntryInfo,
 } from './types';
 import { FORMAT_MIME_TYPES } from './browser';
@@ -489,6 +492,58 @@ export class DesktopPlatformAdapter implements PlatformAdapter {
 
   async driveCombineFiles(sources: string[], destPath: string): Promise<void> {
     await tauriInvoke('folio_drive_combine_files', { sources, destPath });
+  }
+
+  async driveRemoteSaveSecret(profileId: string, password: string): Promise<void> {
+    await tauriInvoke('folio_drive_remote_save_secret', { profileId, password });
+  }
+
+  async driveRemoteDeleteSecret(profileId: string): Promise<void> {
+    await tauriInvoke('folio_drive_remote_delete_secret', { profileId });
+  }
+
+  async driveRemoteConnect(config: RemoteProfileConfig, password?: string): Promise<RemoteConnectResult> {
+    return tauriInvoke<RemoteConnectResult>('folio_drive_remote_connect', { config, password: password ?? null });
+  }
+
+  async driveRemoteDisconnect(sessionId: string): Promise<void> {
+    await tauriInvoke('folio_drive_remote_disconnect', { sessionId });
+  }
+
+  async driveRemoteList(sessionId: string, path: string): Promise<DriveEntry[]> {
+    return tauriInvoke<DriveEntry[]>('folio_drive_remote_list', { sessionId, path });
+  }
+
+  async driveRemoteMkdir(sessionId: string, path: string): Promise<void> {
+    await tauriInvoke('folio_drive_remote_mkdir', { sessionId, path });
+  }
+
+  async driveRemoteDelete(sessionId: string, path: string, directory: boolean): Promise<void> {
+    await tauriInvoke('folio_drive_remote_delete', { sessionId, path, directory });
+  }
+
+  async driveRemoteRename(sessionId: string, from: string, to: string): Promise<void> {
+    await tauriInvoke('folio_drive_remote_rename', { sessionId, from, to });
+  }
+
+  async driveRemoteDownload(sessionId: string, remotePath: string, localDestPath: string, resume = false): Promise<void> {
+    await tauriInvoke('folio_drive_remote_download', { sessionId, remotePath, localDestPath, resume });
+  }
+
+  async driveRemoteUpload(sessionId: string, localSourcePath: string, remoteDestPath: string): Promise<void> {
+    await tauriInvoke('folio_drive_remote_upload', { sessionId, localSourcePath, remoteDestPath });
+  }
+
+  async driveNetListShares(): Promise<NetworkShareInfo[]> {
+    return tauriInvoke<NetworkShareInfo[]>('folio_drive_net_list_shares');
+  }
+
+  async driveNetMapDrive(letter: string, uncPath: string): Promise<void> {
+    await tauriInvoke('folio_drive_net_map_drive', { letter, uncPath });
+  }
+
+  async driveNetUnmapDrive(letter: string): Promise<void> {
+    await tauriInvoke('folio_drive_net_unmap_drive', { letter });
   }
 
   async listenDriveProgress(onProgress: (progress: DriveProgress) => void): Promise<() => void> {

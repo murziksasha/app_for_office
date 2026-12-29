@@ -79,3 +79,14 @@ Browsing a folder is a session choice. Saving a document is a separate grant. Mi
 ### The Check
 `grant_rejects_a_canonical_target_outside_the_root` in `src-tauri/src/drive.rs` leaves the outside file off `is_allowed`.
 
+
+---
+
+## 5. File Drive Network, Remote Sessions & Command Execution (Desktop Only)
+
+### The Rule
+- **Explicit user action only**: Folio never initiates background network connections, telemetry, or account sync. Remote FTP/FTPS/SFTP sessions (`Ctrl+F`) and UNC/mapped share grants occur strictly on explicit user action in the Desktop build and are hidden in Browser builds.
+- **Credential storage**: Remote passwords are stored exclusively in the OS Credential Manager (Windows Credential Manager / Linux Secret Service via `keyring`), never written in plaintext to `localStorage` or JSON files.
+- **Session-scoped permissions**: Local paths transferred to or from remote sessions must pass `resolve_granted` (`drive_roots`). Active remote sessions live in memory only and are dropped on exit.
+- **Confirmed command execution**: The desktop command line prompts for confirmation showing the exact command and granted working directory before executing.
+- **No binary plugins**: Total Commander binary DLL plugins (WCX/WFX) are explicitly out of scope.
