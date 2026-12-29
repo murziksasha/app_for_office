@@ -764,6 +764,14 @@
     "filterPlaceholder": "Фільтр папки (Ctrl+S)...",
     "clearFilter": "Очистити фільтр",
     "showHidden": "Показати приховані",
-    "hideHidden": "Сховати приховані"
+    "hideHidden": "Сховати приховані",
+    "newTab": "Нова вкладка",
+    "closeTab": "Закрити вкладку",
+    "emptyTab": "Порожньо",
+    "favorites": "Обране",
+    "favoritesTitle": "Обрані папки (Ctrl+D)",
+    "addFavorite": "Додати поточну папку",
+    "noFavorites": "Обраних папок ще немає.",
+    "remove": "Видалити"
   }
 }

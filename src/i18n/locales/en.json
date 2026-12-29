@@ -764,6 +764,14 @@
     "filterPlaceholder": "Filter folder (Ctrl+S)...",
     "clearFilter": "Clear filter",
     "showHidden": "Show hidden",
-    "hideHidden": "Hide hidden"
+    "hideHidden": "Hide hidden",
+    "newTab": "New tab",
+    "closeTab": "Close tab",
+    "emptyTab": "Empty",
+    "favorites": "Favorites",
+    "favoritesTitle": "Favorite folders (Ctrl+D)",
+    "addFavorite": "Add current folder",
+    "noFavorites": "No favorite folders yet.",
+    "remove": "Remove"
   }
 }

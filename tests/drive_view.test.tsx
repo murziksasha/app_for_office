@@ -561,4 +561,80 @@ describe('File drive', () => {
     act(() => clearBtn.click());
     expect(container.querySelector('[data-testid="drive-row-left-notes.md"]')).not.toBeNull();
   });
+
+  it('supports per-pane directory tabs (Ctrl+T, Ctrl+Tab, Ctrl+W) and favorite folders (Ctrl+D) with grant checks', async () => {
+    window.localStorage.removeItem('folio_drive_favorites');
+    const prepare = vi.fn(async (p: string) => p);
+    const list = vi.fn(async (p: string) => {
+      if (p === 'C:\\fav') throw new Error('DRIVE_GRANT_REQUIRED');
+      return [file];
+    });
+    const adapter = {
+      ...controller(vi.fn()),
+      isDesktop: true,
+      driveList: list,
+      drivePrepare: prepare,
+    } as unknown as PlatformAdapter;
+    act(() => {
+      root.render(
+        <DriveView
+          controller={adapter}
+          keysEnabled
+          onOpenFile={() => {}}
+          onClose={() => {}}
+          initial={{ leftPath: 'C:\\left', rightPath: 'C:\\right', left: [file], right: [] }}
+        />,
+      );
+    });
+    // Initially 1 tab on left
+    expect(container.querySelectorAll('[data-testid^="drive-tab-left-"]').length).toBe(1);
+    // Ctrl+T adds a 2nd tab
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 't', ctrlKey: true, bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="drive-tab-left-1"]')).not.toBeNull();
+    // Ctrl+Tab switches back to tab 0
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', ctrlKey: true, bubbles: true }));
+    });
+    // Ctrl+W closes active tab -> back to 1 tab
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'w', ctrlKey: true, bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="drive-tab-left-1"]')).toBeNull();
+
+    // Ctrl+D opens favorites, add current folder, persist in localStorage
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'd', ctrlKey: true, bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="drive-favorites"]')).not.toBeNull();
+    const addFavBtn = container.querySelector('[data-testid="drive-fav-add"]') as HTMLButtonElement;
+    act(() => addFavBtn.click());
+    expect(container.querySelector('[data-testid="drive-fav-item-0"]')?.textContent).toContain('C:\\left');
+    expect(window.localStorage.getItem('folio_drive_favorites')).toContain('left');
+
+    // Jumping to an ungranted favorite triggers session grant dialog (respects session-only grants)
+    window.localStorage.setItem('folio_drive_favorites', JSON.stringify([{ label: 'fav', path: 'C:\\fav' }]));
+    act(() => root.unmount());
+    root = createRoot(container);
+    act(() => {
+      root.render(
+        <DriveView
+          controller={adapter}
+          keysEnabled
+          onOpenFile={() => {}}
+          onClose={() => {}}
+          initial={{ leftPath: 'C:\\left', rightPath: 'C:\\right', left: [file], right: [] }}
+        />,
+      );
+    });
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'd', ctrlKey: true, bubbles: true }));
+    });
+    const favItem = container.querySelector('[data-testid="drive-fav-item-0"]') as HTMLButtonElement;
+    await act(async () => favItem.click());
+    expect(prepare).toHaveBeenCalledWith('C:\\fav');
+    expect(container.querySelector('[data-testid="drive-grant"]')).not.toBeNull();
+    window.localStorage.removeItem('folio_drive_favorites');
+  });
 });

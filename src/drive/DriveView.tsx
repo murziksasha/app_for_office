@@ -55,6 +55,41 @@ interface Pane {
   filter: string;
 }
 
+interface PaneTabs {
+  tabs: Pane[];
+  activeTab: number;
+}
+
+interface FavoriteFolder {
+  label: string;
+  path: string;
+}
+
+const FAVORITES_STORAGE_KEY = 'folio_drive_favorites';
+
+function loadFavorites(): FavoriteFolder[] {
+  try {
+    const raw = window.localStorage.getItem(FAVORITES_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is FavoriteFolder =>
+        Boolean(item && typeof item.path === 'string' && typeof item.label === 'string'),
+    );
+  } catch {
+    return [];
+  }
+}
+
+function saveFavorites(list: FavoriteFolder[]) {
+  try {
+    window.localStorage.setItem(FAVORITES_STORAGE_KEY, JSON.stringify(list));
+  } catch {
+    // ignore storage quota / private mode errors
+  }
+}
+
 interface NameDialog {
   kind: 'name';
   mode: 'mkdir' | 'rename' | 'newfile';
@@ -78,6 +113,7 @@ type Dialog =
   | { kind: 'batchRename'; names: string[]; existingNames: string[] }
   | { kind: 'checksum'; name: string; sha256: string; crc32: string; size: number }
   | { kind: 'mask'; mode: 'add' | 'remove'; value: string }
+  | { kind: 'favorites' }
   | null;
 
 export interface DriveViewProps {
@@ -177,10 +213,15 @@ function sameDirectory(left: string, right: string): boolean {
 }
 
 export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, onOpenFile, onClose, initial, archivePath, archiveNonce = 0 }) => {
-  const [panes, setPanes] = useState<{ left: Pane; right: Pane }>(() => ({
-    left: emptyPane(initial?.leftPath || '', initial?.left || []),
-    right: emptyPane(initial?.rightPath || '', initial?.right || []),
+  const [tabState, setTabState] = useState<{ left: PaneTabs; right: PaneTabs }>(() => ({
+    left: { tabs: [emptyPane(initial?.leftPath || '', initial?.left || [])], activeTab: 0 },
+    right: { tabs: [emptyPane(initial?.rightPath || '', initial?.right || [])], activeTab: 0 },
   }));
+  const panes = {
+    left: tabState.left.tabs[tabState.left.activeTab] || tabState.left.tabs[0],
+    right: tabState.right.tabs[tabState.right.activeTab] || tabState.right.tabs[0],
+  };
+  const [favorites, setFavorites] = useState<FavoriteFolder[]>(() => loadFavorites());
   const [activeSide, setActiveSide] = useState<Side>('left');
   const [volumes, setVolumes] = useState<DriveVolume[] | null>(null);
   const [dialog, setDialog] = useState<Dialog>(null);
@@ -223,7 +264,66 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
   }, [controller]);
 
   const update = (side: Side, recipe: (pane: Pane) => Pane) => {
-    setPanes((current) => ({ ...current, [side]: recipe(current[side]) }));
+    setTabState((current) => {
+      const group = current[side];
+      const nextTabs = group.tabs.map((tab, idx) => (idx === group.activeTab ? recipe(tab) : tab));
+      return { ...current, [side]: { ...group, tabs: nextTabs } };
+    });
+  };
+
+  const addTab = (side: Side) => {
+    setTabState((current) => {
+      const group = current[side];
+      const activePane = group.tabs[group.activeTab] || emptyPane();
+      const copy: Pane = {
+        ...activePane,
+        selected: [],
+        filter: '',
+        history: activePane.path ? [activePane.path] : [],
+        historyIndex: activePane.path ? 0 : -1,
+      };
+      const nextTabs = [...group.tabs, copy];
+      return { ...current, [side]: { tabs: nextTabs, activeTab: nextTabs.length - 1 } };
+    });
+  };
+
+  const closeTab = (side: Side, index?: number) => {
+    setTabState((current) => {
+      const group = current[side];
+      if (group.tabs.length <= 1) return current;
+      const target = index ?? group.activeTab;
+      const nextTabs = group.tabs.filter((_, idx) => idx !== target);
+      const nextActive = Math.min(group.activeTab >= target && group.activeTab > 0 ? group.activeTab - 1 : group.activeTab, nextTabs.length - 1);
+      return { ...current, [side]: { tabs: nextTabs, activeTab: nextActive } };
+    });
+  };
+
+  const switchTab = (side: Side, index: number) => {
+    setTabState((current) => {
+      const group = current[side];
+      if (!group.tabs.length) return current;
+      const nextActive = ((index % group.tabs.length) + group.tabs.length) % group.tabs.length;
+      return { ...current, [side]: { ...group, activeTab: nextActive } };
+    });
+  };
+
+  const addCurrentFavorite = () => {
+    const pane = panesRef.current[activeRef.current];
+    if (!pane.path) return;
+    setFavorites((prev) => {
+      if (prev.some((f) => sameDirectory(f.path, pane.path))) return prev;
+      const next = [...prev, { label: baseName(pane.path) || pane.path, path: pane.path }];
+      saveFavorites(next);
+      return next;
+    });
+  };
+
+  const removeFavorite = (path: string) => {
+    setFavorites((prev) => {
+      const next = prev.filter((f) => !sameDirectory(f.path, path));
+      saveFavorites(next);
+      return next;
+    });
   };
 
   const changeSort = (side: Side, sortKey: SortKey) => {
@@ -910,7 +1010,32 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
     };
     if (event.key === 'Tab') {
       event.preventDefault();
-      setActiveSide(otherSide(side));
+      if (event.ctrlKey) {
+        setTabState((current) => {
+          const group = current[side];
+          if (group.tabs.length <= 1) return current;
+          const delta = event.shiftKey ? -1 : 1;
+          const nextActive = ((group.activeTab + delta) % group.tabs.length + group.tabs.length) % group.tabs.length;
+          return { ...current, [side]: { ...group, activeTab: nextActive } };
+        });
+      } else {
+        setActiveSide(otherSide(side));
+      }
+      return;
+    }
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 't') {
+      event.preventDefault();
+      addTab(side);
+      return;
+    }
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'w') {
+      event.preventDefault();
+      closeTab(side);
+      return;
+    }
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'd') {
+      event.preventDefault();
+      setDialog({ kind: 'favorites' });
       return;
     }
     if (event.altKey && event.key === 'ArrowLeft') {
@@ -1173,6 +1298,14 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
         >
           {showHidden ? t('drive.hideHidden') : t('drive.showHidden')}
         </button>
+        <button
+          type="button"
+          data-testid="drive-favorites-btn"
+          onClick={() => setDialog({ kind: 'favorites' })}
+          style={quietButton}
+        >
+          ★ {t('drive.favorites')}
+        </button>
         {job && !job.finished && (
           <span style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center', fontSize: 12 }}>
             <span>{job.currentName}</span>
@@ -1186,6 +1319,11 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
             key={side}
             side={side}
             pane={panes[side]}
+            tabs={tabState[side].tabs}
+            activeTab={tabState[side].activeTab}
+            onAddTab={() => addTab(side)}
+            onCloseTab={(idx) => closeTab(side, idx)}
+            onSwitchTab={(idx) => switchTab(side, idx)}
             active={activeSide === side}
             volumes={volumes}
             desktop={controller.isDesktop}
@@ -1404,6 +1542,51 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
           />
         </Modal>
       )}
+      {dialog?.kind === 'favorites' && (
+        <Modal title={t('drive.favoritesTitle')} testId="drive-favorites">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+            <span style={{ fontSize: 12, color: 'var(--folio-ink-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {panes[activeSide].path || t('drive.emptyTab')}
+            </span>
+            <button
+              type="button"
+              data-testid="drive-fav-add"
+              disabled={!panes[activeSide].path}
+              onClick={addCurrentFavorite}
+              style={primaryButton}
+            >
+              + {t('drive.addFavorite')}
+            </button>
+          </div>
+          {!favorites.length && <p style={copyStyle}>{t('drive.noFavorites')}</p>}
+          <div style={{ maxHeight: 220, overflow: 'auto', display: 'flex', flexDirection: 'column', gap: 4 }}>
+            {favorites.map((fav, idx) => (
+              <div key={fav.path} style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                <button
+                  type="button"
+                  data-testid={`drive-fav-item-${idx}`}
+                  onClick={() => {
+                    setDialog(null);
+                    void loadDirectory(activeRef.current, fav.path, 'push', true);
+                  }}
+                  style={{ ...quietButton, flex: 1, textAlign: 'left', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                >
+                  <strong>{fav.label}</strong> <span style={{ color: 'var(--folio-ink-muted)', fontSize: 11 }}>{fav.path}</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid={`drive-fav-remove-${idx}`}
+                  onClick={() => removeFavorite(fav.path)}
+                  style={quietButton}
+                >
+                  {t('drive.remove')}
+                </button>
+              </div>
+            ))}
+          </div>
+          <DialogButtons confirm={t('drive.close')} onCancel={() => setDialog(null)} onConfirm={() => setDialog(null)} />
+        </Modal>
+      )}
       {dialog?.kind === 'mask' && (
         <Modal
           title={dialog.mode === 'add' ? t('drive.selectMaskTitle') : t('drive.deselectMaskTitle')}
@@ -1461,6 +1644,11 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
 function PaneView({
   side,
   pane,
+  tabs,
+  activeTab,
+  onAddTab,
+  onCloseTab,
+  onSwitchTab,
   active,
   volumes,
   desktop,
@@ -1478,6 +1666,11 @@ function PaneView({
 }: {
   side: Side;
   pane: Pane;
+  tabs: Pane[];
+  activeTab: number;
+  onAddTab: () => void;
+  onCloseTab: (index: number) => void;
+  onSwitchTab: (index: number) => void;
   active: boolean;
   volumes: DriveVolume[] | null;
   desktop: boolean;
@@ -1540,6 +1733,61 @@ function PaneView({
       onMouseDown={onFocus}
       style={{ display: 'flex', flexDirection: 'column', minWidth: 0, minHeight: 0, borderRight: side === 'left' ? '1px solid var(--folio-border)' : undefined, outline: active ? '1px solid var(--folio-accent)' : undefined }}
     >
+      <div
+        data-testid={`drive-tabs-${side}`}
+        style={{ display: 'flex', gap: 2, padding: '4px 6px 0', borderBottom: '1px solid var(--folio-border-light)', overflowX: 'auto', alignItems: 'center' }}
+      >
+        {tabs.map((tab, idx) => {
+          const isActiveTab = idx === activeTab;
+          const label = baseName(tab.path) || tab.path || t('drive.emptyTab');
+          return (
+            <div
+              key={idx}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 4,
+                padding: '2px 6px',
+                borderRadius: '4px 4px 0 0',
+                border: '1px solid var(--folio-border)',
+                borderBottom: isActiveTab ? '1px solid var(--folio-bg)' : '1px solid var(--folio-border)',
+                background: isActiveTab ? 'var(--folio-bg)' : 'var(--folio-ribbon-bg)',
+                fontSize: 11,
+                fontWeight: isActiveTab ? 600 : 400,
+              }}
+            >
+              <button
+                type="button"
+                data-testid={`drive-tab-${side}-${idx}`}
+                onClick={() => onSwitchTab(idx)}
+                style={{ background: 'transparent', border: 'none', padding: 0, color: 'inherit', font: 'inherit', cursor: 'pointer', maxWidth: 120, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+              >
+                {label}
+              </button>
+              {tabs.length > 1 && (
+                <button
+                  type="button"
+                  data-testid={`drive-tab-close-${side}-${idx}`}
+                  title={t('drive.closeTab')}
+                  onClick={() => onCloseTab(idx)}
+                  style={{ background: 'transparent', border: 'none', padding: 0, color: 'var(--folio-ink-muted)', cursor: 'pointer', fontSize: 11 }}
+                >
+                  ×
+                </button>
+              )}
+            </div>
+          );
+        })}
+        <button
+          type="button"
+          data-testid={`drive-tab-add-${side}`}
+          title={t('drive.newTab')}
+          onClick={onAddTab}
+          style={{ ...quietButton, padding: '1px 6px', fontSize: 11 }}
+        >
+          +
+        </button>
+      </div>
       <div style={{ display: 'flex', gap: 4, padding: 6, flexWrap: 'wrap' }}>
         {desktop && volumes?.map((item) => (
           <button key={item.path} type="button" title={item.label} onClick={() => onVolume(item.path)} style={quietButton}>{item.path.slice(0, 2)}</button>
