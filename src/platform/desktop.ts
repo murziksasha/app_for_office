@@ -628,6 +628,14 @@ export class DesktopPlatformAdapter implements PlatformAdapter {
     };
   }
 
+  async driveSettingsRead(): Promise<string | null> {
+    return tauriInvoke<string | null>('folio_drive_settings_read');
+  }
+
+  async driveSettingsWrite(json: string): Promise<void> {
+    await tauriInvoke('folio_drive_settings_write', { json });
+  }
+
   async driveNetUnmapDrive(letter: string): Promise<void> {
     await tauriInvoke('folio_drive_net_unmap_drive', { letter });
   }

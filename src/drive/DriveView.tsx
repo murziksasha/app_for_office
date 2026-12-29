@@ -35,6 +35,7 @@ import {
   isDefaultHotkeyOfConfigurableAction,
   saveDriveSettings,
   sanitizeDriveSettings,
+  type DriveColumnId,
   themeStyleVars,
   type DriveColumnConfig,
   type DriveSettings,
@@ -340,19 +341,64 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
     targetDir: string;
     mask: string;
     verify: boolean;
-    status: 'queued' | 'running' | 'done' | 'error';
+    resume?: boolean;
+    progress?: { done: number; total: number; current: string };
+    status: 'queued' | 'running' | 'done' | 'error' | 'cancelled';
     startedAt?: number;
     speedBps?: number;
     etaSec?: number;
     error?: string;
   }>>([]);
   const [queuePaused, setQueuePaused] = useState(false);
+  const queuePausedRef = useRef(false);
+  queuePausedRef.current = queuePaused;
+  const queueCancelIdsRef = useRef<Set<string>>(new Set());
   const queueRunningRef = useRef(false);
   const [lastRenameUndo, setLastRenameUndo] = useState<Array<[string, string]> | null>(null);
   const [syncByContent, setSyncByContent] = useState(false);
   const [driveSettings, setDriveSettings] = useState<DriveSettings>(() => (initial ? structuredClone(DEFAULT_DRIVE_SETTINGS) : loadDriveSettings()));
   const settingsRef = useRef(driveSettings);
   settingsRef.current = driveSettings;
+
+  const persistDriveSettings = (next: DriveSettings) => {
+    setDriveSettings(next);
+    saveDriveSettings(next);
+    if (controller.isDesktop && controller.driveSettingsWrite) {
+      void controller.driveSettingsWrite(JSON.stringify(next, null, 2)).catch(() => {});
+    }
+  };
+
+  // Stage 10: load settings from disk on desktop, migrating localStorage on first run
+  useEffect(() => {
+    if (!controller.isDesktop || !controller.driveSettingsRead || initial) return undefined;
+    let alive = true;
+    void (async () => {
+      try {
+        const diskJson = await controller.driveSettingsRead!();
+        if (!alive) return;
+        if (diskJson) {
+          const parsed = sanitizeDriveSettings(JSON.parse(diskJson));
+          setDriveSettings(parsed);
+          saveDriveSettings(parsed);
+        } else if (controller.driveSettingsWrite) {
+          const local = loadDriveSettings();
+          await controller.driveSettingsWrite(JSON.stringify(local, null, 2));
+        }
+      } catch {
+        // fall back to localStorage settings
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [controller]);
+
+  const handleResizeColumn = (colId: DriveColumnId, nextWidth: number) => {
+    const clamped = Number(Math.max(0.2, Math.min(4, nextWidth)).toFixed(2));
+    const current = settingsRef.current;
+    const nextCols = current.columns.map((c) => (c.id === colId ? { ...c, width: clamped } : c));
+    persistDriveSettings({ ...current, columns: nextCols });
+  };
   const driveSelectRefs = useRef<{ left: HTMLSelectElement | null; right: HTMLSelectElement | null }>({ left: null, right: null });
   const showHiddenRef = useRef(showHidden);
   useEffect(() => {
@@ -874,13 +920,70 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
     kind: 'copy' | 'move',
     side: Side,
     names: string[],
-    opts: TransferOptions,
+    opts: TransferOptions & { queueItemId?: string; resume?: boolean },
   ) => {
     const filtered = names.filter((n) => wildcardMatch(opts.mask, n));
     if (!filtered.length) return;
     const srcPane = panesRef.current[side];
     const destSide = otherSide(side);
     const destPane = panesRef.current[destSide];
+    const srcRemote = Boolean(srcPane.remoteSessionId);
+    const dstRemote = Boolean(destPane.remoteSessionId);
+
+    // Stage 10: FTP/SFTP transfers through queue with per-file progress, pause, cancel, and resume
+    if (srcRemote !== dstRemote) {
+      let done = 0;
+      const total = filtered.length;
+      for (const name of filtered) {
+        if (opts.queueItemId && queueCancelIdsRef.current.has(opts.queueItemId)) {
+          throw new Error('Cancelled.');
+        }
+        while (queuePausedRef.current) {
+          if (opts.queueItemId && queueCancelIdsRef.current.has(opts.queueItemId)) {
+            throw new Error('Cancelled.');
+          }
+          await new Promise((r) => setTimeout(r, 80));
+        }
+        if (opts.queueItemId) {
+          setQueueItems((prev) =>
+            prev.map((it) => (it.id === opts.queueItemId ? { ...it, progress: { done, total, current: name } } : it)),
+          );
+        }
+        if (srcRemote && srcPane.remoteSessionId && controller.driveRemoteDownload) {
+          const targetBase = opts.targetDir || destPane.path;
+          await controller.driveRemoteDownload(
+            srcPane.remoteSessionId,
+            remoteJoin(srcPane.path, name),
+            joinPath(targetBase, name),
+            Boolean(opts.resume),
+          );
+          if (kind === 'move' && controller.driveRemoteDelete) {
+            const entry = entryAt(srcPane, name);
+            await controller.driveRemoteDelete(srcPane.remoteSessionId, remoteJoin(srcPane.path, name), Boolean(entry?.directory));
+          }
+        } else if (dstRemote && destPane.remoteSessionId && controller.driveRemoteUpload) {
+          await controller.driveRemoteUpload(
+            destPane.remoteSessionId,
+            fullPath(srcPane, name),
+            remoteJoin(opts.targetDir || destPane.path, name),
+          );
+          if (kind === 'move') {
+            await controller.driveDelete([fullPath(srcPane, name)], true);
+          }
+        }
+        done += 1;
+        if (opts.queueItemId) {
+          setQueueItems((prev) =>
+            prev.map((it) => (it.id === opts.queueItemId ? { ...it, progress: { done, total, current: name } } : it)),
+          );
+        }
+      }
+      if (srcPane.remoteSessionId) await loadRemoteDirectory(side, srcPane.remoteSessionId, srcPane.path, srcPane.remoteLabel);
+      else await loadDirectory(side, srcPane.path, 'keep');
+      if (destPane.remoteSessionId) await loadRemoteDirectory(destSide, destPane.remoteSessionId, destPane.path, destPane.remoteLabel);
+      else await loadDirectory(destSide, destPane.path, 'keep');
+      return;
+    }
     const useCustomDest = opts.targetDir && !sameDirectory(opts.targetDir, destPane.path);
     if (useCustomDest) {
       try {
@@ -929,12 +1032,21 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
       mask: next.mask,
       verify: next.verify,
       queue: false,
+      queueItemId: next.id,
+      resume: next.resume,
     })
       .then(() => {
         setQueueItems((prev) => prev.map((it) => (it.id === next.id ? { ...it, status: 'done' } : it)));
       })
       .catch((err) => {
-        setQueueItems((prev) => prev.map((it) => (it.id === next.id ? { ...it, status: 'error', error: errorText(err) } : it)));
+        const wasCancelled = queueCancelIdsRef.current.has(next.id);
+        setQueueItems((prev) =>
+          prev.map((it) =>
+            it.id === next.id
+              ? { ...it, status: wasCancelled ? 'cancelled' : 'error', error: wasCancelled ? undefined : errorText(err) }
+              : it,
+          ),
+        );
       })
       .finally(() => {
         queueRunningRef.current = false;
@@ -1068,13 +1180,30 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
         for (const item of chosen) {
           const fromPane = item.direction === 'leftToRight' ? left : right;
           const toPane = item.direction === 'leftToRight' ? right : left;
-          const src = fullPath(fromPane, item.name);
-          const col: DriveCollision = item.existsAtDest ? 'overwrite' : 'fail';
-          await controller.driveCopy([src], toPane.path, col, setJob);
+          if (fromPane.remoteSessionId && !toPane.remoteSessionId && controller.driveRemoteDownload) {
+            await controller.driveRemoteDownload(
+              fromPane.remoteSessionId,
+              remoteJoin(fromPane.path, item.name),
+              joinPath(toPane.path, item.name),
+              false,
+            );
+          } else if (!fromPane.remoteSessionId && toPane.remoteSessionId && controller.driveRemoteUpload) {
+            await controller.driveRemoteUpload(
+              toPane.remoteSessionId,
+              fullPath(fromPane, item.name),
+              remoteJoin(toPane.path, item.name),
+            );
+          } else if (!fromPane.remoteSessionId && !toPane.remoteSessionId) {
+            const src = fullPath(fromPane, item.name);
+            const col: DriveCollision = item.existsAtDest ? 'overwrite' : 'fail';
+            await controller.driveCopy([src], toPane.path, col, setJob);
+          }
         }
       } finally {
-        await loadDirectory('left', left.path, 'keep');
-        await loadDirectory('right', right.path, 'keep');
+        if (left.remoteSessionId) await loadRemoteDirectory('left', left.remoteSessionId, left.path, left.remoteLabel);
+        else await loadDirectory('left', left.path, 'keep');
+        if (right.remoteSessionId) await loadRemoteDirectory('right', right.remoteSessionId, right.path, right.remoteLabel);
+        else await loadDirectory('right', right.path, 'keep');
       }
     } catch (error) {
       showError(error);
@@ -2756,6 +2885,7 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
             columnSetId={paneColumnSetId[side]}
             allColumnSets={allColumnSets}
             onChangeColumnSet={(id) => setPaneColumnSetId((prev) => ({ ...prev, [side]: id }))}
+            onResizeColumn={handleResizeColumn}
             fontSize={driveSettings.fontSize}
             active={activeSide === side}
             volumes={volumes}
@@ -2826,7 +2956,35 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
           <strong>{t('drive.queueTitle')} ({queueItems.filter((q) => q.status === 'queued' || q.status === 'running').length})</strong>
           {queueItems.slice(-3).map((q) => (
             <span key={q.id} style={{ padding: '1px 6px', borderRadius: 3, border: '1px solid var(--folio-border)' }}>
-              {q.kind === 'copy' ? t('drive.copy') : t('drive.move')} {q.names.length} → {baseName(q.targetDir) || q.targetDir} [{q.status}]
+              {q.kind === 'copy' ? t('drive.copy') : t('drive.move')} {q.progress ? `${q.progress.done}/${q.progress.total}` : q.names.length} → {baseName(q.targetDir) || q.targetDir} [{q.status}]
+              {(q.status === 'queued' || q.status === 'running') && (
+                <button
+                  type="button"
+                  data-testid={`drive-queue-cancel-${q.id}`}
+                  onClick={() => {
+                    queueCancelIdsRef.current.add(q.id);
+                    if (q.status === 'queued') {
+                      setQueueItems((prev) => prev.map((it) => (it.id === q.id ? { ...it, status: 'cancelled' } : it)));
+                    }
+                  }}
+                  style={{ ...quietButton, marginLeft: 4, padding: '0 4px', fontSize: 10 }}
+                >
+                  ×
+                </button>
+              )}
+              {(q.status === 'error' || q.status === 'cancelled') && (
+                <button
+                  type="button"
+                  data-testid={`drive-queue-resume-${q.id}`}
+                  onClick={() => {
+                    queueCancelIdsRef.current.delete(q.id);
+                    setQueueItems((prev) => prev.map((it) => (it.id === q.id ? { ...it, status: 'queued', resume: true, error: undefined } : it)));
+                  }}
+                  style={{ ...quietButton, marginLeft: 4, padding: '0 4px', fontSize: 10 }}
+                >
+                  ↻
+                </button>
+              )}
             </span>
           ))}
           <button type="button" data-testid="drive-queue-pause" onClick={() => setQueuePaused((p) => !p)} style={quietButton}>
@@ -3637,6 +3795,7 @@ function PaneView({
   columnSetId,
   allColumnSets,
   onChangeColumnSet,
+  onResizeColumn,
   fontSize,
   active,
   volumes,
@@ -3681,6 +3840,7 @@ function PaneView({
   columnSetId: string;
   allColumnSets: CustomColumnSet[];
   onChangeColumnSet: (id: string) => void;
+  onResizeColumn: (id: DriveColumnId, width: number) => void;
   fontSize: number;
   active: boolean;
   volumes: DriveVolume[] | null;
@@ -4078,10 +4238,41 @@ function PaneView({
         const gridCols = visCols.map((c) => `${c.width}fr`).join(' ');
         return (
           <div data-testid={`drive-colheader-${side}`} style={{ display: 'grid', gridTemplateColumns: gridCols, gap: 4, padding: '0 8px 4px', fontSize: Math.max(10, fontSize - 1), color: 'var(--folio-ink-muted)' }}>
-            {visCols.map((c) => (
-              <button key={c.id} type="button" onClick={() => onSort(c.id)} style={headerButton}>
-                {t(`drive.${c.id}`)}
-              </button>
+            {visCols.map((c, colIdx) => (
+              <div key={c.id} style={{ display: 'flex', alignItems: 'center', minWidth: 0, position: 'relative' }}>
+                <button type="button" onClick={() => onSort(c.id)} style={{ ...headerButton, flex: 1 }}>
+                  {t(`drive.${c.id}`)}
+                </button>
+                {colIdx < visCols.length - 1 && (
+                  <span
+                    role="separator"
+                    aria-orientation="vertical"
+                    data-testid={`drive-col-resize-${side}-${c.id}`}
+                    onMouseDown={(downEvent) => {
+                      downEvent.preventDefault();
+                      const startX = downEvent.clientX;
+                      const startWidth = c.width;
+                      const onMove = (moveEvent: MouseEvent) => {
+                        const deltaFr = (moveEvent.clientX - startX) / 120;
+                        onResizeColumn(c.id, startWidth + deltaFr);
+                      };
+                      const onUp = () => {
+                        window.removeEventListener('mousemove', onMove);
+                        window.removeEventListener('mouseup', onUp);
+                      };
+                      window.addEventListener('mousemove', onMove);
+                      window.addEventListener('mouseup', onUp);
+                    }}
+                    style={{
+                      width: 6,
+                      alignSelf: 'stretch',
+                      cursor: 'col-resize',
+                      borderRight: '1px solid var(--folio-border)',
+                      flexShrink: 0,
+                    }}
+                  />
+                )}
+              </div>
             ))}
           </div>
         );

@@ -557,6 +557,36 @@ fn folio_font_remove(app: tauri::AppHandle, family: String) -> Result<(), String
     )
 }
 
+
+#[tauri::command]
+fn folio_drive_settings_read(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    let path = folio_data_dir(&app)?.join("drive_settings.json");
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let content = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+    Ok(Some(content))
+}
+
+#[tauri::command]
+fn folio_drive_settings_write(app: tauri::AppHandle, json: String) -> Result<(), String> {
+    let parsed: serde_json::Value =
+        serde_json::from_str(&json).map_err(|e| format!("Invalid settings JSON: {e}"))?;
+    if !parsed.is_object() {
+        return Err("Settings JSON must be an object.".into());
+    }
+    let root = folio_data_dir(&app)?;
+    std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+    let target = root.join("drive_settings.json");
+    let tmp = root.join("drive_settings.json.tmp");
+    std::fs::write(&tmp, json.as_bytes()).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &target).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        e.to_string()
+    })?;
+    Ok(())
+}
+
 pub fn run() {
     let app_state = AppState::default();
 
@@ -675,6 +705,8 @@ pub fn run() {
             win_shell::folio_drive_set_drop_active,
             win_shell::folio_drive_copy_dropped,
             win_shell::folio_drive_start_drag_out,
+            folio_drive_settings_read,
+            folio_drive_settings_write,
             drive::folio_drive_volumes,
             drive::folio_drive_pick_folder,
             drive::folio_drive_prepare,
