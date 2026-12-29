@@ -219,3 +219,5 @@ Those features need network access, process execution, or a plugin host. Folio s
 | `Ctrl+Shift+F` | Disconnect active remote session (Desktop only) |
 | `F3` → `1` / `3` / `6` / `W` / `F7` | Lister: Text / Hex / Unicode / Word wrap / Find in file |
 | `F4` (on text file) | Open built-in plain-text editor (safe save, encoding preserved) |
+| `Ctrl+,` | Open File drive Settings (theme, fonts, columns, hotkeys, button bar, JSON import/export) |
+| Configurable (Settings → Hotkeys) | Defaults: `F3` View, `F4` Edit, `F5` Copy, `F6` Move, `F7` New folder, `F8` Delete, `Alt+F7` Search, `Ctrl+U` Swap panes, `Ctrl+Q` Quick view, `Ctrl+F8` Tree, `Ctrl+B` Branch view, `Ctrl+M` Multi-rename, `Ctrl+F` Remote connect. Rebound keys replace the default; duplicates and reserved navigation keys are rejected. |

@@ -194,3 +194,33 @@ Target branch: `feat/total-commander-lite` → PR into `likeTotalCommander`.
   - `F4` Built-in plain-text editor (`TextEditorModal.tsx`): safe atomic save (`folio_drive_write_file` via temp file + backup/rollback on desktop; File System Access API on browser), preserves chosen encoding, `Ctrl+S` save, unsaved guard, "Open in Folio" button.
 - **Files**: `src/drive/{encoding.ts,ListerViewer.tsx,TextEditorModal.tsx,DriveView.tsx,browserDrive.ts}`, `src/platform/{types,desktop,browser}.ts`, `src-tauri/src/{drive,lib}.rs`, `src/i18n/locales/{en,uk}.json`, `tests/drive_{model,view}.test.*`.
 - **Acceptance**: Typecheck, lint, vitest, Vite build, and Rust `cargo check` (Linux + Windows GNU) + `cargo test` all pass.
+
+---
+
+## Stage 6: Settings (`feat/tc-stage-6-settings`)
+- **Status**: Done
+- **Goal**: Configurable hotkeys, color themes/accent, fonts, columns (visibility, order, width), customizable button bar, and JSON import/export persisted in `localStorage` (`folio_drive_settings_v1`, same mechanism as the existing File drive state in `persistence.ts`).
+- **UX / Keys**:
+  - `Ctrl+,` or the header `⚙ Settings` button opens `SettingsDialog.tsx` with Appearance, Columns, Hotkeys, Button bar, and Import/Export tabs, plus Reset to defaults. Changes apply on Save; Cancel discards the draft.
+  - Appearance: theme (Default/Folio, Classic Commander Blue, Dark Commander, High Contrast), custom accent color (hex or color picker), font family (System, Monospace, Sans-serif), font size 10–18 px (row height follows).
+  - Columns (full view): show/hide (Name always visible), reorder, relative width.
+  - Hotkeys: rebind View, Edit, Copy, Move, New folder, Delete, Search, Swap panes, Quick view, Tree, Branch view, Multi-rename, Remote connect by pressing the new combination; per-action reset. Conflicts (duplicate binding, reserved navigation/fixed keys, invalid combo) are shown inline and block Save. A rebound default no longer triggers its old action; fixed variants (`Shift+F4`, `Shift+F6`, `Delete`, `Ctrl+Shift+F`) keep working.
+  - Button bar: show/hide and reorder the bottom function-key buttons; F-key buttons show the configured hotkey.
+  - Import/Export: export JSON (download) and import from pasted text or a `.json` file. Import is validated (JSON syntax, object shape, `format` marker) and sanitized (unknown values fall back to defaults, conflicting hotkeys are repaired).
+- **Files**: `src/drive/{settings.ts,SettingsDialog.tsx,DriveView.tsx}`, `src/i18n/locales/{en,uk}.json`, `tests/drive_{model,view}.test.*`, `spec/{total-commander-plan,file-drive}.md`.
+- **Acceptance**: Typecheck, lint, vitest, Vite build, and Rust `cargo check` (Linux + Windows GNU) + `cargo test` all pass.
+- **Known limits**: Settings are stored per browser/WebView profile in `localStorage`, not in a file on disk. Only the 13 listed actions are rebindable; navigation keys and fixed variants are intentionally reserved. Column drag-resize with the mouse is not included (width is set numerically).
+
+---
+
+## Stage overview
+
+| Stage | Branch | PR | Status |
+|---|---|---|---|
+| Total Commander-lite base | `feat/total-commander-lite` | #13 | Done (merged) |
+| 1. Navigation & UI | `feat/tc-stage-1-navigation` | #14 | Done |
+| 2. File operations | `feat/tc-stage-2-file-ops` | #15 | Done |
+| 3. Archiver | `feat/tc-stage-3-archiver` | #16 | Done (ISO/CAB read deferred) |
+| 4. Network & FTP | `feat/tc-stage-4-network-ftp` | #17 | Done |
+| 5. Viewer & editor | `feat/tc-stage-5-viewer-editor` | #18 | Done |
+| 6. Settings | `feat/tc-stage-6-settings` | stacked on #18 | Done |

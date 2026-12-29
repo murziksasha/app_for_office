@@ -19,6 +19,19 @@ import { RemoteConnectDialog } from './RemoteConnectDialog';
 import { NetworkDialog } from './NetworkDialog';
 import { ListerViewer, type ListerMode } from './ListerViewer';
 import { TextEditorModal } from './TextEditorModal';
+import { SettingsDialog } from './SettingsDialog';
+import {
+  DEFAULT_DRIVE_SETTINGS,
+  loadDriveSettings,
+  findHotkeyAction,
+  isDefaultHotkeyOfConfigurableAction,
+  saveDriveSettings,
+  sanitizeDriveSettings,
+  themeStyleVars,
+  type DriveColumnConfig,
+  type DriveSettings,
+  type HotkeyAction,
+} from './settings';
 import { loadDriveState, saveDriveState } from './persistence';
 import {
   applySelection,
@@ -155,6 +168,7 @@ type Dialog =
   | { kind: 'archiveTest'; name: string; result: ArchiveTestResult }
   | { kind: 'remoteConnect'; side: Side }
   | { kind: 'network'; side: Side }
+  | { kind: 'settings' }
   | null;
 
 export interface DriveViewProps {
@@ -321,6 +335,9 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
   const queueRunningRef = useRef(false);
   const [lastRenameUndo, setLastRenameUndo] = useState<Array<[string, string]> | null>(null);
   const [syncByContent, setSyncByContent] = useState(false);
+  const [driveSettings, setDriveSettings] = useState<DriveSettings>(() => (initial ? structuredClone(DEFAULT_DRIVE_SETTINGS) : loadDriveSettings()));
+  const settingsRef = useRef(driveSettings);
+  settingsRef.current = driveSettings;
   const driveSelectRefs = useRef<{ left: HTMLSelectElement | null; right: HTMLSelectElement | null }>({ left: null, right: null });
   const showHiddenRef = useRef(showHidden);
   useEffect(() => {
@@ -1655,6 +1672,52 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
     }
   };
 
+  const runHotkeyAction = (action: HotkeyAction, side: Side, pane: Pane, names: string[], shiftKey: boolean) => {
+    switch (action) {
+      case 'view':
+        void preview(side);
+        break;
+      case 'edit':
+        void editTextFile(side, names[pane.cursor] || '');
+        break;
+      case 'copy':
+        openTransferDialog('copy');
+        break;
+      case 'move':
+        openTransferDialog('move');
+        break;
+      case 'mkdir':
+        setDialog({ kind: 'name', mode: 'mkdir', value: '' });
+        break;
+      case 'del':
+        setDialog({ kind: 'delete', permanent: shiftKey || !controller.isDesktop });
+        break;
+      case 'search':
+        setDialog({ kind: 'search', pattern: '*', contentMode: false, matches: [], truncated: false });
+        break;
+      case 'swapPanes':
+        swapPanes();
+        break;
+      case 'quickView':
+        setQuickView((prev) => !prev);
+        break;
+      case 'treeView':
+        setTreeVisible((prev) => !prev);
+        break;
+      case 'branchView':
+        void toggleBranchView(side);
+        break;
+      case 'multiRename':
+        openBatchRename();
+        break;
+      case 'remoteConnect':
+        setDialog({ kind: 'remoteConnect', side });
+        break;
+      default:
+        break;
+    }
+  };
+
   const onKey = (event: KeyboardEvent) => {
     const target = event.target as HTMLElement | null;
     if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
@@ -1768,37 +1831,25 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
       update(side, (current) => ({ ...current, viewMode: 'full' }));
       return;
     }
-    if ((event.ctrlKey || event.metaKey) && event.key === 'F8') {
+    if (controller.isDesktop && (event.ctrlKey || event.metaKey) && event.shiftKey && !event.altKey && event.key.toLowerCase() === 'f') {
       event.preventDefault();
-      setTreeVisible((prev) => !prev);
+      void disconnectRemote(side);
       return;
     }
-    if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'q') {
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key === ',') {
       event.preventDefault();
-      setQuickView((prev) => !prev);
+      setDialog({ kind: 'settings' });
       return;
     }
-    if (controller.isDesktop && (event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'f') {
+    const configuredAction = findHotkeyAction(event, settingsRef.current.hotkeys);
+    if (configuredAction) {
+      if (configuredAction === 'remoteConnect' && !controller.isDesktop) return;
       event.preventDefault();
-      if (event.shiftKey) void disconnectRemote(side);
-      else setDialog({ kind: 'remoteConnect', side });
+      runHotkeyAction(configuredAction, side, pane, names, event.shiftKey);
       return;
     }
-    if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'm') {
-      event.preventDefault();
-      openBatchRename();
-      return;
-    }
-    if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'b') {
-      event.preventDefault();
-      void toggleBranchView(side);
-      return;
-    }
-    if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'u') {
-      event.preventDefault();
-      swapPanes();
-      return;
-    }
+    // A default combo of a configurable action that was rebound to something else must not fire the old action.
+    if (isDefaultHotkeyOfConfigurableAction(event)) return;
     if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key === 'ArrowLeft') {
       event.preventDefault();
       openCursorInTargetSide('left');
@@ -1843,11 +1894,6 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
     if (event.altKey && event.key === 'F9') {
       event.preventDefault();
       openUnpackDialog();
-      return;
-    }
-    if (event.altKey && event.key === 'F7') {
-      event.preventDefault();
-      setDialog({ kind: 'search', pattern: '*', contentMode: false, matches: [], truncated: false });
       return;
     }
     if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'h') {
@@ -1907,13 +1953,13 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
         break;
       case 'PageUp': {
         event.preventDefault();
-        const pageRows = Math.max(1, Math.floor((paneHeightsRef.current[side] || 280) / 28));
+        const pageRows = Math.max(1, Math.floor((paneHeightsRef.current[side] || 280) / rowHeightOf(driveSettings.fontSize)));
         moveCursor(pane.cursor - pageRows, event.shiftKey ? 'range' : 'keep');
         break;
       }
       case 'PageDown': {
         event.preventDefault();
-        const pageRows = Math.max(1, Math.floor((paneHeightsRef.current[side] || 280) / 28));
+        const pageRows = Math.max(1, Math.floor((paneHeightsRef.current[side] || 280) / rowHeightOf(driveSettings.fontSize)));
         moveCursor(pane.cursor + pageRows, event.shiftKey ? 'range' : 'keep');
         break;
       }
@@ -1947,10 +1993,9 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
         else if (pane.path) void loadDirectory(side, pane.path, 'keep');
         break;
       case 'F3':
-        event.preventDefault();
-        void preview(side);
         break;
       case 'F4':
+        if (!event.shiftKey) break;
         event.preventDefault();
         if (event.shiftKey) {
           if (pane.path && !pane.zipPath) setDialog({ kind: 'name', mode: 'newfile', value: '' });
@@ -1959,10 +2004,9 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
         }
         break;
       case 'F5':
-        event.preventDefault();
-        openTransferDialog('copy');
         break;
       case 'F6':
+        if (!event.shiftKey) break;
         event.preventDefault();
         if (event.shiftKey) {
           const current = selectedOrCursor(side)[0];
@@ -1972,10 +2016,9 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
         }
         break;
       case 'F7':
-        event.preventDefault();
-        setDialog({ kind: 'name', mode: 'mkdir', value: '' });
         break;
       case 'F8':
+        break;
       case 'Delete':
         event.preventDefault();
         setDialog({ kind: 'delete', permanent: event.shiftKey || !controller.isDesktop });
@@ -2056,7 +2099,7 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
   };
 
   return (
-    <div data-testid="drive-view" style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, background: 'var(--folio-bg)', color: 'var(--folio-ink)' }}>
+    <div data-testid="drive-view" data-theme={driveSettings.theme} style={{ ...themeStyleVars(driveSettings), display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, background: 'var(--folio-bg)', color: 'var(--folio-ink)' }}>
       <header style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', borderBottom: '1px solid var(--folio-border)', background: 'var(--folio-ribbon-bg)' }}>
         <FileDriveButton active onClick={onClose} />
         <strong style={{ fontSize: 13 }}>{t('drive.title')}</strong>
@@ -2197,6 +2240,15 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
         )}
         <button
           type="button"
+          data-testid="drive-settings-btn"
+          title="Ctrl+,"
+          onClick={() => setDialog({ kind: 'settings' })}
+          style={quietButton}
+        >
+          ⚙ {t('drive.settingsTitle')}
+        </button>
+        <button
+          type="button"
           data-testid="drive-quickview-toggle"
           title="Ctrl+Q"
           onClick={() => setQuickView((prev) => !prev)}
@@ -2258,6 +2310,8 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
             onJumpHistory={(idx) => navigateHistory(side, idx)}
             driveSelectRef={(el) => { driveSelectRefs.current[side] = el; }}
             controller={controller}
+            columns={driveSettings.columns}
+            fontSize={driveSettings.fontSize}
             active={activeSide === side}
             volumes={volumes}
             desktop={controller.isDesktop}
@@ -2368,18 +2422,36 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
         </form>
       )}
       <footer style={{ display: 'flex', gap: 6, padding: 8, flexWrap: 'wrap', borderTop: '1px solid var(--folio-border)', background: 'var(--folio-ribbon-bg)' }}>
-        <KeyButton testId="drive-key-f3" label="F3" title={t('drive.view')} onClick={() => void preview(activeSide)} />
-        <KeyButton testId="drive-key-f4" label="F4" title={t('drive.edit')} onClick={() => void editTextFile(activeSide, rowNames(panes[activeSide], showHidden)[panes[activeSide].cursor] || '')} />
-        <KeyButton testId="drive-key-f5" label="F5" title={t('drive.copy')} onClick={() => openTransferDialog('copy')} />
-        <KeyButton testId="drive-key-f6" label="F6" title={t('drive.move')} onClick={() => openTransferDialog('move')} />
-        <KeyButton testId="drive-key-f7" label="F7" title={t('drive.newFolder')} onClick={() => setDialog({ kind: 'name', mode: 'mkdir', value: '' })} />
-        <KeyButton testId="drive-key-f8" label="F8" title={t('drive.delete')} onClick={() => setDialog({ kind: 'delete', permanent: !controller.isDesktop })} />
-        <KeyButton testId="drive-key-exit" label="Alt+F4" title={t('drive.exit')} onClick={onClose} />
-        <KeyButton testId="drive-extract" label={t('drive.extract')} title={t('drive.extract')} onClick={() => void extractSelected()} />
-        <KeyButton testId="drive-pack" label={t('drive.saveArchive')} title={t('drive.saveArchive')} onClick={openPack} />
-        <KeyButton testId="drive-batch-rename" label={t('drive.batchRename')} title={t('drive.batchRename')} onClick={openBatchRename} />
-        <KeyButton testId="drive-checksum" label={t('drive.checksum')} title={t('drive.checksum')} onClick={() => void showChecksum()} />
-        <KeyButton testId="drive-search-btn" label={t('drive.search')} title={t('drive.search')} onClick={() => setDialog({ kind: 'search', pattern: '', contentMode: false, matches: [], truncated: false })} />
+        {driveSettings.buttonBar.map((id) => {
+          switch (id) {
+            case 'f3':
+              return <KeyButton key={id} testId="drive-key-f3" label={driveSettings.hotkeys.view} title={t('drive.view')} onClick={() => void preview(activeSide)} />;
+            case 'f4':
+              return <KeyButton key={id} testId="drive-key-f4" label={driveSettings.hotkeys.edit} title={t('drive.edit')} onClick={() => void editTextFile(activeSide, rowNames(panes[activeSide], showHidden)[panes[activeSide].cursor] || '')} />;
+            case 'f5':
+              return <KeyButton key={id} testId="drive-key-f5" label={driveSettings.hotkeys.copy} title={t('drive.copy')} onClick={() => openTransferDialog('copy')} />;
+            case 'f6':
+              return <KeyButton key={id} testId="drive-key-f6" label={driveSettings.hotkeys.move} title={t('drive.move')} onClick={() => openTransferDialog('move')} />;
+            case 'f7':
+              return <KeyButton key={id} testId="drive-key-f7" label={driveSettings.hotkeys.mkdir} title={t('drive.newFolder')} onClick={() => setDialog({ kind: 'name', mode: 'mkdir', value: '' })} />;
+            case 'f8':
+              return <KeyButton key={id} testId="drive-key-f8" label={driveSettings.hotkeys.del} title={t('drive.delete')} onClick={() => setDialog({ kind: 'delete', permanent: !controller.isDesktop })} />;
+            case 'exit':
+              return <KeyButton key={id} testId="drive-key-exit" label="Alt+F4" title={t('drive.exit')} onClick={onClose} />;
+            case 'extract':
+              return <KeyButton key={id} testId="drive-extract" label={t('drive.extract')} title={t('drive.extract')} onClick={() => void extractSelected()} />;
+            case 'pack':
+              return <KeyButton key={id} testId="drive-pack" label={t('drive.saveArchive')} title={t('drive.saveArchive')} onClick={openPack} />;
+            case 'batchRename':
+              return <KeyButton key={id} testId="drive-batch-rename" label={t('drive.batchRename')} title={t('drive.batchRename')} onClick={openBatchRename} />;
+            case 'checksum':
+              return <KeyButton key={id} testId="drive-checksum" label={t('drive.checksum')} title={t('drive.checksum')} onClick={() => void showChecksum()} />;
+            case 'search':
+              return <KeyButton key={id} testId="drive-search-btn" label={t('drive.search')} title={t('drive.search')} onClick={() => setDialog({ kind: 'search', pattern: '', contentMode: false, matches: [], truncated: false })} />;
+            default:
+              return null;
+          }
+        })}
       </footer>
       {dialog?.kind === 'grant' && (
         <Modal title={t('drive.grantTitle')} testId="drive-grant">
@@ -2883,6 +2955,17 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
           onClose={() => setDialog(null)}
         />
       )}
+      {dialog?.kind === 'settings' && (
+        <SettingsDialog
+          settings={driveSettings}
+          onSave={(next) => {
+            const clean = sanitizeDriveSettings(next);
+            setDriveSettings(clean);
+            if (!initial) saveDriveSettings(clean);
+          }}
+          onClose={() => setDialog(null)}
+        />
+      )}
       {dialog?.kind === 'properties' && (
         <PropertiesDialog
           entry={dialog.entry}
@@ -3013,6 +3096,8 @@ function PaneView({
   onJumpHistory,
   driveSelectRef,
   controller,
+  columns,
+  fontSize,
   active,
   volumes,
   desktop,
@@ -3052,6 +3137,8 @@ function PaneView({
   onJumpHistory: (index: number) => void;
   driveSelectRef: (el: HTMLSelectElement | null) => void;
   controller: PlatformAdapter;
+  columns: DriveColumnConfig[];
+  fontSize: number;
   active: boolean;
   volumes: DriveVolume[] | null;
   desktop: boolean;
@@ -3084,7 +3171,7 @@ function PaneView({
   useEffect(() => {
     setDraftPath(pane.zipPath ? `${pane.zipPath}${pane.zipPrefix ? `/${pane.zipPrefix}` : ''}` : pane.path);
   }, [pane.path, pane.zipPath, pane.zipPrefix]);
-  const rowHeight = 28;
+  const rowHeight = rowHeightOf(fontSize);
   useEffect(() => {
     const node = scroller.current;
     if (!node || typeof ResizeObserver === 'undefined') return undefined;
@@ -3385,14 +3472,19 @@ function PaneView({
           </button>
         )}
       </div>
-      {pane.viewMode === 'full' && (
-        <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 0.4fr 0.6fr 1fr', gap: 4, padding: '0 8px 4px', fontSize: 11, color: 'var(--folio-ink-muted)' }}>
-          <button type="button" onClick={() => onSort('name')} style={headerButton}>{t('drive.name')}</button>
-          <button type="button" onClick={() => onSort('ext')} style={headerButton}>{t('drive.ext')}</button>
-          <button type="button" onClick={() => onSort('size')} style={headerButton}>{t('drive.size')}</button>
-          <button type="button" onClick={() => onSort('date')} style={headerButton}>{t('drive.date')}</button>
-        </div>
-      )}
+      {pane.viewMode === 'full' && (() => {
+        const visCols = columns.filter((c) => c.visible);
+        const gridCols = visCols.map((c) => `${c.width}fr`).join(' ');
+        return (
+          <div style={{ display: 'grid', gridTemplateColumns: gridCols, gap: 4, padding: '0 8px 4px', fontSize: Math.max(10, fontSize - 1), color: 'var(--folio-ink-muted)' }}>
+            {visCols.map((c) => (
+              <button key={c.id} type="button" onClick={() => onSort(c.id)} style={headerButton}>
+                {t(`drive.${c.id}`)}
+              </button>
+            ))}
+          </div>
+        );
+      })()}
       <div ref={scroller} data-testid={`drive-scroller-${side}`} data-view-mode={pane.viewMode} onScroll={(event) => setScroll(event.currentTarget.scrollTop)} style={{ flex: 1, overflow: 'auto', minHeight: 0 }}>
         {pane.viewMode === 'brief' ? (
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: 2, padding: 4 }}>
@@ -3438,7 +3530,7 @@ function PaneView({
                     background: rowBg,
                     color: rowColor,
                     fontWeight: isMarked ? 600 : 400,
-                    fontSize: 12,
+                    fontSize,
                     cursor: 'pointer',
                     textAlign: 'left',
                     overflow: 'hidden',
@@ -3557,7 +3649,7 @@ function PaneView({
                   right: 0,
                   height: rowHeight,
                   display: 'grid',
-                  gridTemplateColumns: '1.4fr 0.4fr 0.6fr 1fr',
+                  gridTemplateColumns: columns.filter((c) => c.visible).map((c) => `${c.width}fr`).join(' '),
                   gap: 4,
                   alignItems: 'center',
                   padding: '0 8px',
@@ -3568,14 +3660,24 @@ function PaneView({
                   color: rowColor,
                   fontWeight: isMarked ? 600 : 400,
                   textAlign: 'left',
-                  fontSize: 12,
+                  fontSize,
                   cursor: 'pointer',
                 }}
               >
-                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{name === '..' ? t('drive.parent') : name}</span>
-                <span>{name === '..' || entry?.directory ? '' : extensionOf(name)}</span>
-                <span data-testid={`drive-size-${side}-${name}`}>{name === '..' ? '' : entry?.directory ? (entry.size != null ? formatBytes(entry.size) : '') : formatBytes(entry?.size)}</span>
-                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{formatWhen(entry?.modifiedMs ?? null)}</span>
+                {columns.filter((c) => c.visible).map((c) => {
+                  switch (c.id) {
+                    case 'name':
+                      return <span key={c.id} style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{name === '..' ? t('drive.parent') : name}</span>;
+                    case 'ext':
+                      return <span key={c.id}>{name === '..' || entry?.directory ? '' : extensionOf(name)}</span>;
+                    case 'size':
+                      return <span key={c.id} data-testid={`drive-size-${side}-${name}`}>{name === '..' ? '' : entry?.directory ? (entry.size != null ? formatBytes(entry.size) : '') : formatBytes(entry?.size)}</span>;
+                    case 'date':
+                      return <span key={c.id} style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{formatWhen(entry?.modifiedMs ?? null)}</span>;
+                    default:
+                      return null;
+                  }
+                })}
               </button>
             );
           })}
@@ -3676,3 +3778,7 @@ const headerButton: React.CSSProperties = {
 };
 
 const copyStyle: React.CSSProperties = { fontSize: 13, lineHeight: 1.5, marginBottom: 8 };
+
+function rowHeightOf(fontSize: number): number {
+  return Math.max(28, fontSize + 16);
+}
