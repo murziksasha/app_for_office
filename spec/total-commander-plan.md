@@ -139,3 +139,21 @@ Target branch: `feat/total-commander-lite` → PR into `likeTotalCommander`.
   - File-type icons, `Selected X of Y, size` status bar, persisted tabs/paths/view mode across restarts, and lockable tabs.
 - **Files**: `src/drive/model.ts`, `src/drive/persistence.ts`, `src/drive/FileTypeIcon.tsx`, `src/drive/QuickViewPanel.tsx`, `src/drive/TreePanel.tsx`, `src/drive/PropertiesDialog.tsx`, `src/drive/DriveView.tsx`, `src/platform/{types,desktop,browser}.ts`, `src-tauri/src/{drive,lib}.rs`, `src/i18n/locales/{en,uk}.json`, `tests/drive_{model,view}.test.*`.
 - **Acceptance**: Typecheck, lint, vitest, Vite build, and Rust `cargo check` (Linux + Windows GNU) + `cargo test` all pass.
+
+---
+
+## Stage 2: File Operations (`feat/tc-stage-2-file-ops`)
+- **Status**: Done
+- **Goal**: Upgrade File drive operations with background queue, editable copy/move dialog, branch view, attributes editor, file diff, split/combine, advanced search, duplicate finder, and sync-by-content.
+- **UX / Keys**:
+  - `F5`/`F6` Transfer dialog with editable target folder, wildcard mask, optional SHA-256 verification after copy, and `F2` background queue with pause/resume.
+  - `Ctrl+M` Multi-rename upgrade with regex, counter start/step/digits, case transforms, preview, and undo last rename.
+  - `Ctrl+B` Branch view (flat recursive listing of all subfolder files).
+  - Change attributes & modified timestamp dialog (`folio_drive_set_attributes`).
+  - Compare file contents dialog (line-by-line text diff + binary byte offset differ).
+  - Split file & Combine files (`folio_drive_split_file`, `folio_drive_combine_files`).
+  - `Alt+F7` Advanced search (regex, size range, date range, attributes, inside archives, saved templates, feed results to panel).
+  - Duplicate finder (size + SHA-256 grouping with delete-selected).
+  - Synchronize dialog "Compare by content (SHA-256)" option.
+- **Files**: `src/drive/{diff.ts,FileDiffDialog.tsx,AttributesDialog.tsx,SplitCombineDialog.tsx,AdvancedSearchDialog.tsx,DuplicateFinderDialog.tsx,TransferDialog.tsx,BatchRenameDialog.tsx,DriveView.tsx}`, `src/platform/{types,desktop,browser}.ts`, `src-tauri/src/{drive,lib}.rs`, `src/i18n/locales/{en,uk}.json`, `tests/drive_{model,view}.test.*`.
+- **Acceptance**: Typecheck, lint, vitest, Vite build, and Rust `cargo check` (Linux + Windows GNU) + `cargo test` all pass.

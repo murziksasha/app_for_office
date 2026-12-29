@@ -683,7 +683,11 @@ pub fn run() {
             drive::folio_drive_checksum,
             drive::folio_drive_batch_rename,
             drive::folio_drive_content_search,
-            drive::folio_drive_run_command
+            drive::folio_drive_run_command,
+            drive::folio_drive_branch_list,
+            drive::folio_drive_set_attributes,
+            drive::folio_drive_split_file,
+            drive::folio_drive_combine_files
         ])
         .run(context)
         .expect("error while running folio tauri application");

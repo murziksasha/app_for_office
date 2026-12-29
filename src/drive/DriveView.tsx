@@ -7,6 +7,12 @@ import { FileTypeIcon } from './FileTypeIcon';
 import { QuickViewPanel } from './QuickViewPanel';
 import { TreePanel } from './TreePanel';
 import { PropertiesDialog } from './PropertiesDialog';
+import { TransferDialog, type TransferOptions } from './TransferDialog';
+import { FileDiffDialog } from './FileDiffDialog';
+import { AttributesDialog } from './AttributesDialog';
+import { SplitCombineDialog } from './SplitCombineDialog';
+import { AdvancedSearchDialog } from './AdvancedSearchDialog';
+import { DuplicateFinderDialog } from './DuplicateFinderDialog';
 import { loadDriveState, saveDriveState } from './persistence';
 import {
   applySelection,
@@ -38,6 +44,7 @@ import {
   pushHistory,
   rootPath,
   formatVolumeOption,
+  wildcardMatch,
   invertSelection,
   selectAllEntries,
   selectByMask,
@@ -68,6 +75,7 @@ interface Pane {
   filter: string;
   locked: boolean;
   viewMode: ViewMode;
+  branchMode?: boolean;
 }
 
 interface PaneTabs {
@@ -133,6 +141,11 @@ type Dialog =
   | { kind: 'properties'; side: Side; entry: DriveEntry; fullPath: string }
   | { kind: 'cmdConfirm'; cwd: string; command: string }
   | { kind: 'cmdOutput'; cwd: string; command: string; output: DriveCommandOutput }
+  | { kind: 'transfer'; transferKind: 'copy' | 'move'; side: Side; names: string[]; defaultTarget: string }
+  | { kind: 'fileDiff'; leftName: string; rightName: string; leftBytes: Uint8Array; rightBytes: Uint8Array; defaultBinary: boolean }
+  | { kind: 'attributes'; side: Side; paths: string[]; initialReadOnly: boolean; initialModifiedMs: number | null }
+  | { kind: 'splitCombine'; mode: 'split' | 'combine'; side: Side; sourcePaths: string[]; sourceNames: string[]; defaultDest: string }
+  | { kind: 'duplicates'; rootPath: string }
   | null;
 
 export interface DriveViewProps {
@@ -276,6 +289,24 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
   const [quickView, setQuickView] = useState(() => persistedInit.current?.quickView ?? false);
   const [historyMenu, setHistoryMenu] = useState<Side | null>(null);
   const [cmdInput, setCmdInput] = useState('');
+  const [queueItems, setQueueItems] = useState<Array<{
+    id: string;
+    kind: 'copy' | 'move';
+    side: Side;
+    names: string[];
+    targetDir: string;
+    mask: string;
+    verify: boolean;
+    status: 'queued' | 'running' | 'done' | 'error';
+    startedAt?: number;
+    speedBps?: number;
+    etaSec?: number;
+    error?: string;
+  }>>([]);
+  const [queuePaused, setQueuePaused] = useState(false);
+  const queueRunningRef = useRef(false);
+  const [lastRenameUndo, setLastRenameUndo] = useState<Array<[string, string]> | null>(null);
+  const [syncByContent, setSyncByContent] = useState(false);
   const driveSelectRefs = useRef<{ left: HTMLSelectElement | null; right: HTMLSelectElement | null }>({ left: null, right: null });
   const showHiddenRef = useRef(showHidden);
   useEffect(() => {
@@ -477,16 +508,227 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
     update('right', (current) => ({ ...current, selected: diff.rightMarked }));
   };
 
-  const openSync = (mode: SyncDirection = 'leftToRight') => {
+  const toggleBranchView = async (side: Side) => {
+    const pane = panesRef.current[side];
+    if (!pane.path || pane.zipPath) return;
+    if (pane.branchMode) {
+      update(side, (cur) => ({ ...cur, branchMode: false }));
+      await loadDirectory(side, pane.path, 'keep');
+      return;
+    }
+    if (!controller.driveBranchList) return;
+    try {
+      const flat = await controller.driveBranchList(pane.path);
+      update(side, (cur) => ({ ...cur, entries: flat, branchMode: true, cursor: 0, anchor: 0, selected: [] }));
+    } catch (error) {
+      showError(error);
+    }
+  };
+
+  const openTransferDialog = (kind: 'copy' | 'move', overrideSide?: Side, overrideNames?: string[]) => {
+    const side = overrideSide ?? activeRef.current;
+    const sourcePane = panesRef.current[side];
+    const destPane = panesRef.current[otherSide(side)];
+    const names = overrideNames ?? selectedOrCursor(side);
+    if (!names.length || !sourcePane.path) return;
+    if (destPane.zipPath || sourcePane.zipPath) {
+      void transfer(kind, side, names);
+      return;
+    }
+    setDialog({
+      kind: 'transfer',
+      transferKind: kind,
+      side,
+      names,
+      defaultTarget: destPane.path || sourcePane.path,
+    });
+  };
+
+  const executeTransferWithOptions = async (
+    kind: 'copy' | 'move',
+    side: Side,
+    names: string[],
+    opts: TransferOptions,
+  ) => {
+    const filtered = names.filter((n) => wildcardMatch(opts.mask, n));
+    if (!filtered.length) return;
+    const srcPane = panesRef.current[side];
+    const destSide = otherSide(side);
+    const destPane = panesRef.current[destSide];
+    const useCustomDest = opts.targetDir && !sameDirectory(opts.targetDir, destPane.path);
+    if (useCustomDest) {
+      try {
+        const sources = filtered.map((n) => fullPath(srcPane, n));
+        await withJob(kind, filtered[0], async () => {
+          if (kind === 'copy') await controller.driveCopy(sources, opts.targetDir, 'overwrite');
+          else await controller.driveMove(sources, opts.targetDir, 'overwrite');
+        });
+        await loadDirectory(side, srcPane.path, 'keep');
+      } catch (error) {
+        showError(error);
+        return;
+      }
+    } else {
+      await transfer(kind, side, filtered);
+    }
+    if (kind === 'copy' && opts.verify && opts.targetDir) {
+      try {
+        for (const name of filtered) {
+          const entry = entryAt(srcPane, name);
+          if (entry?.directory) continue;
+          const [a, b] = await Promise.all([
+            controller.driveChecksum(fullPath(srcPane, name)),
+            controller.driveChecksum(joinPath(opts.targetDir, name)),
+          ]);
+          if (a.sha256 !== b.sha256) {
+            setDialog({ kind: 'message', text: t('drive.verifyMismatch', { name }) });
+            return;
+          }
+        }
+      } catch (error) {
+        showError(error);
+      }
+    }
+  };
+
+  useEffect(() => {
+    if (queuePaused || queueRunningRef.current) return;
+    const next = queueItems.find((item) => item.status === 'queued');
+    if (!next) return;
+    queueRunningRef.current = true;
+    const startedAt = Date.now();
+    setQueueItems((prev) => prev.map((it) => (it.id === next.id ? { ...it, status: 'running', startedAt } : it)));
+    void executeTransferWithOptions(next.kind, next.side, next.names, {
+      targetDir: next.targetDir,
+      mask: next.mask,
+      verify: next.verify,
+      queue: false,
+    })
+      .then(() => {
+        setQueueItems((prev) => prev.map((it) => (it.id === next.id ? { ...it, status: 'done' } : it)));
+      })
+      .catch((err) => {
+        setQueueItems((prev) => prev.map((it) => (it.id === next.id ? { ...it, status: 'error', error: errorText(err) } : it)));
+      })
+      .finally(() => {
+        queueRunningRef.current = false;
+      });
+  }, [queueItems, queuePaused]);
+
+  const compareFileContents = async () => {
+    const side = activeRef.current;
+    const other = otherSide(side);
+    const pane = panesRef.current[side];
+    const oPane = panesRef.current[other];
+    const sel = selectedOrCursor(side);
+    let leftPath = '';
+    let rightPath = '';
+    let leftName = '';
+    let rightName = '';
+
+    if (sel.length >= 2 && pane.path && !pane.zipPath) {
+      leftName = sel[0];
+      rightName = sel[1];
+      leftPath = fullPath(pane, leftName);
+      rightPath = fullPath(pane, rightName);
+    } else if (sel.length === 1 && pane.path && oPane.path && !pane.zipPath && !oPane.zipPath) {
+      leftName = sel[0];
+      leftPath = fullPath(pane, leftName);
+      const otherNames = rowNames(oPane, showHiddenRef.current);
+      const otherCursor = otherNames[oPane.cursor];
+      rightName = otherCursor && otherCursor !== '..' ? otherCursor : leftName;
+      rightPath = fullPath(oPane, rightName);
+    } else {
+      return;
+    }
+
+    try {
+      const [leftBytes, rightBytes] = await Promise.all([
+        controller.driveRead(leftPath, DRIVE_PREVIEW_LIMIT),
+        controller.driveRead(rightPath, DRIVE_PREVIEW_LIMIT),
+      ]);
+      const defaultBinary = !isTextName(leftName) || !isTextName(rightName);
+      setDialog({ kind: 'fileDiff', leftName, rightName, leftBytes, rightBytes, defaultBinary });
+    } catch (error) {
+      showError(error);
+    }
+  };
+
+  const openAttributes = (side: Side) => {
+    const pane = panesRef.current[side];
+    if (!pane.path || pane.zipPath) return;
+    const names = selectedOrCursor(side);
+    if (!names.length) return;
+    const first = entryAt(pane, names[0]);
+    setDialog({
+      kind: 'attributes',
+      side,
+      paths: names.map((n) => fullPath(pane, n)),
+      initialReadOnly: Boolean(first?.readOnly),
+      initialModifiedMs: first?.modifiedMs ?? null,
+    });
+  };
+
+  const openSplitCombine = (mode: 'split' | 'combine', side: Side) => {
+    const pane = panesRef.current[side];
+    const destPane = panesRef.current[otherSide(side)];
+    if (!pane.path || pane.zipPath) return;
+    const names = selectedOrCursor(side);
+    if (!names.length) return;
+    const sortedNames = mode === 'combine' ? [...names].sort((a, b) => a.localeCompare(b)) : [names[0]];
+    const defaultDest = mode === 'split'
+      ? (destPane.path || pane.path)
+      : joinPath(destPane.path || pane.path, sortedNames[0].replace(/\.\d{3}$/, '') || 'combined.bin');
+    setDialog({
+      kind: 'splitCombine',
+      mode,
+      side,
+      sourcePaths: sortedNames.map((n) => fullPath(pane, n)),
+      sourceNames: sortedNames,
+      defaultDest,
+    });
+  };
+
+  const openSync = (mode: SyncDirection = 'leftToRight', byContent = syncByContent) => {
     const left = panesRef.current.left;
     const right = panesRef.current.right;
     if (!left.path || !right.path || left.zipPath || right.zipPath) return;
-    const actions = buildSyncPlan(
-      visibleEntries(left, showHiddenRef.current),
-      visibleEntries(right, showHiddenRef.current),
-      mode,
-    );
+    const leftEntries = visibleEntries(left, showHiddenRef.current);
+    const rightEntries = visibleEntries(right, showHiddenRef.current);
+    const actions = buildSyncPlan(leftEntries, rightEntries, mode);
     setDialog({ kind: 'sync', mode, actions });
+    if (byContent) {
+      void (async () => {
+        const rightMap = new Map(rightEntries.filter((e) => !e.directory && !e.link).map((e) => [e.name.toLowerCase(), e]));
+        const extra: SyncAction[] = [];
+        for (const l of leftEntries) {
+          if (l.directory || l.link) continue;
+          const r = rightMap.get(l.name.toLowerCase());
+          if (!r || l.size !== r.size) continue;
+          if (actions.some((a) => a.name.toLowerCase() === l.name.toLowerCase())) continue;
+          try {
+            const [la, ra] = await Promise.all([
+              controller.driveChecksum(joinPath(left.path, l.name)),
+              controller.driveChecksum(joinPath(right.path, r.name)),
+            ]);
+            if (la.sha256 !== ra.sha256) {
+              extra.push({
+                name: l.name,
+                direction: mode === 'rightToLeft' ? 'rightToLeft' : 'leftToRight',
+                reason: 'different',
+                existsAtDest: true,
+                selected: true,
+              });
+            }
+          } catch {
+            // ignore checksum errors
+          }
+        }
+        if (extra.length) {
+          setDialog((cur) => (cur?.kind === 'sync' ? { ...cur, actions: [...cur.actions, ...extra] } : cur));
+        }
+      })();
+    }
   };
 
   const applySync = async (actions: SyncAction[]) => {
@@ -1355,6 +1597,16 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
       setQuickView((prev) => !prev);
       return;
     }
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'm') {
+      event.preventDefault();
+      openBatchRename();
+      return;
+    }
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'b') {
+      event.preventDefault();
+      void toggleBranchView(side);
+      return;
+    }
     if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'u') {
       event.preventDefault();
       swapPanes();
@@ -1511,7 +1763,7 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
         break;
       case 'F5':
         event.preventDefault();
-        void transfer('copy');
+        openTransferDialog('copy');
         break;
       case 'F6':
         event.preventDefault();
@@ -1519,7 +1771,7 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
           const current = selectedOrCursor(side)[0];
           if (current && pane.path && !pane.zipPath) setDialog({ kind: 'name', mode: 'rename', value: current });
         } else {
-          void transfer('move');
+          openTransferDialog('move');
         }
         break;
       case 'F7':
@@ -1553,30 +1805,6 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
     window.addEventListener('keydown', listener);
     return () => window.removeEventListener('keydown', listener);
   });
-
-  const runSearch = async (pattern: string, contentMode = false) => {
-    const pane = panesRef.current[activeRef.current];
-    if (!pane.path || pane.zipPath) return;
-    try {
-      await withJob('search', pattern, async () => {
-        if (contentMode) {
-          const hits = await controller.driveContentSearch(pane.path, pattern);
-          setDialog({ kind: 'search', pattern, contentMode: true, matches: hits, truncated: hits.length >= 100 });
-        } else {
-          const result = await controller.driveSearch(pane.path, pattern);
-          setDialog({
-            kind: 'search',
-            pattern,
-            contentMode: false,
-            matches: result.matches.map((path) => ({ path })),
-            truncated: result.truncated,
-          });
-        }
-      });
-    } catch (error) {
-      showError(error);
-    }
-  };
 
   const openBatchRename = () => {
     const pane = panesRef.current[activeRef.current];
@@ -1715,6 +1943,31 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
         </button>
         <button
           type="button"
+          data-testid="drive-branch-toggle"
+          title="Ctrl+B"
+          onClick={() => void toggleBranchView(activeSide)}
+          style={{ ...quietButton, background: panes[activeSide].branchMode ? 'var(--folio-accent)' : quietButton.background, color: panes[activeSide].branchMode ? 'var(--folio-accent-contrast, white)' : quietButton.color }}
+        >
+          {t('drive.branchView')}
+        </button>
+        <button
+          type="button"
+          data-testid="drive-diff-btn"
+          onClick={() => void compareFileContents()}
+          style={quietButton}
+        >
+          {t('drive.compareContents')}
+        </button>
+        <button
+          type="button"
+          data-testid="drive-dups-btn"
+          onClick={() => panes[activeSide].path && setDialog({ kind: 'duplicates', rootPath: panes[activeSide].path })}
+          style={quietButton}
+        >
+          {t('drive.duplicateFinder')}
+        </button>
+        <button
+          type="button"
           data-testid="drive-quickview-toggle"
           title="Ctrl+Q"
           onClick={() => setQuickView((prev) => !prev)}
@@ -1837,6 +2090,25 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
         })}
       </div>
       </div>
+      {queueItems.length > 0 && (
+        <div
+          data-testid="drive-queue-bar"
+          style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '4px 10px', borderTop: '1px solid var(--folio-border-light)', background: 'var(--folio-panel, var(--folio-bg))', fontSize: 11, flexWrap: 'wrap' }}
+        >
+          <strong>{t('drive.queueTitle')} ({queueItems.filter((q) => q.status === 'queued' || q.status === 'running').length})</strong>
+          {queueItems.slice(-3).map((q) => (
+            <span key={q.id} style={{ padding: '1px 6px', borderRadius: 3, border: '1px solid var(--folio-border)' }}>
+              {q.kind === 'copy' ? t('drive.copy') : t('drive.move')} {q.names.length} → {baseName(q.targetDir) || q.targetDir} [{q.status}]
+            </span>
+          ))}
+          <button type="button" data-testid="drive-queue-pause" onClick={() => setQueuePaused((p) => !p)} style={quietButton}>
+            {queuePaused ? t('drive.resume') : t('drive.pause')}
+          </button>
+          <button type="button" onClick={() => setQueueItems((prev) => prev.filter((q) => q.status === 'queued' || q.status === 'running'))} style={quietButton}>
+            {t('drive.clearDone')}
+          </button>
+        </div>
+      )}
       {controller.isDesktop && (
         <form
           data-testid="drive-cmdline-form"
@@ -1869,8 +2141,8 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
       <footer style={{ display: 'flex', gap: 6, padding: 8, flexWrap: 'wrap', borderTop: '1px solid var(--folio-border)', background: 'var(--folio-ribbon-bg)' }}>
         <KeyButton testId="drive-key-f3" label="F3" title={t('drive.view')} onClick={() => void preview(activeSide)} />
         <KeyButton testId="drive-key-f4" label="F4" title={t('drive.edit')} onClick={() => void activate(activeSide, rowNames(panes[activeSide], showHidden)[panes[activeSide].cursor] || '')} />
-        <KeyButton testId="drive-key-f5" label="F5" title={t('drive.copy')} onClick={() => void transfer('copy')} />
-        <KeyButton testId="drive-key-f6" label="F6" title={t('drive.move')} onClick={() => void transfer('move')} />
+        <KeyButton testId="drive-key-f5" label="F5" title={t('drive.copy')} onClick={() => openTransferDialog('copy')} />
+        <KeyButton testId="drive-key-f6" label="F6" title={t('drive.move')} onClick={() => openTransferDialog('move')} />
         <KeyButton testId="drive-key-f7" label="F7" title={t('drive.newFolder')} onClick={() => setDialog({ kind: 'name', mode: 'mkdir', value: '' })} />
         <KeyButton testId="drive-key-f8" label="F8" title={t('drive.delete')} onClick={() => setDialog({ kind: 'delete', permanent: !controller.isDesktop })} />
         <KeyButton testId="drive-key-exit" label="Alt+F4" title={t('drive.exit')} onClick={onClose} />
@@ -1933,45 +2205,32 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
         <OverwriteDialog name={dialog.name} onChoose={finishOverwrite} />
       )}
       {dialog?.kind === 'search' && (
-        <Modal title={t('drive.search')} testId="drive-search">
-          <form
-            onSubmit={(event) => {
-              event.preventDefault();
-              void runSearch(dialog.pattern, dialog.contentMode);
-            }}
-            style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 8 }}
-          >
-            <div style={{ display: 'flex', gap: 8 }}>
-              <input data-testid="drive-search-input" value={dialog.pattern} onChange={(event) => setDialog({ ...dialog, pattern: event.target.value })} style={{ ...fieldStyle, flex: 1 }} />
-              <button type="submit" style={primaryButton}>{t('drive.searchGo')}</button>
-            </div>
-            <label style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 12 }}>
-              <input
-                type="checkbox"
-                checked={dialog.contentMode}
-                onChange={(event) => setDialog({ ...dialog, contentMode: event.target.checked })}
-              />
-              {t('drive.searchInsideFiles')}
-            </label>
-          </form>
-          {dialog.truncated && <p style={copyStyle}>{t('drive.searchTruncated')}</p>}
-          {!dialog.matches.length && <p style={copyStyle}>{t('drive.searchEmpty')}</p>}
-          <div style={{ maxHeight: 220, overflow: 'auto' }}>
-            {dialog.matches.map((match) => (
-              <button key={match.path} type="button" onClick={() => jumpToMatch(match.path)} style={{ ...quietButton, display: 'block', width: '100%', textAlign: 'left', marginBottom: 4 }}>
-                <div>{match.path}</div>
-                {match.snippet && <div style={{ fontSize: 11, color: 'var(--folio-ink-muted)' }}>{match.snippet}</div>}
-              </button>
-            ))}
-          </div>
-          <DialogButtons confirm={t('drive.close')} onCancel={() => setDialog(null)} onConfirm={() => setDialog(null)} />
-        </Modal>
+        <AdvancedSearchDialog
+          controller={controller}
+          rootPath={panes[activeSide].path}
+          onJump={(p) => jumpToMatch(p)}
+          onFeedToPanel={(entries) => {
+            update(activeSide, (cur) => ({ ...cur, entries, branchMode: true, cursor: 0, anchor: 0, selected: [] }));
+          }}
+          onClose={() => setDialog(null)}
+        />
       )}
       {dialog?.kind === 'batchRename' && (
         <BatchRenameDialog
           names={dialog.names}
           existingNames={dialog.existingNames}
           onClose={() => setDialog(null)}
+          canUndo={Boolean(lastRenameUndo?.length)}
+          onUndo={() => {
+            if (!lastRenameUndo?.length) return;
+            const pairs = lastRenameUndo;
+            setLastRenameUndo(null);
+            setDialog(null);
+            void controller.driveBatchRename(pairs).then(() => {
+              const p = panesRef.current[activeRef.current];
+              if (p.path) void loadDirectory(activeRef.current, p.path, 'keep');
+            }).catch(showError);
+          }}
           onApply={(items) => {
             setDialog(null);
             void applyBatchRename(items);
@@ -2069,6 +2328,21 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
       )}
       {dialog?.kind === 'sync' && (
         <Modal title={t('drive.syncTitle')} testId="drive-sync">
+          <div style={{ display: 'flex', gap: 6, marginBottom: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            <label style={{ fontSize: 12, display: 'flex', alignItems: 'center', gap: 4, marginLeft: 'auto' }}>
+              <input
+                type="checkbox"
+                data-testid="drive-sync-by-content"
+                checked={syncByContent}
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  setSyncByContent(checked);
+                  openSync(dialog.mode, checked);
+                }}
+              />
+              {t('drive.syncByContent')}
+            </label>
+          </div>
           <div style={{ display: 'flex', gap: 6, marginBottom: 10 }}>
             {(['leftToRight', 'rightToLeft', 'twoWay'] as SyncDirection[]).map((mode) => (
               <button
@@ -2273,6 +2547,100 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
           />
         </Modal>
       )}
+      {dialog?.kind === 'transfer' && (
+        <TransferDialog
+          kind={dialog.transferKind}
+          count={dialog.names.length}
+          defaultTarget={dialog.defaultTarget}
+          onClose={() => setDialog(null)}
+          onConfirm={(opts) => {
+            const { transferKind, side, names } = dialog;
+            setDialog(null);
+            if (opts.queue) {
+              setQueueItems((prev) => [
+                ...prev,
+                {
+                  id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                  kind: transferKind,
+                  side,
+                  names,
+                  targetDir: opts.targetDir,
+                  mask: opts.mask,
+                  verify: opts.verify,
+                  status: 'queued',
+                },
+              ]);
+            } else {
+              void executeTransferWithOptions(transferKind, side, names, opts);
+            }
+          }}
+        />
+      )}
+      {dialog?.kind === 'fileDiff' && (
+        <FileDiffDialog
+          leftName={dialog.leftName}
+          rightName={dialog.rightName}
+          leftBytes={dialog.leftBytes}
+          rightBytes={dialog.rightBytes}
+          defaultBinary={dialog.defaultBinary}
+          onClose={() => setDialog(null)}
+        />
+      )}
+      {dialog?.kind === 'attributes' && (
+        <AttributesDialog
+          count={dialog.paths.length}
+          initialReadOnly={dialog.initialReadOnly}
+          initialModifiedMs={dialog.initialModifiedMs}
+          onClose={() => setDialog(null)}
+          onApply={(ro, ms) => {
+            const { paths, side } = dialog;
+            setDialog(null);
+            if (!controller.driveSetAttributes) return;
+            void controller.driveSetAttributes(paths, ro, ms).then(() => {
+              const p = panesRef.current[side];
+              if (p.path) void loadDirectory(side, p.path, 'keep');
+            }).catch(showError);
+          }}
+        />
+      )}
+      {dialog?.kind === 'splitCombine' && (
+        <SplitCombineDialog
+          mode={dialog.mode}
+          sourceNames={dialog.sourceNames}
+          defaultDest={dialog.defaultDest}
+          onClose={() => setDialog(null)}
+          onSplit={(destDir, chunkBytes) => {
+            const { sourcePaths, side } = dialog;
+            setDialog(null);
+            if (!controller.driveSplitFile) return;
+            void controller.driveSplitFile(sourcePaths[0], destDir, chunkBytes).then(() => {
+              const p = panesRef.current[otherSide(side)];
+              if (p.path) void loadDirectory(otherSide(side), p.path, 'keep');
+            }).catch(showError);
+          }}
+          onCombine={(destPath) => {
+            const { sourcePaths, side } = dialog;
+            setDialog(null);
+            if (!controller.driveCombineFiles) return;
+            void controller.driveCombineFiles(sourcePaths, destPath).then(() => {
+              const p = panesRef.current[otherSide(side)];
+              if (p.path) void loadDirectory(otherSide(side), p.path, 'keep');
+            }).catch(showError);
+          }}
+        />
+      )}
+      {dialog?.kind === 'duplicates' && (
+        <DuplicateFinderDialog
+          controller={controller}
+          rootPath={dialog.rootPath}
+          onDeletePaths={async (paths) => {
+            await controller.driveDelete(paths, !controller.isDesktop);
+            const p = panesRef.current[activeRef.current];
+            if (p.path) await loadDirectory(activeRef.current, p.path, 'keep');
+          }}
+          onClose={() => setDialog(null)}
+        />
+      )}
       {dialog?.kind === 'properties' && (
         <PropertiesDialog
           entry={dialog.entry}
@@ -2355,6 +2723,10 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
               run: () => setDialog({ kind: 'delete', permanent: !controller.isDesktop }),
             },
             { id: 'pack', label: t('drive.saveArchive'), run: () => openPack() },
+            { id: 'diff', label: t('drive.compareContents'), run: () => void compareFileContents() },
+            { id: 'attributes', label: t('drive.changeAttributesTitle'), run: () => openAttributes(contextMenu.side) },
+            { id: 'split', label: t('drive.splitFile'), run: () => openSplitCombine('split', contextMenu.side) },
+            { id: 'combine', label: t('drive.combineFiles'), run: () => openSplitCombine('combine', contextMenu.side) },
             { id: 'properties', label: `Alt+Enter · ${t('drive.propertiesTitle')}`, run: () => openProperties(contextMenu.side, contextMenu.name) },
             { id: 'checksum', label: t('drive.propertiesChecksum'), run: () => void showChecksum() },
           ].map((item) => (
