@@ -1,3 +1,21 @@
+import {
+  DEFAULT_DRIVE_SETTINGS,
+  SETTINGS_STORAGE_KEY,
+  SettingsImportError,
+  exportSettingsJson,
+  findHotkeyAction,
+  hotkeyFromEvent,
+  importSettingsJson,
+  loadDriveSettings,
+  matchesHotkey,
+  normalizeHotkey,
+  sanitizeDriveSettings,
+  saveDriveSettings,
+  validateHotkeys,
+} from '../src/drive/settings';
+import { decodeText, detectEncoding, encodeText } from '../src/drive/encoding';
+import { computeBinaryDiff, computeTextDiff } from '../src/drive/diff';
+import { buildBatchRenamePlan } from '../src/drive/BatchRenameDialog';
 import { describe, expect, it } from 'vitest';
 import {
   applySelection,
@@ -13,6 +31,9 @@ import {
   sortEntries,
   wildcardMatch,
   zipChildEntries,
+  rootPath,
+  fileIconKind,
+  formatVolumeOption,
   type DriveEntry,
 } from '../src/drive/model';
 
@@ -88,5 +109,195 @@ describe('drive model', () => {
     expect(canOpenInFolio('report.docm')).toBe(true);
     expect(canOpenInFolio('book.xlsm')).toBe(true);
     expect(canOpenInFolio('deck.pptm')).toBe(true);
+  });
+});
+
+
+import {
+  buildSyncPlan,
+  compareFolders,
+  formatHexDump,
+  invertSelection,
+  isHiddenEntry,
+  matchesQuickFilter,
+  selectAllEntries,
+  selectByMask,
+} from '../src/drive/model';
+
+describe('Total Commander-lite model helpers', () => {
+  it('selects, deselects, inverts, and selects all by wildcard mask', () => {
+    const names = ['..', 'a.txt', 'b.md', 'c.txt'];
+    const added = selectByMask(names, [], '*.txt', 'add');
+    expect(added).toEqual(['a.txt', 'c.txt']);
+    expect(invertSelection(names, added)).toEqual(['b.md']);
+    expect(selectByMask(names, added, 'a.*', 'remove')).toEqual(['c.txt']);
+    expect(selectAllEntries(names)).toEqual(['a.txt', 'b.md', 'c.txt']);
+  });
+
+  it('detects hidden entries and matches quick filter (substring and wildcard)', () => {
+    expect(isHiddenEntry({ name: '.git', directory: true, size: null, modifiedMs: null, readOnly: false })).toBe(true);
+    expect(isHiddenEntry({ name: 'sys.dat', directory: false, size: 1, modifiedMs: null, readOnly: false, hidden: true })).toBe(true);
+    expect(isHiddenEntry({ name: 'doc.txt', directory: false, size: 1, modifiedMs: null, readOnly: false })).toBe(false);
+    expect(matchesQuickFilter('Report_2026.xlsx', 'rep')).toBe(true);
+    expect(matchesQuickFilter('Report_2026.xlsx', '*.xlsx')).toBe(true);
+    expect(matchesQuickFilter('Report_2026.xlsx', '*.pdf')).toBe(false);
+  });
+
+  it('formats hex dump with offsets, hex bytes, and ASCII', () => {
+    const dump = formatHexDump(new Uint8Array([0x48, 0x69, 0x00, 0x21]));
+    expect(dump).toContain('00000000');
+    expect(dump).toContain('48 69 00 21');
+    expect(dump).toContain('|Hi.!|');
+  });
+
+  it('compares folders and builds one-way / two-way sync plans', () => {
+    const left = [
+      { name: 'same.txt', directory: false, size: 10, modifiedMs: 10000, readOnly: false },
+      { name: 'left.txt', directory: false, size: 5, modifiedMs: 10000, readOnly: false },
+      { name: 'updated.txt', directory: false, size: 12, modifiedMs: 25000, readOnly: false },
+    ];
+    const right = [
+      { name: 'same.txt', directory: false, size: 10, modifiedMs: 10000, readOnly: false },
+      { name: 'right.txt', directory: false, size: 8, modifiedMs: 10000, readOnly: false },
+      { name: 'updated.txt', directory: false, size: 10, modifiedMs: 10000, readOnly: false },
+    ];
+    const diff = compareFolders(left, right);
+    expect(diff.leftMarked).toEqual(['left.txt', 'updated.txt']);
+    expect(diff.rightMarked).toEqual(['right.txt']);
+
+    const l2r = buildSyncPlan(left, right, 'leftToRight');
+    expect(l2r.map((a) => [a.name, a.direction, a.reason, a.existsAtDest])).toEqual([
+      ['left.txt', 'leftToRight', 'missing', false],
+      ['updated.txt', 'leftToRight', 'newer', true],
+    ]);
+
+    const twoWay = buildSyncPlan(left, right, 'twoWay');
+    expect(twoWay.map((a) => [a.name, a.direction, a.reason])).toEqual([
+      ['left.txt', 'leftToRight', 'missing'],
+      ['updated.txt', 'leftToRight', 'newer'],
+      ['right.txt', 'rightToLeft', 'missing'],
+    ]);
+  });
+
+  it('computes root paths across Windows, UNC, POSIX, and browser drives', () => {
+    expect(rootPath('C:\\Users\\murzi\\Desktop')).toBe('C:\\');
+    expect(rootPath('D:/work/docs')).toBe('D:\\');
+    expect(rootPath('\\\\server\\share\\folder')).toBe('\\\\server\\share');
+    expect(rootPath('/home/box/project')).toBe('/');
+    expect(rootPath('MyDrive/sub/dir')).toBe('MyDrive');
+    expect(rootPath('')).toBe('');
+  });
+
+  it('classifies file icon kinds and formats volume dropdown options', () => {
+    expect(fileIconKind('..', true)).toBe('parent');
+    expect(fileIconKind('docs', true)).toBe('folder');
+    expect(fileIconKind('report.docx', false)).toBe('document');
+    expect(fileIconKind('budget.xlsx', false)).toBe('spreadsheet');
+    expect(fileIconKind('deck.pptx', false)).toBe('presentation');
+    expect(fileIconKind('manual.pdf', false)).toBe('pdf');
+    expect(fileIconKind('photo.png', false)).toBe('image');
+    expect(fileIconKind('backup.7z', false)).toBe('archive');
+    expect(fileIconKind('index.ts', false)).toBe('code');
+    expect(fileIconKind('unknown.xyz', false)).toBe('file');
+    expect(formatVolumeOption('C:\\', 'Windows', 1024, '1 KB free')).toBe('C:\\ (Windows) — 1 KB free');
+  });
+
+  it('computes line-by-line text diffs and binary byte diffs', () => {
+    const tdiff = computeTextDiff('a\nb\nc', 'a\nB\nc\nd');
+    expect(tdiff.filter((l) => l.kind === 'removed').map((l) => l.text)).toEqual(['b']);
+    expect(tdiff.filter((l) => l.kind === 'added').map((l) => l.text)).toEqual(['B', 'd']);
+
+    const bdiff = computeBinaryDiff(new Uint8Array([1, 2, 3]), new Uint8Array([1, 9, 3, 4]));
+    expect(bdiff.identical).toBe(false);
+    expect(bdiff.firstDiffOffset).toBe(1);
+    expect(bdiff.diffByteCount).toBe(2);
+  });
+
+  it('builds batch rename plans with regex, step, zero-padded digits, and case transforms', () => {
+    const plan = buildBatchRenamePlan(
+      ['photo_a.jpg', 'photo_b.jpg'],
+      ['photo_a.jpg', 'photo_b.jpg'],
+      { find: 'photo_', replace: 'img_', useRegex: false, prefix: '{n}_', suffix: '', startNumber: 2, step: 2, digits: 3, caseMode: 'upper' },
+    );
+    expect(plan.map((p) => p.to)).toEqual(['002_IMG_A.JPG', '004_IMG_B.JPG']);
+    expect(plan.every((p) => !p.conflict)).toBe(true);
+  });
+
+  it('encodes and decodes UTF-8, UTF-16LE, UTF-16BE, CP1251, CP866, and KOI8-U', () => {
+    const sample = 'Hello Привет 123';
+    for (const enc of ['utf-8', 'utf-16le', 'utf-16be', 'windows-1251', 'ibm866', 'koi8-u'] as const) {
+      const encoded = encodeText(sample, enc);
+      expect(decodeText(encoded, enc)).toBe(sample);
+    }
+    for (const enc of ['utf-8', 'utf-16le', 'utf-16be', 'windows-1251', 'koi8-u'] as const) {
+      expect(decodeText(encodeText('Привіт', enc), enc)).toBe('Привіт');
+    }
+    expect(detectEncoding(new Uint8Array([0xff, 0xfe, 0x41, 0x00]))).toBe('utf-16le');
+    expect(detectEncoding(new Uint8Array([0xfe, 0xff, 0x00, 0x41]))).toBe('utf-16be');
+    expect(detectEncoding(new Uint8Array([0x41, 0x42]))).toBe('utf-8');
+  });
+
+  it('exports, imports, and sanitizes File drive settings JSON and matches hotkeys', () => {
+    const custom = { ...DEFAULT_DRIVE_SETTINGS, theme: 'classic-blue' as const, fontSize: 15 };
+    const json = exportSettingsJson(custom);
+    const parsed = importSettingsJson(json);
+    expect(parsed.theme).toBe('classic-blue');
+    expect(parsed.fontSize).toBe(15);
+
+    const sanitized = importSettingsJson(JSON.stringify({ theme: 'bogus', fontSize: 999 }));
+    expect(sanitized.theme).toBe('default');
+    expect(sanitized.fontSize).toBe(12);
+
+    const ev = new KeyboardEvent('keydown', { key: 'u', ctrlKey: true });
+    expect(matchesHotkey(ev, 'Ctrl+U')).toBe(true);
+    expect(matchesHotkey(ev, 'Alt+U')).toBe(false);
+  });
+
+  it('normalizes hotkey combos and reports invalid, duplicate, and reserved bindings', () => {
+    expect(normalizeHotkey('shift+ctrl+f')).toBe('Ctrl+Shift+F');
+    expect(normalizeHotkey('control+k')).toBe('Ctrl+K');
+    expect(normalizeHotkey('alt+pgdn')).toBe('Alt+PageDown');
+    expect(normalizeHotkey('Ctrl+')).toBeNull();
+    expect(normalizeHotkey('Hyper+K')).toBeNull();
+    expect(hotkeyFromEvent(new KeyboardEvent('keydown', { key: 'Control', ctrlKey: true }))).toBeNull();
+    expect(hotkeyFromEvent(new KeyboardEvent('keydown', { key: 'F9', shiftKey: true }))).toBe('Shift+F9');
+
+    expect(validateHotkeys(DEFAULT_DRIVE_SETTINGS.hotkeys)).toEqual([]);
+    const dup = { ...DEFAULT_DRIVE_SETTINGS.hotkeys, view: 'F5' };
+    expect(validateHotkeys(dup).some((i) => i.kind === 'duplicate')).toBe(true);
+    const reserved = { ...DEFAULT_DRIVE_SETTINGS.hotkeys, copy: 'Enter' };
+    expect(validateHotkeys(reserved)).toContainEqual({ kind: 'reserved', action: 'copy', combo: 'Enter' });
+    expect(findHotkeyAction(new KeyboardEvent('keydown', { key: 'F9' }), { ...DEFAULT_DRIVE_SETTINGS.hotkeys, view: 'F9' })).toBe('view');
+  });
+
+  it('rejects malformed settings imports and repairs conflicting or invalid stored values', () => {
+    expect(() => importSettingsJson('{nope')).toThrow(SettingsImportError);
+    expect(() => importSettingsJson('[1,2]')).toThrow(SettingsImportError);
+    expect(() => importSettingsJson('{"hello":1}')).toThrow(SettingsImportError);
+    expect(() => importSettingsJson('{"format":"other","theme":"default"}')).toThrow(SettingsImportError);
+
+    const repaired = sanitizeDriveSettings({
+      accentColor: 'red',
+      columns: [{ id: 'date', visible: false, width: 2 }, { id: 'name', visible: false }],
+      buttonBar: ['search', 'search', 'bogus', 'f3'],
+      hotkeys: { view: 'F5', copy: 'not a key!!' },
+    });
+    expect(repaired.accentColor).toBe('');
+    expect(repaired.columns.map((c) => c.id)).toEqual(['date', 'name', 'ext', 'size']);
+    expect(repaired.columns.find((c) => c.id === 'name')?.visible).toBe(true);
+    expect(repaired.buttonBar).toEqual(['search', 'f3']);
+    expect(validateHotkeys(repaired.hotkeys)).toEqual([]);
+    expect(repaired.hotkeys.copy).toBe('F5');
+  });
+
+  it('persists File drive settings in localStorage and falls back to defaults on corrupt data', () => {
+    localStorage.removeItem(SETTINGS_STORAGE_KEY);
+    expect(loadDriveSettings()).toEqual(DEFAULT_DRIVE_SETTINGS);
+    saveDriveSettings({ ...DEFAULT_DRIVE_SETTINGS, theme: 'dark-commander', fontSize: 16 });
+    expect(loadDriveSettings().theme).toBe('dark-commander');
+    expect(loadDriveSettings().fontSize).toBe(16);
+    localStorage.setItem(SETTINGS_STORAGE_KEY, '{broken');
+    expect(loadDriveSettings()).toEqual(DEFAULT_DRIVE_SETTINGS);
+    localStorage.removeItem(SETTINGS_STORAGE_KEY);
   });
 });

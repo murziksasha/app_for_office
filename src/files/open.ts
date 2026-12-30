@@ -120,8 +120,9 @@ export async function loadFileToEditor(
 
     case 'spreadsheet': {
       if (detection.format === 'xlsx' || detection.format === 'pmdx') {
-        const { sheets, report } = await importXlsx(buffer, fileName);
+        const { sheets, names, report } = await importXlsx(buffer, fileName);
         editorState.spreadsheetData = sheets;
+        editorState.spreadsheetNames = names;
         editorState.importReport = report;
       } else if (detection.format === 'csv') {
         const text = textDecoder.decode(buffer);

@@ -40,6 +40,7 @@ pub struct DriveEntry {
     pub modified_ms: Option<u64>,
     pub read_only: bool,
     pub link: bool,
+    pub hidden: bool,
 }
 
 #[derive(serde::Serialize)]
@@ -73,6 +74,7 @@ enum Collision {
     Overwrite,
     Skip,
     Rename,
+    Fail,
 }
 
 struct BusyGuard<'a> {
@@ -182,6 +184,22 @@ fn is_reparse_point(path: &Path) -> bool {
     }
 }
 
+fn is_hidden_entry(name: &str, meta: Option<&fs::Metadata>) -> bool {
+    if name.starts_with('.') {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
+        if let Some(item) = meta {
+            return item.file_attributes() & FILE_ATTRIBUTE_HIDDEN != 0;
+        }
+    }
+    let _ = meta;
+    false
+}
+
 fn path_contains_reparse(path: &Path) -> bool {
     let mut current = PathBuf::new();
     for component in path.components() {
@@ -201,7 +219,7 @@ fn path_contains_reparse(path: &Path) -> bool {
 
 /// A lexical path inside an existing grant must not canonicalize outside that grant.
 pub fn confirm_grant(roots: &HashSet<PathBuf>, lexical: &Path, canonical: &Path) -> Result<(), String> {
-    if is_unc(lexical) || is_unc(canonical) || !is_fixed_or_removable(canonical) {
+    if !is_unc(lexical) && !is_unc(canonical) && !is_fixed_or_removable(canonical) {
         return Err(FIXED_ONLY.into());
     }
     if is_under_any(roots, lexical) && !is_under_any(roots, canonical) {
@@ -339,6 +357,7 @@ fn parse_collision(value: &str) -> Result<Collision, String> {
         "overwrite" => Ok(Collision::Overwrite),
         "skip" => Ok(Collision::Skip),
         "rename" => Ok(Collision::Rename),
+        "fail" => Ok(Collision::Fail),
         _ => Err("Unknown copy choice.".into()),
     }
 }
@@ -434,6 +453,7 @@ impl<'a> Transfer<'a> {
             return Ok(Some(direct));
         }
         match self.collision {
+            Collision::Fail => Err(format!("DRIVE_CONFLICT:{name}")),
             Collision::Skip => Ok(None),
             Collision::Rename => Ok(Some(unique_dest(directory, &name))),
             Collision::Overwrite => {
@@ -484,10 +504,30 @@ impl<'a> Transfer<'a> {
         }
         output.sync_all().ok();
         drop(output);
+        let mut backup: Option<PathBuf> = None;
         if dest.exists() {
-            fs::remove_file(dest).map_err(|err| err.to_string())?;
+            let bak_name = format!(".{name}.folio-bak");
+            let bak = dest
+                .parent()
+                .ok_or_else(|| "That destination is not a folder.".to_string())?
+                .join(&bak_name);
+            let _ = fs::remove_file(&bak);
+            fs::rename(dest, &bak).map_err(|err| {
+                let _ = fs::remove_file(&tmp);
+                err.to_string()
+            })?;
+            backup = Some(bak);
         }
-        fs::rename(&tmp, dest).map_err(|err| err.to_string())?;
+        if let Err(err) = fs::rename(&tmp, dest) {
+            let _ = fs::remove_file(&tmp);
+            if let Some(bak) = backup {
+                let _ = fs::rename(&bak, dest);
+            }
+            return Err(err.to_string());
+        }
+        if let Some(bak) = backup {
+            let _ = fs::remove_file(&bak);
+        }
         if let Ok(modified) = fs::metadata(source).and_then(|meta| meta.modified()) {
             if let Ok(file) = File::options().write(true).open(dest) {
                 let _ = file.set_modified(modified);
@@ -818,6 +858,49 @@ fn wide(value: &str) -> Vec<u16> {
         .collect()
 }
 
+pub fn transfer_external_sources(
+    app: &tauri::AppHandle,
+    state: &AppState,
+    sources: Vec<PathBuf>,
+    dest_dir: String,
+    collision: String,
+    moving: bool,
+) -> Result<(), String> {
+    let _guard = begin_job(state)?;
+    let job_id = JOB_IDS.fetch_add(1, Ordering::Relaxed).to_string();
+    let base_roots = roots_of(state);
+    // Destination must still be inside an explicitly granted drive root
+    resolve_granted(&base_roots, Path::new(&dest_dir))?;
+    // Allow only the OS-verified source paths ephemerally for this transfer
+    let mut effective_roots = base_roots;
+    for src in &sources {
+        if let Ok(canon) = src.canonicalize() {
+            effective_roots.insert(canon);
+        } else {
+            effective_roots.insert(src.clone());
+        }
+    }
+    let collision = parse_collision(&collision)?;
+    let result = transfer_trees(
+        &effective_roots,
+        &sources,
+        Path::new(&dest_dir),
+        collision,
+        moving,
+        &state.drive_cancel,
+        &job_id,
+        |progress| {
+            let _ = app.emit("folio://drive-progress", progress.clone());
+        },
+    );
+    emit_done(app, &job_id, result.as_ref().err().cloned());
+    result
+}
+
+pub fn resolve_granted_for_state(state: &AppState, path: &Path) -> Result<PathBuf, String> {
+    resolve_granted(&roots_of(state), path)
+}
+
 #[cfg(windows)]
 fn is_fixed_or_removable(path: &Path) -> bool {
     if is_unc(path) {
@@ -960,6 +1043,7 @@ pub fn folio_drive_list(path: String, state: State<AppState>) -> Result<Vec<Driv
         let child = entry.path();
         let link = is_reparse_point(&child);
         let meta = fs::symlink_metadata(&child).ok();
+        let hidden = is_hidden_entry(&name, meta.as_ref());
         entries.push(DriveEntry {
             name,
             directory: meta.as_ref().map(|item| item.is_dir() && !link).unwrap_or(false),
@@ -967,6 +1051,7 @@ pub fn folio_drive_list(path: String, state: State<AppState>) -> Result<Vec<Driv
             modified_ms: meta.as_ref().and_then(modified_ms),
             read_only: meta.as_ref().map(|item| item.permissions().readonly()).unwrap_or(false),
             link,
+            hidden,
         });
     }
     Ok(entries)
@@ -984,6 +1069,29 @@ pub fn folio_drive_mkdir(path: String, name: String, state: State<AppState>) -> 
     let created = parent.join(&name);
     fs::create_dir(&created).map_err(|err| err.to_string())?;
     resolve_granted(&roots_of(&state), &created)?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn folio_drive_create_file(path: String, name: String, state: State<AppState>) -> Result<(), String> {
+    if !single_name(&name) {
+        return Err("That file name is not usable.".into());
+    }
+    let roots = roots_of(&state);
+    let parent = resolve_granted(&roots, Path::new(&path))?;
+    if !parent.is_dir() {
+        return Err("That path is not a folder.".into());
+    }
+    let created = parent.join(&name);
+    if created.exists() {
+        return Err("That name is already there.".into());
+    }
+    resolve_granted(&roots, &created)?;
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&created)
+        .map_err(|err| err.to_string())?;
     Ok(())
 }
 
@@ -1197,6 +1305,7 @@ fn name_collision(collision: Collision) -> crate::archive::NameCollision {
         Collision::Overwrite => crate::archive::NameCollision::Overwrite,
         Collision::Skip => crate::archive::NameCollision::Skip,
         Collision::Rename => crate::archive::NameCollision::Rename,
+        Collision::Fail => crate::archive::NameCollision::Fail,
     }
 }
 
@@ -1234,6 +1343,7 @@ fn stem_destination(archive: &Path, roots: &HashSet<PathBuf>, collision: Collisi
         return Err("A file is already there.".into());
     }
     match collision {
+        Collision::Fail => Err(format!("DRIVE_CONFLICT:{stem}")),
         Collision::Skip => Ok(None),
         Collision::Overwrite => Ok(Some(direct)),
         Collision::Rename => {
@@ -1460,6 +1570,104 @@ fn pack_is_inside(source: &Path, dest: &Path) -> bool {
         return true;
     }
     meta.is_dir() && (source_canon == parent_canon || is_under(&source_canon, &parent_canon))
+}
+
+#[tauri::command]
+pub fn folio_drive_archive_test(
+    path: String,
+    password: Option<String>,
+    state: State<AppState>,
+) -> Result<crate::archive::ArchiveTestResult, String> {
+    let _guard = begin_job(&state)?;
+    let resolved = resolve_granted(&roots_of(&state), Path::new(&path))?;
+    crate::archive::test_archive(&resolved, password.as_deref(), &state.drive_cancel)
+}
+
+#[tauri::command]
+pub fn folio_drive_archive_info(
+    path: String,
+    password: Option<String>,
+    state: State<AppState>,
+) -> Result<crate::archive::ArchiveInfo, String> {
+    let _guard = begin_job(&state)?;
+    let resolved = resolve_granted(&roots_of(&state), Path::new(&path))?;
+    crate::archive::archive_info(&resolved, password.as_deref())
+}
+
+#[tauri::command]
+pub fn folio_drive_archive_pack_ex(
+    dest: String,
+    sources: Vec<String>,
+    password: Option<String>,
+    level: Option<u32>,
+    comment: Option<String>,
+    encrypt_names: Option<bool>,
+    volume_bytes: Option<u64>,
+    state: State<AppState>,
+) -> Result<(), String> {
+    let _guard = begin_job(&state)?;
+    let roots = roots_of(&state);
+    let dest_path = resolve_granted(&roots, Path::new(&dest))?;
+    let mut source_paths = Vec::with_capacity(sources.len());
+    for raw in &sources {
+        let src = resolve_granted(&roots, Path::new(raw))?;
+        if src.is_dir() && is_under(&src, &dest_path) {
+            return Err("Folio cannot copy a folder into itself.".into());
+        }
+        source_paths.push(src);
+    }
+    let opts = crate::archive::PackOptions {
+        level,
+        comment,
+        encrypt_names: encrypt_names.unwrap_or(false),
+    };
+    crate::archive::pack_with_options(
+        &dest_path,
+        &source_paths,
+        &state.drive_cancel,
+        password.as_deref(),
+        &opts,
+        &|p| fs::symlink_metadata(p).map(|m| m.file_type().is_symlink()).unwrap_or(true),
+    )?;
+    if let Some(chunk) = volume_bytes.filter(|&v| v >= 1024) {
+        let meta = fs::metadata(&dest_path).map_err(|e| e.to_string())?;
+        if meta.len() > chunk {
+            let parent = dest_path.parent().ok_or_else(|| "Invalid destination path.".to_string())?;
+            let base = dest_path
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .ok_or_else(|| "Invalid archive name.".to_string())?;
+            let mut reader = fs::File::open(&dest_path).map_err(|e| e.to_string())?;
+            let mut buf = vec![0u8; 64 * 1024];
+            let mut part: u32 = 1;
+            loop {
+                let mut rem = chunk;
+                let mut out: Option<fs::File> = None;
+                let part_path = parent.join(format!("{base}.{part:03}"));
+                while rem > 0 {
+                    let want = (buf.len() as u64).min(rem) as usize;
+                    let n = std::io::Read::read(&mut reader, &mut buf[..want]).map_err(|e| e.to_string())?;
+                    if n == 0 {
+                        break;
+                    }
+                    if out.is_none() {
+                        out = Some(fs::File::create(&part_path).map_err(|e| e.to_string())?);
+                    }
+                    if let Some(f) = out.as_mut() {
+                        std::io::Write::write_all(f, &buf[..n]).map_err(|e| e.to_string())?;
+                    }
+                    rem -= n as u64;
+                }
+                if out.is_none() {
+                    break;
+                }
+                part += 1;
+            }
+            drop(reader);
+            let _ = fs::remove_file(&dest_path);
+        }
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -1693,6 +1901,316 @@ pub fn folio_drive_checksum(path: String, state: State<AppState>) -> Result<Driv
 pub fn folio_drive_batch_rename(items: Vec<(String, String)>, state: State<AppState>) -> Result<(), String> {
     let _guard = begin_job(&state)?;
     batch_rename_paths(&roots_of(&state), &items)
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DriveCommandOutput {
+    pub exit_code: Option<i32>,
+    pub stdout: String,
+    pub stderr: String,
+    pub truncated: bool,
+}
+
+const MAX_COMMAND_OUTPUT: usize = 64 * 1024;
+
+fn truncate_utf8_bytes(bytes: &[u8]) -> (String, bool) {
+    if bytes.len() <= MAX_COMMAND_OUTPUT {
+        (String::from_utf8_lossy(bytes).into_owned(), false)
+    } else {
+        (String::from_utf8_lossy(&bytes[..MAX_COMMAND_OUTPUT]).into_owned(), true)
+    }
+}
+
+fn walk_branch_entries(
+    base: &Path,
+    dir: &Path,
+    cancel: &AtomicBool,
+    out: &mut Vec<DriveEntry>,
+) -> Result<(), String> {
+    if cancelled(cancel) {
+        return Err("Cancelled.".into());
+    }
+    if out.len() >= 10_000 {
+        return Ok(());
+    }
+    let read_dir = match fs::read_dir(dir) {
+        Ok(rd) => rd,
+        Err(_) => return Ok(()),
+    };
+    for entry in read_dir.flatten() {
+        if cancelled(cancel) || out.len() >= 10_000 {
+            break;
+        }
+        let path = entry.path();
+        let meta = match fs::symlink_metadata(&path) {
+            Ok(m) => m,
+            Err(_) => continue,
+        };
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        if meta.is_dir() {
+            walk_branch_entries(base, &path, cancel, out)?;
+        } else if meta.is_file() {
+            let rel = path
+                .strip_prefix(base)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            let file_name = entry.file_name().to_string_lossy().to_string();
+            let hidden = is_hidden_entry(&file_name, Some(&meta));
+            let modified_ms = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_millis() as u64);
+            out.push(DriveEntry {
+                name: rel,
+                directory: false,
+                size: Some(meta.len()),
+                modified_ms,
+                read_only: meta.permissions().readonly(),
+                link: false,
+                hidden,
+            });
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn folio_drive_branch_list(root: String, state: State<AppState>) -> Result<Vec<DriveEntry>, String> {
+    let _guard = begin_job(&state)?;
+    let resolved = resolve_granted(&roots_of(&state), Path::new(&root))?;
+    if !resolved.is_dir() {
+        return Err("Choose an existing folder.".into());
+    }
+    let mut out = Vec::new();
+    walk_branch_entries(&resolved, &resolved, &state.drive_cancel, &mut out)?;
+    Ok(out)
+}
+
+#[tauri::command]
+pub fn folio_drive_set_attributes(
+    paths: Vec<String>,
+    read_only: Option<bool>,
+    modified_ms: Option<i64>,
+    state: State<AppState>,
+) -> Result<(), String> {
+    let _guard = begin_job(&state)?;
+    let roots = roots_of(&state);
+    for raw in paths {
+        let resolved = resolve_granted(&roots, Path::new(&raw))?;
+        if let Some(ro) = read_only {
+            let mut perms = fs::metadata(&resolved)
+                .map_err(|err| err.to_string())?
+                .permissions();
+            perms.set_readonly(ro);
+            fs::set_permissions(&resolved, perms).map_err(|err| err.to_string())?;
+        }
+        if let Some(ms) = modified_ms {
+            if ms >= 0 && resolved.is_file() {
+                let target_time = std::time::UNIX_EPOCH + std::time::Duration::from_millis(ms as u64);
+                let file = fs::OpenOptions::new()
+                    .write(true)
+                    .open(&resolved)
+                    .map_err(|err| err.to_string())?;
+                file.set_modified(target_time).map_err(|err| err.to_string())?;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn folio_drive_split_file(
+    source: String,
+    dest_dir: String,
+    chunk_bytes: u64,
+    state: State<AppState>,
+) -> Result<Vec<String>, String> {
+    let _guard = begin_job(&state)?;
+    if chunk_bytes < 1024 {
+        return Err("Chunk size must be at least 1024 bytes.".into());
+    }
+    let roots = roots_of(&state);
+    let src = resolve_granted(&roots, Path::new(&source))?;
+    if !src.is_file() {
+        return Err("Choose a file to split.".into());
+    }
+    let dest = resolve_granted(&roots, Path::new(&dest_dir))?;
+    if !dest.is_dir() {
+        return Err("Choose an existing destination folder.".into());
+    }
+    let base_name = src
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .ok_or_else(|| "Invalid file name.".to_string())?;
+    let mut reader = fs::File::open(&src).map_err(|err| err.to_string())?;
+    let mut created = Vec::new();
+    let mut part: u32 = 1;
+    let mut buf = vec![0u8; 64 * 1024];
+
+    loop {
+        if cancelled(&state.drive_cancel) {
+            return Err("Cancelled.".into());
+        }
+        if part > 999 {
+            return Err("Too many parts (maximum 999).".into());
+        }
+        let mut remaining = chunk_bytes;
+        let mut part_file: Option<fs::File> = None;
+        let part_path = dest.join(format!("{base_name}.{part:03}"));
+
+        while remaining > 0 {
+            let want = (buf.len() as u64).min(remaining) as usize;
+            let n = std::io::Read::read(&mut reader, &mut buf[..want]).map_err(|err| err.to_string())?;
+            if n == 0 {
+                break;
+            }
+            if part_file.is_none() {
+                part_file = Some(fs::File::create(&part_path).map_err(|err| err.to_string())?);
+            }
+            if let Some(f) = part_file.as_mut() {
+                std::io::Write::write_all(f, &buf[..n]).map_err(|err| err.to_string())?;
+            }
+            remaining -= n as u64;
+        }
+        if part_file.is_none() {
+            break;
+        }
+        created.push(part_path.to_string_lossy().to_string());
+        part += 1;
+    }
+    Ok(created)
+}
+
+#[tauri::command]
+pub fn folio_drive_combine_files(
+    sources: Vec<String>,
+    dest_path: String,
+    state: State<AppState>,
+) -> Result<(), String> {
+    let _guard = begin_job(&state)?;
+    if sources.is_empty() {
+        return Err("Choose files to combine.".into());
+    }
+    let roots = roots_of(&state);
+    let mut resolved_sources = Vec::with_capacity(sources.len());
+    for raw in &sources {
+        let p = resolve_granted(&roots, Path::new(raw))?;
+        if !p.is_file() {
+            return Err("Every source part must be a file.".into());
+        }
+        resolved_sources.push(p);
+    }
+    let dest = resolve_granted(&roots, Path::new(&dest_path))?;
+    let parent = dest.parent().ok_or_else(|| "Invalid destination path.".to_string())?;
+    let tmp = parent.join(format!(".folio-combine-{}.tmp", JOB_IDS.fetch_add(1, Ordering::Relaxed)));
+    let mut out = fs::File::create(&tmp).map_err(|err| err.to_string())?;
+    let mut buf = vec![0u8; 64 * 1024];
+    for src in resolved_sources {
+        if cancelled(&state.drive_cancel) {
+            let _ = fs::remove_file(&tmp);
+            return Err("Cancelled.".into());
+        }
+        let mut inp = fs::File::open(&src).map_err(|err| err.to_string())?;
+        loop {
+            let n = std::io::Read::read(&mut inp, &mut buf).map_err(|err| err.to_string())?;
+            if n == 0 {
+                break;
+            }
+            std::io::Write::write_all(&mut out, &buf[..n]).map_err(|err| err.to_string())?;
+        }
+    }
+    drop(out);
+    if dest.exists() {
+        let _ = fs::remove_file(&dest);
+    }
+    fs::rename(&tmp, &dest).map_err(|err| {
+        let _ = fs::remove_file(&tmp);
+        err.to_string()
+    })?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn folio_drive_write_file(
+    path: String,
+    bytes: Vec<u8>,
+    state: State<AppState>,
+) -> Result<(), String> {
+    let _guard = begin_job(&state)?;
+    let resolved = resolve_granted(&roots_of(&state), Path::new(&path))?;
+    if resolved.is_dir() {
+        return Err("Choose a file, not a folder.".into());
+    }
+    let parent = resolved
+        .parent()
+        .ok_or_else(|| "Invalid file path.".to_string())?;
+    let tmp = parent.join(format!(
+        ".folio-edit-{}.tmp",
+        JOB_IDS.fetch_add(1, Ordering::Relaxed)
+    ));
+    fs::write(&tmp, &bytes).map_err(|err| err.to_string())?;
+    if resolved.exists() {
+        let backup = parent.join(format!(
+            ".folio-edit-bak-{}.tmp",
+            JOB_IDS.fetch_add(1, Ordering::Relaxed)
+        ));
+        if let Err(err) = fs::rename(&resolved, &backup) {
+            let _ = fs::remove_file(&tmp);
+            return Err(err.to_string());
+        }
+        if let Err(err) = fs::rename(&tmp, &resolved) {
+            let _ = fs::rename(&backup, &resolved);
+            let _ = fs::remove_file(&tmp);
+            return Err(err.to_string());
+        }
+        let _ = fs::remove_file(&backup);
+    } else if let Err(err) = fs::rename(&tmp, &resolved) {
+        let _ = fs::remove_file(&tmp);
+        return Err(err.to_string());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn folio_drive_run_command(
+    cwd: String,
+    command: String,
+    state: State<AppState>,
+) -> Result<DriveCommandOutput, String> {
+    let trimmed = command.trim();
+    if trimmed.is_empty() {
+        return Err("Enter a command to run.".into());
+    }
+    let dir = resolve_granted(&roots_of(&state), Path::new(&cwd))?;
+    if !dir.is_dir() {
+        return Err("Choose an existing folder.".into());
+    }
+    #[cfg(windows)]
+    let output = std::process::Command::new("cmd")
+        .args(["/C", trimmed])
+        .current_dir(&dir)
+        .output()
+        .map_err(|err| format!("Failed to run command: {err}"))?;
+    #[cfg(not(windows))]
+    let output = std::process::Command::new("sh")
+        .args(["-c", trimmed])
+        .current_dir(&dir)
+        .output()
+        .map_err(|err| format!("Failed to run command: {err}"))?;
+
+    let (stdout, out_trunc) = truncate_utf8_bytes(&output.stdout);
+    let (stderr, err_trunc) = truncate_utf8_bytes(&output.stderr);
+    Ok(DriveCommandOutput {
+        exit_code: output.status.code(),
+        stdout,
+        stderr,
+        truncated: out_trunc || err_trunc,
+    })
 }
 
 #[tauri::command]

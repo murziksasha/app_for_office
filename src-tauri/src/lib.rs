@@ -5,6 +5,8 @@ use std::sync::Mutex;
 
 mod archive;
 mod drive;
+mod network;
+mod win_shell;
 use tauri::{Emitter, Manager};
 use tauri_plugin_single_instance::init as single_instance_init;
 
@@ -59,6 +61,10 @@ pub struct AppState {
     pub drive_roots: Mutex<HashSet<PathBuf>>,
     pub drive_busy: AtomicBool,
     pub drive_cancel: AtomicBool,
+    pub remote: network::RemoteState,
+    pub last_dropped_paths: Mutex<HashSet<PathBuf>>,
+    #[cfg(not(windows))]
+    pub clipboard_fallback: Mutex<(Vec<PathBuf>, bool)>,
 }
 
 #[derive(serde::Serialize)]
@@ -551,6 +557,36 @@ fn folio_font_remove(app: tauri::AppHandle, family: String) -> Result<(), String
     )
 }
 
+
+#[tauri::command]
+fn folio_drive_settings_read(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    let path = folio_data_dir(&app)?.join("drive_settings.json");
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let content = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+    Ok(Some(content))
+}
+
+#[tauri::command]
+fn folio_drive_settings_write(app: tauri::AppHandle, json: String) -> Result<(), String> {
+    let parsed: serde_json::Value =
+        serde_json::from_str(&json).map_err(|e| format!("Invalid settings JSON: {e}"))?;
+    if !parsed.is_object() {
+        return Err("Settings JSON must be an object.".into());
+    }
+    let root = folio_data_dir(&app)?;
+    std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+    let target = root.join("drive_settings.json");
+    let tmp = root.join("drive_settings.json.tmp");
+    std::fs::write(&tmp, json.as_bytes()).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &target).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        e.to_string()
+    })?;
+    Ok(())
+}
+
 pub fn run() {
     let app_state = AppState::default();
 
@@ -655,6 +691,22 @@ pub fn run() {
             folio_take_launch_paths,
             folio_choose,
             folio_user_region,
+            win_shell::folio_drive_clipboard_copy,
+            win_shell::folio_drive_clipboard_read,
+            win_shell::folio_drive_clipboard_paste,
+            win_shell::folio_drive_open_external,
+            win_shell::folio_drive_open_with,
+            win_shell::folio_drive_create_shortcut,
+            win_shell::folio_drive_shell_context_menu,
+            win_shell::folio_drive_recycle_list,
+            win_shell::folio_drive_recycle_restore,
+            win_shell::folio_drive_recycle_empty,
+            win_shell::folio_drive_recycle_open,
+            win_shell::folio_drive_set_drop_active,
+            win_shell::folio_drive_copy_dropped,
+            win_shell::folio_drive_start_drag_out,
+            folio_drive_settings_read,
+            folio_drive_settings_write,
             drive::folio_drive_volumes,
             drive::folio_drive_pick_folder,
             drive::folio_drive_prepare,
@@ -662,6 +714,7 @@ pub fn run() {
             drive::folio_drive_allow_file,
             drive::folio_drive_list,
             drive::folio_drive_mkdir,
+            drive::folio_drive_create_file,
             drive::folio_drive_rename,
             drive::folio_drive_copy,
             drive::folio_drive_move,
@@ -679,9 +732,31 @@ pub fn run() {
             drive::folio_drive_archive_read,
             drive::folio_drive_archive_extract,
             drive::folio_drive_archive_pack,
+            drive::folio_drive_archive_pack_ex,
+            drive::folio_drive_archive_test,
+            drive::folio_drive_archive_info,
             drive::folio_drive_checksum,
             drive::folio_drive_batch_rename,
-            drive::folio_drive_content_search
+            drive::folio_drive_content_search,
+            drive::folio_drive_run_command,
+            drive::folio_drive_write_file,
+            drive::folio_drive_branch_list,
+            drive::folio_drive_set_attributes,
+            drive::folio_drive_split_file,
+            drive::folio_drive_combine_files,
+            network::folio_drive_remote_save_secret,
+            network::folio_drive_remote_delete_secret,
+            network::folio_drive_remote_connect,
+            network::folio_drive_remote_disconnect,
+            network::folio_drive_remote_list,
+            network::folio_drive_remote_mkdir,
+            network::folio_drive_remote_delete,
+            network::folio_drive_remote_rename,
+            network::folio_drive_remote_download,
+            network::folio_drive_remote_upload,
+            network::folio_drive_net_list_shares,
+            network::folio_drive_net_map_drive,
+            network::folio_drive_net_unmap_drive
         ])
         .run(context)
         .expect("error while running folio tauri application");

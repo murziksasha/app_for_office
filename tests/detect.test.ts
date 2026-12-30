@@ -58,7 +58,7 @@ describe('File Type Detection', () => {
   it('detects package contents by inspecting zip file', async () => {
     const fixturesDir = path.resolve(import.meta.dirname, '../fixtures');
     const docxBuf = fs.readFileSync(path.join(fixturesDir, 'sample.docx'));
-    const res = await detectFileType('unknown_file', docxBuf.buffer);
+    const res = await detectFileType('unknown_file', docxBuf.buffer.slice(docxBuf.byteOffset, docxBuf.byteOffset + docxBuf.byteLength));
     expect(res.kind).toBe('document');
     expect(res.format).toBe('docx');
   });

@@ -7,6 +7,7 @@ import {
   DriveProgress,
   DriveSearchResult,
   ContentSearchMatch,
+  DriveCommandOutput,
   DriveVolume,
   FormatFilter,
   PathStatus,
@@ -14,6 +15,9 @@ import {
   PlatformFileResult,
   PlatformSaveResult,
   SaveTarget,
+  ArchiveInfo,
+  ArchivePackExOptions,
+  ArchiveTestResult,
   ZipEntryInfo,
 } from './types';
 
@@ -456,6 +460,10 @@ export class BrowserPlatformAdapter implements PlatformAdapter {
     return browserDrive.mkdir(path, name);
   }
 
+  driveCreateFile(path: string, name: string): Promise<void> {
+    return browserDrive.createFile(path, name);
+  }
+
   driveRename(path: string, name: string): Promise<void> {
     return browserDrive.rename(path, name);
   }
@@ -484,6 +492,10 @@ export class BrowserPlatformAdapter implements PlatformAdapter {
 
   driveSize(path: string): Promise<number> {
     return browserDrive.size(path);
+  }
+
+  driveWriteFile(path: string, bytes: Uint8Array): Promise<void> {
+    return browserDrive.writeFile(path, bytes);
   }
 
   driveRead(path: string, maxBytes: number): Promise<Uint8Array> {
@@ -522,7 +534,25 @@ export class BrowserPlatformAdapter implements PlatformAdapter {
     return browserDrive.archiveExtract(path, names, destDir, collision, intoStem);
   }
 
-  driveArchivePack(destPath: string, sources: string[], _password?: string): Promise<void> {
+  driveArchivePackEx(destPath: string, sources: string[], options?: ArchivePackExOptions): Promise<void> {
+    if (options?.password?.trim() || options?.volumeBytes || options?.encryptNames) {
+      return Promise.reject(new Error('This archive format is available in the Folio desktop app.'));
+    }
+    return browserDrive.archivePack(destPath, sources);
+  }
+
+  driveArchiveTest(): Promise<ArchiveTestResult> {
+    return Promise.reject(new Error('This action is available in the desktop app.'));
+  }
+
+  driveArchiveInfo(): Promise<ArchiveInfo> {
+    return Promise.reject(new Error('This action is available in the desktop app.'));
+  }
+
+  driveArchivePack(destPath: string, sources: string[], password?: string): Promise<void> {
+    if (password?.trim()) {
+      return Promise.reject(new Error('Password-protected archives are available in the Folio desktop app.'));
+    }
     return browserDrive.archivePack(destPath, sources);
   }
 
@@ -536,6 +566,41 @@ export class BrowserPlatformAdapter implements PlatformAdapter {
 
   driveContentSearch(root: string, query: string): Promise<ContentSearchMatch[]> {
     return browserDrive.contentSearch(root, query);
+  }
+
+  driveRunCommand(_cwd: string, _command: string): Promise<DriveCommandOutput> {
+    return Promise.reject(new Error('This action is available in the desktop app.'));
+  }
+
+  async driveBranchList(root: string): Promise<DriveEntry[]> {
+    const out: DriveEntry[] = [];
+    const walk = async (dir: string, prefix: string) => {
+      if (out.length >= 5000) return;
+      const entries = await browserDrive.list(dir);
+      for (const e of entries) {
+        if (out.length >= 5000) break;
+        const rel = prefix ? `${prefix}/${e.name}` : e.name;
+        if (e.directory) {
+          await walk(`${dir}/${e.name}`, rel);
+        } else {
+          out.push({ ...e, name: rel });
+        }
+      }
+    };
+    await walk(root, '');
+    return out;
+  }
+
+  driveSetAttributes(): Promise<void> {
+    return Promise.reject(new Error('This action is available in the desktop app.'));
+  }
+
+  driveSplitFile(): Promise<string[]> {
+    return Promise.reject(new Error('This action is available in the desktop app.'));
+  }
+
+  driveCombineFiles(): Promise<void> {
+    return Promise.reject(new Error('This action is available in the desktop app.'));
   }
 
   listenDriveProgress(): Promise<() => void> {

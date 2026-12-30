@@ -42,9 +42,10 @@ export interface DriveEntry {
   modifiedMs: number | null;
   readOnly: boolean;
   link?: boolean;
+  hidden?: boolean;
 }
 
-export type DriveCollision = 'overwrite' | 'skip' | 'rename';
+export type DriveCollision = 'overwrite' | 'skip' | 'rename' | 'fail';
 
 export interface DriveProgress {
   jobId: string;
@@ -66,9 +67,62 @@ export interface DriveChecksum {
   size: number;
 }
 
+export interface DriveCommandOutput {
+  exitCode: number | null;
+  stdout: string;
+  stderr: string;
+  truncated: boolean;
+}
+
 export interface ContentSearchMatch {
   path: string;
   snippet: string;
+}
+
+export interface ArchiveInfo {
+  format: string;
+  fileCount: number;
+  dirCount: number;
+  uncompressedBytes: number;
+  compressedBytes: number;
+  ratioPercent: number;
+  comment: string;
+  encrypted: boolean;
+}
+
+export interface ArchiveTestResult {
+  ok: boolean;
+  entriesChecked: number;
+  error: string | null;
+}
+
+export interface ArchivePackExOptions {
+  password?: string;
+  level?: number;
+  comment?: string;
+  encryptNames?: boolean;
+  volumeBytes?: number;
+}
+
+export interface RemoteProfileConfig {
+  id: string;
+  protocol: 'ftp' | 'ftps' | 'sftp';
+  host: string;
+  port: number;
+  username: string;
+  initialPath: string;
+  passive: boolean;
+}
+
+export interface RemoteConnectResult {
+  sessionId: string;
+  currentPath: string;
+}
+
+export interface NetworkShareInfo {
+  path: string;
+  comment: string;
+  kind: string;
 }
 
 export interface ZipEntryInfo {
@@ -110,6 +164,7 @@ export interface PlatformAdapter {
   driveAllowFile(path: string): Promise<string>;
   driveList(path: string): Promise<DriveEntry[]>;
   driveMkdir(path: string, name: string): Promise<void>;
+  driveCreateFile(path: string, name: string): Promise<void>;
   driveRename(path: string, name: string): Promise<void>;
   driveCopy(sources: string[], destDir: string, collision: DriveCollision, onProgress?: (progress: DriveProgress) => void): Promise<void>;
   driveMove(sources: string[], destDir: string, collision: DriveCollision, onProgress?: (progress: DriveProgress) => void): Promise<void>;
@@ -118,6 +173,7 @@ export interface PlatformAdapter {
   driveSearch(root: string, pattern: string): Promise<DriveSearchResult>;
   driveSize(path: string): Promise<number>;
   driveRead(path: string, maxBytes: number): Promise<Uint8Array>;
+  driveWriteFile?(path: string, bytes: Uint8Array): Promise<void>;
   driveZipList(path: string): Promise<ZipEntryInfo[]>;
   driveZipRead(path: string, name: string, maxBytes: number): Promise<Uint8Array>;
   driveZipExtract(path: string, names: string[], destDir: string, collision: DriveCollision): Promise<void>;
@@ -127,9 +183,61 @@ export interface PlatformAdapter {
   driveArchiveRead(path: string, name: string, maxBytes: number, password?: string): Promise<Uint8Array>;
   driveArchiveExtract(path: string, names: string[], destDir: string, collision: DriveCollision, intoStem: boolean, password?: string): Promise<void>;
   driveArchivePack(destPath: string, sources: string[], password?: string): Promise<void>;
+  driveArchivePackEx?(destPath: string, sources: string[], options?: ArchivePackExOptions): Promise<void>;
+  driveArchiveTest?(path: string, password?: string): Promise<ArchiveTestResult>;
+  driveArchiveInfo?(path: string, password?: string): Promise<ArchiveInfo>;
   driveChecksum(path: string): Promise<DriveChecksum>;
   driveBatchRename(items: Array<[string, string]>): Promise<void>;
   driveContentSearch(root: string, query: string): Promise<ContentSearchMatch[]>;
+  driveRunCommand?(cwd: string, command: string): Promise<DriveCommandOutput>;
+  driveBranchList?(root: string): Promise<DriveEntry[]>;
+  driveSetAttributes?(paths: string[], readOnly: boolean | null, modifiedMs: number | null): Promise<void>;
+  driveSplitFile?(source: string, destDir: string, chunkBytes: number): Promise<string[]>;
+  driveCombineFiles?(sources: string[], destPath: string): Promise<void>;
+  driveRemoteSaveSecret?(profileId: string, password: string): Promise<void>;
+  driveRemoteDeleteSecret?(profileId: string): Promise<void>;
+  driveRemoteConnect?(config: RemoteProfileConfig, password?: string): Promise<RemoteConnectResult>;
+  driveRemoteDisconnect?(sessionId: string): Promise<void>;
+  driveRemoteList?(sessionId: string, path: string): Promise<DriveEntry[]>;
+  driveRemoteMkdir?(sessionId: string, path: string): Promise<void>;
+  driveRemoteDelete?(sessionId: string, path: string, directory: boolean): Promise<void>;
+  driveRemoteRename?(sessionId: string, from: string, to: string): Promise<void>;
+  driveRemoteDownload?(sessionId: string, remotePath: string, localDestPath: string, resume?: boolean): Promise<void>;
+  driveRemoteUpload?(sessionId: string, localSourcePath: string, remoteDestPath: string): Promise<void>;
+  driveNetListShares?(): Promise<NetworkShareInfo[]>;
+  driveNetMapDrive?(letter: string, uncPath: string): Promise<void>;
+  driveNetUnmapDrive?(letter: string): Promise<void>;
+  driveClipboardCopy?(paths: string[], cut: boolean): Promise<void>;
+  driveClipboardRead?(): Promise<ClipboardFilesInfo>;
+  driveClipboardPaste?(destDir: string, collision: DriveCollision): Promise<number>;
+  driveOpenExternal?(path: string): Promise<void>;
+  driveOpenWith?(path: string): Promise<void>;
+  driveCreateShortcut?(target: string, destDir: string, name: string, description?: string): Promise<string>;
+  driveShellContextMenu?(paths: string[]): Promise<void>;
+  driveRecycleList?(): Promise<RecycleBinItem[]>;
+  driveRecycleRestore?(ids: string[]): Promise<number>;
+  driveRecycleEmpty?(): Promise<void>;
+  driveRecycleOpen?(): Promise<void>;
+  driveSetDropActive?(active: boolean): Promise<void>;
+  driveCopyDropped?(paths: string[], destDir: string, collision: DriveCollision): Promise<number>;
+  driveStartDragOut?(paths: string[]): Promise<string>;
+  onDriveExternalDrop?(handler: (paths: string[]) => void): () => void;
+  driveSettingsRead?(): Promise<string | null>;
+  driveSettingsWrite?(json: string): Promise<void>;
   listenDriveProgress(onProgress: (progress: DriveProgress) => void): Promise<() => void>;
+}
+
+export interface ClipboardFilesInfo {
+  paths: string[];
+  mode: 'copy' | 'cut' | 'none';
+}
+
+export interface RecycleBinItem {
+  id: string;
+  originalPath: string;
+  name: string;
+  size: number;
+  deletedMs: number;
+  directory: boolean;
 }
 

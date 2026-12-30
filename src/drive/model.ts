@@ -5,10 +5,12 @@ export interface DriveEntry {
   modifiedMs: number | null;
   readOnly: boolean;
   link?: boolean;
+  hidden?: boolean;
 }
 
 export type SortKey = 'name' | 'ext' | 'size' | 'date';
-export type DriveCollision = 'overwrite' | 'skip' | 'rename';
+export type DriveCollision = 'overwrite' | 'skip' | 'rename' | 'fail';
+export const DRIVE_CONFLICT = 'DRIVE_CONFLICT';
 
 export const DRIVE_GRANT_REQUIRED = 'DRIVE_GRANT_REQUIRED';
 export const DRIVE_LINK_ESCAPE = 'DRIVE_LINK_ESCAPE';
@@ -229,18 +231,38 @@ export function destIsInsideSource(source: string, destDir: string, sourceIsDir:
 }
 
 export function sortEntries(entries: DriveEntry[], key: SortKey, ascending: boolean): DriveEntry[] {
-  const copy = [...entries];
-  copy.sort((left, right) => {
-    if (left.directory !== right.directory) return left.directory ? -1 : 1;
+  const len = entries.length;
+  if (len <= 1) return [...entries];
+  const dir = ascending ? 1 : -1;
+  // Schwartzian transform: precompute lowercased name / ext once in O(N) instead of O(N log N) localeCompare calls
+  const decorated = new Array<{ entry: DriveEntry; lower: string; ext: string; num: number }>(len);
+  for (let i = 0; i < len; i++) {
+    const entry = entries[i];
+    decorated[i] = {
+      entry,
+      lower: entry.name.toLowerCase(),
+      ext: key === 'ext' ? extensionOf(entry.name) : '',
+      num: key === 'size' ? (entry.size || 0) : key === 'date' ? (entry.modifiedMs || 0) : 0,
+    };
+  }
+  decorated.sort((a, b) => {
+    if (a.entry.directory !== b.entry.directory) return a.entry.directory ? -1 : 1;
     let diff = 0;
-    if (key === 'size') diff = (left.size || 0) - (right.size || 0);
-    else if (key === 'date') diff = (left.modifiedMs || 0) - (right.modifiedMs || 0);
-    else if (key === 'ext') diff = extensionOf(left.name).localeCompare(extensionOf(right.name));
-    else diff = left.name.localeCompare(right.name, undefined, { sensitivity: 'base' });
-    if (diff === 0) diff = left.name.localeCompare(right.name, undefined, { sensitivity: 'base' });
-    return ascending ? diff : -diff;
+    if (key === 'size' || key === 'date') {
+      diff = a.num - b.num;
+    } else if (key === 'ext') {
+      diff = a.ext < b.ext ? -1 : a.ext > b.ext ? 1 : 0;
+    } else {
+      diff = a.lower < b.lower ? -1 : a.lower > b.lower ? 1 : 0;
+    }
+    if (diff === 0) {
+      diff = a.lower < b.lower ? -1 : a.lower > b.lower ? 1 : 0;
+    }
+    return diff * dir;
   });
-  return copy;
+  const out = new Array<DriveEntry>(len);
+  for (let i = 0; i < len; i++) out[i] = decorated[i].entry;
+  return out;
 }
 
 export function applySelection(
@@ -357,4 +379,252 @@ export function zipFullName(prefix: string, name: string, directory: boolean): s
   const lead = prefix.replace(/^\/+|\/+$/g, '');
   const base = lead ? `${lead}/${name}` : name;
   return directory ? `${base}/` : base;
+}
+
+
+export function selectByMask(
+  names: string[],
+  current: string[],
+  mask: string,
+  mode: 'add' | 'remove',
+): string[] {
+  const pattern = mask.trim();
+  if (!pattern) return current;
+  const set = new Set(current);
+  for (const name of names) {
+    if (name === '..') continue;
+    if (wildcardMatch(pattern, name)) {
+      if (mode === 'add') set.add(name);
+      else set.delete(name);
+    }
+  }
+  return names.filter((name) => name !== '..' && set.has(name));
+}
+
+export function invertSelection(names: string[], current: string[]): string[] {
+  const set = new Set(current);
+  return names.filter((name) => name !== '..' && !set.has(name));
+}
+
+export function selectAllEntries(names: string[]): string[] {
+  return names.filter((name) => name !== '..');
+}
+
+export function isHiddenEntry(entry: DriveEntry): boolean {
+  return Boolean(entry.hidden || entry.name.startsWith('.'));
+}
+
+export function compileQuickFilter(filter: string): (name: string) => boolean {
+  const trimmed = filter.trim();
+  if (!trimmed) return () => true;
+  if (trimmed.includes('*') || trimmed.includes('?')) {
+    const escaped = trimmed.replace(/[.+^$()|[\]\\{}]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.');
+    const re = new RegExp('^' + escaped + '$', 'i');
+    return (name: string) => re.test(name);
+  }
+  const needle = trimmed.toLowerCase();
+  return (name: string) => name.toLowerCase().includes(needle);
+}
+
+export function matchesQuickFilter(name: string, filter: string): boolean {
+  return compileQuickFilter(filter)(name);
+}
+
+export function formatHexDump(bytes: Uint8Array, maxBytes = 64 * 1024): string {
+  const limit = Math.min(bytes.length, maxBytes);
+  const lines: string[] = [];
+  for (let offset = 0; offset < limit; offset += 16) {
+    const addr = offset.toString(16).padStart(8, '0');
+    let hexPart = '';
+    let asciiPart = '';
+    for (let i = 0; i < 16; i += 1) {
+      if (offset + i < limit) {
+        const b = bytes[offset + i];
+        hexPart += b.toString(16).padStart(2, '0') + ' ';
+        asciiPart += b >= 0x20 && b <= 0x7e ? String.fromCharCode(b) : '.';
+      } else {
+        hexPart += '   ';
+      }
+      if (i === 7) hexPart += ' ';
+    }
+    lines.push(`${addr}  ${hexPart} |${asciiPart}|`);
+  }
+  if (bytes.length > limit) {
+    lines.push(`... (${bytes.length - limit} more bytes)`);
+  }
+  return lines.join('\n');
+}
+
+export interface FolderDiff {
+  leftMarked: string[];
+  rightMarked: string[];
+}
+
+export type SyncDirection = 'leftToRight' | 'rightToLeft' | 'twoWay';
+
+export interface SyncAction {
+  name: string;
+  direction: 'leftToRight' | 'rightToLeft';
+  reason: 'missing' | 'newer' | 'different';
+  existsAtDest: boolean;
+  selected: boolean;
+}
+
+const MTIME_TOLERANCE_MS = 2000;
+
+export function compareFolders(left: DriveEntry[], right: DriveEntry[]): FolderDiff {
+  const leftMap = new Map(left.filter((e) => !e.link).map((e) => [e.name.toLowerCase(), e]));
+  const rightMap = new Map(right.filter((e) => !e.link).map((e) => [e.name.toLowerCase(), e]));
+  const leftMarked: string[] = [];
+  const rightMarked: string[] = [];
+
+  for (const [key, l] of leftMap) {
+    const r = rightMap.get(key);
+    if (!r) {
+      leftMarked.push(l.name);
+      continue;
+    }
+    if (l.directory || r.directory) continue;
+    const lm = l.modifiedMs ?? 0;
+    const rm = r.modifiedMs ?? 0;
+    const diffTime = Math.abs(lm - rm) > MTIME_TOLERANCE_MS;
+    const diffSize = l.size !== r.size;
+    if (diffTime) {
+      if (lm > rm) leftMarked.push(l.name);
+      else rightMarked.push(r.name);
+    } else if (diffSize) {
+      leftMarked.push(l.name);
+      rightMarked.push(r.name);
+    }
+  }
+
+  for (const [key, r] of rightMap) {
+    if (!leftMap.has(key)) {
+      rightMarked.push(r.name);
+    }
+  }
+
+  return { leftMarked, rightMarked };
+}
+
+export function buildSyncPlan(
+  left: DriveEntry[],
+  right: DriveEntry[],
+  mode: SyncDirection,
+): SyncAction[] {
+  const leftMap = new Map(left.filter((e) => !e.link).map((e) => [e.name.toLowerCase(), e]));
+  const rightMap = new Map(right.filter((e) => !e.link).map((e) => [e.name.toLowerCase(), e]));
+  const actions: SyncAction[] = [];
+
+  if (mode === 'leftToRight' || mode === 'twoWay') {
+    for (const [key, l] of leftMap) {
+      const r = rightMap.get(key);
+      if (!r) {
+        actions.push({ name: l.name, direction: 'leftToRight', reason: 'missing', existsAtDest: false, selected: true });
+      } else if (!l.directory && !r.directory) {
+        const lm = l.modifiedMs ?? 0;
+        const rm = r.modifiedMs ?? 0;
+        if (lm - rm > MTIME_TOLERANCE_MS) {
+          actions.push({ name: l.name, direction: 'leftToRight', reason: 'newer', existsAtDest: true, selected: true });
+        } else if (Math.abs(lm - rm) <= MTIME_TOLERANCE_MS && l.size !== r.size) {
+          actions.push({
+            name: l.name,
+            direction: 'leftToRight',
+            reason: 'different',
+            existsAtDest: true,
+            selected: mode === 'leftToRight',
+          });
+        }
+      }
+    }
+  }
+
+  if (mode === 'rightToLeft' || mode === 'twoWay') {
+    for (const [key, r] of rightMap) {
+      const l = leftMap.get(key);
+      if (!l) {
+        actions.push({ name: r.name, direction: 'rightToLeft', reason: 'missing', existsAtDest: false, selected: true });
+      } else if (!l.directory && !r.directory) {
+        const lm = l.modifiedMs ?? 0;
+        const rm = r.modifiedMs ?? 0;
+        if (rm - lm > MTIME_TOLERANCE_MS) {
+          actions.push({ name: r.name, direction: 'rightToLeft', reason: 'newer', existsAtDest: true, selected: true });
+        } else if (mode === 'rightToLeft' && Math.abs(lm - rm) <= MTIME_TOLERANCE_MS && l.size !== r.size) {
+          actions.push({ name: r.name, direction: 'rightToLeft', reason: 'different', existsAtDest: true, selected: true });
+        }
+      }
+    }
+  }
+
+  return actions;
+}
+
+export type ViewMode = 'brief' | 'full' | 'thumbnails';
+
+export type FileIconKind =
+  | 'parent'
+  | 'folder'
+  | 'document'
+  | 'spreadsheet'
+  | 'presentation'
+  | 'pdf'
+  | 'image'
+  | 'archive'
+  | 'code'
+  | 'audio'
+  | 'video'
+  | 'executable'
+  | 'file';
+
+export function rootPath(path: string): string {
+  const trimmed = path.trim();
+  if (!trimmed) return '';
+  // UNC path: \\server\share\sub -> \\server\share
+  const unc = trimmed.match(/^(\\\\[^\\/]+[\\/][^\\/]+)/);
+  if (unc) return unc[1];
+  // Windows drive letter: C:\foo\bar -> C:\
+  const win = trimmed.match(/^([A-Za-z]:)[\\/]?/);
+  if (win) return `${win[1]}\\`;
+  // POSIX absolute path: /foo/bar -> /
+  if (trimmed.startsWith('/')) return '/';
+  // Browser virtual drive root: root/sub -> root
+  const firstSlash = trimmed.search(/[\\/]/);
+  return firstSlash > 0 ? trimmed.slice(0, firstSlash) : trimmed;
+}
+
+const DOC_EXTS = new Set(['docx', 'docm', 'odt', 'rtf', 'txt', 'md', 'markdown', 'tmd', 'tmdx']);
+const SHEET_EXTS = new Set(['xlsx', 'xlsm', 'csv', 'tsv', 'pmd', 'pmdx']);
+const SLIDE_EXTS = new Set(['pptx', 'pptm', 'prd', 'prdx']);
+const CODE_EXTS = new Set(['js', 'jsx', 'ts', 'tsx', 'json', 'html', 'htm', 'css', 'xml', 'yaml', 'yml', 'toml', 'rs', 'py', 'c', 'cpp', 'h', 'java', 'go', 'sh', 'ps1', 'bat', 'sql', 'log', 'ini', 'cfg']);
+const AUDIO_EXTS = new Set(['mp3', 'wav', 'flac', 'ogg', 'm4a', 'aac', 'wma']);
+const VIDEO_EXTS = new Set(['mp4', 'mkv', 'avi', 'mov', 'webm', 'wmv', 'm4v']);
+const EXEC_EXTS = new Set(['exe', 'msi', 'cmd', 'com', 'appimage', 'deb', 'rpm', 'dll', 'so']);
+
+export function fileIconKind(name: string, directory: boolean): FileIconKind {
+  if (name === '..') return 'parent';
+  if (directory) return 'folder';
+  const ext = extensionOf(name);
+  if (ext === 'pdf') return 'pdf';
+  if (isArchiveName(name)) return 'archive';
+  if (IMAGE_EXTENSIONS.has(ext)) return 'image';
+  if (DOC_EXTS.has(ext)) return 'document';
+  if (SHEET_EXTS.has(ext)) return 'spreadsheet';
+  if (SLIDE_EXTS.has(ext)) return 'presentation';
+  if (CODE_EXTS.has(ext)) return 'code';
+  if (AUDIO_EXTS.has(ext)) return 'audio';
+  if (VIDEO_EXTS.has(ext)) return 'video';
+  if (EXEC_EXTS.has(ext)) return 'executable';
+  return 'file';
+}
+
+export function formatVolumeOption(
+  path: string,
+  label: string,
+  freeBytes: number | null,
+  freeLabel: string,
+): string {
+  const parts = [path];
+  if (label && label.toLowerCase() !== path.toLowerCase()) parts.push(`(${label})`);
+  if (freeBytes != null) parts.push(`— ${freeLabel}`);
+  return parts.join(' ');
 }

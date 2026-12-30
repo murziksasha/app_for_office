@@ -29,6 +29,9 @@ sevenz-rust2 = { version = "0.27", features = ["compress", "util", "aes256"] }
 unrar-rs = { version = "0.16", default-features = false, features = ["crypto-rust"] }
 sha2 = "0.10"
 crc32fast = "1"
+suppaftp = { version = "6", default-features = false, features = ["rustls"] }
+keyring = { version = "3", features = ["windows-native", "linux-native"] }
+webpki-roots = "0.26"
 
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"
@@ -42,6 +45,10 @@ windows = { version = "0.62", features = [
   "Win32_Storage_FileSystem",
   "Win32_UI_Shell",
   "Win32_UI_WindowsAndMessaging",
+  "Win32_NetworkManagement_WNet",
+  "Win32_System_DataExchange",
+  "Win32_System_Memory",
+  "Win32_UI_Shell_Common",
 ] }
 windows-core = "0.62"
 

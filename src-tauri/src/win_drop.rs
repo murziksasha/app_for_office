@@ -43,6 +43,11 @@ use crate::AppState;
 static APP: OnceLock<tauri::AppHandle> = OnceLock::new();
 static PREVIOUS_PROC: AtomicIsize = AtomicIsize::new(0);
 static ROOT: AtomicIsize = AtomicIsize::new(0);
+static DRIVE_DROP_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+pub fn set_drive_drop_active(active: bool) {
+    DRIVE_DROP_ACTIVE.store(active, Ordering::Relaxed);
+}
 
 thread_local! {
     static TARGETS: RefCell<Vec<IDropTarget>> = const { RefCell::new(Vec::new()) };
@@ -367,20 +372,29 @@ unsafe extern "system" fn raw_drop(
                 .unwrap_or_default()
         }
     };
-    let files: Vec<PathBuf> = paths.into_iter().filter(|path| path.is_file()).collect();
+    let drive_mode = DRIVE_DROP_ACTIVE.load(Ordering::Relaxed);
+    let accepted: Vec<PathBuf> = if drive_mode {
+        paths.into_iter().filter(|path| path.exists()).collect()
+    } else {
+        paths.into_iter().filter(|path| path.is_file()).collect()
+    };
     write_effect(
         effect,
-        if files.is_empty() {
+        if accepted.is_empty() {
             DROPEFFECT_NONE
         } else {
             DROPEFFECT_COPY
         },
     );
-    if !files.is_empty() {
+    if !accepted.is_empty() {
         let app = unsafe { (*target).app.clone() };
         std::thread::spawn(move || {
-            for path in files {
-                open_dropped(&app, path);
+            if drive_mode {
+                deliver_drive_drop(&app, accepted);
+            } else {
+                for path in accepted {
+                    open_dropped(&app, path);
+                }
             }
         });
     }
@@ -422,10 +436,43 @@ fn deliver(paths: Vec<PathBuf>) {
     let Some(app) = APP.get().cloned() else {
         return;
     };
+    let drive_mode = DRIVE_DROP_ACTIVE.load(Ordering::Relaxed);
     std::thread::spawn(move || {
-        for path in paths {
-            open_dropped(&app, path);
+        if drive_mode {
+            let existing: Vec<PathBuf> = paths.into_iter().filter(|p| p.exists()).collect();
+            if !existing.is_empty() {
+                deliver_drive_drop(&app, existing);
+            }
+        } else {
+            for path in paths {
+                open_dropped(&app, path);
+            }
         }
+    });
+}
+
+fn deliver_drive_drop(app: &tauri::AppHandle, paths: Vec<PathBuf>) {
+    {
+        let state = app.state::<AppState>();
+        let mut slot = state.last_dropped_paths.lock().unwrap();
+        slot.clear();
+        for p in &paths {
+            slot.insert(p.clone());
+        }
+    }
+    let path_strings: Vec<String> = paths
+        .into_iter()
+        .map(|p| p.to_string_lossy().to_string())
+        .collect();
+    let emit_app = app.clone();
+    let _ = app.clone().run_on_main_thread(move || {
+        let Some(window) = emit_app.get_webview_window("main") else {
+            return;
+        };
+        let _ = window.emit(
+            "folio://drive-external-drop",
+            serde_json::json!({ "paths": path_strings }),
+        );
     });
 }
 
