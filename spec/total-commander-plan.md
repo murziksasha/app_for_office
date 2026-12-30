@@ -217,18 +217,18 @@ Target branch: `feat/total-commander-lite` → PR into `likeTotalCommander`.
 
 | Stage | Branch | PR | Status |
 |---|---|---|---|
-| Total Commander-lite base | `feat/total-commander-lite` | #13 | Done (merged) |
-| 1. Navigation & UI | `feat/tc-stage-1-navigation` | #14 | Done |
-| 2. File operations | `feat/tc-stage-2-file-ops` | #15 | Done |
-| 3. Archiver | `feat/tc-stage-3-archiver` | #16 | Done (ISO/CAB read deferred) |
-| 4. Network & FTP | `feat/tc-stage-4-network-ftp` | #17 | Done |
-| 5. Viewer & editor | `feat/tc-stage-5-viewer-editor` | #18 | Done |
-| 6. Settings | `feat/tc-stage-6-settings` | #19 | Done |
-| 7. Windows integration | `feat/tc-stage-7-windows-integration` | #20 | Done |
-| 8. TC small features | `feat/tc-stage-8-tc-small-features` | #21 | Done |
-| 9. User buttons, Start menu & custom columns | `feat/tc-stage-9-user-buttons-columns` | #22 | Done |
-| 10. Debts (drag-resize, disk settings, remote queue, remote sync) | `feat/tc-stage-10-debts` | #23 | Done |
-| 11. Reliability (100k perf, Playwright e2e, CI) | `feat/tc-stage-11-reliability` | stacked on #23 | Done |
+| Total Commander-lite base | `feat/total-commander-lite` | [#13](https://github.com/murziksasha/app_for_office/pull/13) | Done (merged) |
+| 1. Navigation & UI | `feat/tc-stage-1-navigation` | [#14](https://github.com/murziksasha/app_for_office/pull/14) | Done (merged) |
+| 2. File operations | `feat/tc-stage-2-file-ops` | [#15](https://github.com/murziksasha/app_for_office/pull/15) | Done (merged) |
+| 3. Archiver | `feat/tc-stage-3-archiver` | [#16](https://github.com/murziksasha/app_for_office/pull/16) | Done (merged; ISO/CAB read deferred) |
+| 4. Network & FTP | `feat/tc-stage-4-network-ftp` | [#17](https://github.com/murziksasha/app_for_office/pull/17) | Done (merged) |
+| 5. Viewer & editor | `feat/tc-stage-5-viewer-editor` | [#18](https://github.com/murziksasha/app_for_office/pull/18) | Done (merged) |
+| 6. Settings | `feat/tc-stage-6-settings` | [#19](https://github.com/murziksasha/app_for_office/pull/19) | Done (merged) |
+| 7. Windows integration | `feat/tc-stage-7-windows-integration` | [#20](https://github.com/murziksasha/app_for_office/pull/20) | Done (merged) |
+| 8. TC small features | `feat/tc-stage-8-tc-small-features` | [#21](https://github.com/murziksasha/app_for_office/pull/21) | Done (merged) |
+| 9. User buttons, Start menu & custom columns | `feat/tc-stage-9-user-buttons-columns` | [#22](https://github.com/murziksasha/app_for_office/pull/22) | Done (merged) |
+| 10. Debts (drag-resize, disk settings, remote queue, remote sync) | `feat/tc-stage-10-debts` | [#23](https://github.com/murziksasha/app_for_office/pull/23) | Done (merged) |
+| 11. Reliability (100k perf, Playwright e2e, CI) | `feat/tc-stage-11-reliability` | [#24](https://github.com/murziksasha/app_for_office/pull/24) | Done (merged) |
 
 ---
 
@@ -288,3 +288,17 @@ Target branch: `feat/total-commander-lite` → PR into `likeTotalCommander`.
   - **Playwright & desktop E2E**: added `e2e/drive.spec.ts` for browser File Drive flows, plus `wdio.tauri.conf.mjs` documenting how to run `tauri-driver` WebDriver tests on Windows (`cargo install tauri-driver && npm run desktop:build && npx wdio run wdio.tauri.conf.mjs`).
   - **GitHub Actions CI**: added `.github/workflows/ci.yml` running `typecheck`, `lint`, `test`, and `build` on `ubuntu-latest`, and `npm run build`, `cargo check`, `cargo test`, and `cargo build` on `windows-latest`.
 - **Files**: `src/drive/{model.ts,DriveView.tsx}`, `tests/drive_stage11_perf.test.tsx`, `e2e/drive.spec.ts`, `wdio.tauri.conf.mjs`, `.github/workflows/ci.yml`, `spec/total-commander-plan.md`.
+
+
+## Merge status and known gaps
+
+All stage pull requests #13–#24 are merged into `likeTotalCommander` in order. The branch head after the last merge is `68ef7a7`.
+
+Known gaps and items that were not verified on a live Windows desktop during development:
+
+- ISO and CAB archives are not supported.
+- Total Commander binary plugins are out of scope.
+- Windows-only integration (Explorer clipboard, native shell menu, drag and drop with Explorer, Recycle Bin, `.lnk` shortcuts, opening with external programs) was compiled and covered by unit tests, but not exercised by hand on Windows.
+- Real FTP, FTPS, and SFTP servers, UNC shares, and Windows Credential Manager were not tested against live servers.
+- The desktop `tauri-driver` WebDriver run is documented in `wdio.tauri.conf.mjs` but was not executed on Windows.
+- Dark theme: start screen cards, the drop zone, and recent files were reported unreadable on the Windows desktop app. The resolved theme now also writes surface and text tokens inline on `<html>`, and start screen surfaces take their background from theme CSS. `tests/theme_contrast.test.ts` checks WCAG AA contrast of the theme tokens.

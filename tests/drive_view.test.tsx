@@ -1302,7 +1302,7 @@ describe('File drive', () => {
     // Save settings and verify theme applied on root container
     const saveBtn = container.querySelector('[data-testid="drive-settings-save"]') as HTMLButtonElement;
     act(() => saveBtn.click());
-    expect(container.querySelector('[data-testid="drive-view"]')?.getAttribute('data-theme')).toBe('classic-blue');
+    expect(container.querySelector('[data-testid="drive-view"]')?.getAttribute('data-drive-theme')).toBe('classic-blue');
   });
 
   const renderDrive = (desktop = false) => {
@@ -1417,14 +1417,14 @@ describe('File drive', () => {
     click('[data-testid="drive-settings-import"]');
     expect(q('[data-testid="drive-settings-import-error"]')).toBeNull();
     click('[data-testid="drive-settings-save"]');
-    expect(q('[data-testid="drive-view"]')?.getAttribute('data-theme')).toBe('high-contrast');
+    expect(q('[data-testid="drive-view"]')?.getAttribute('data-drive-theme')).toBe('high-contrast');
     expect(q('[data-testid="drive-key-f5"]')).not.toBeNull();
     expect(q('[data-testid="drive-key-f3"]')).toBeNull();
 
     click('[data-testid="drive-settings-btn"]');
     click('[data-testid="drive-settings-reset"]');
     click('[data-testid="drive-settings-save"]');
-    expect(q('[data-testid="drive-view"]')?.getAttribute('data-theme')).toBe('default');
+    expect(q('[data-testid="drive-view"]')?.getAttribute('data-drive-theme')).toBe('default');
     expect(q('[data-testid="drive-key-f3"]')).not.toBeNull();
   });
 });
