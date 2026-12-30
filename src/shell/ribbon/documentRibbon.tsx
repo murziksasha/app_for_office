@@ -1,55 +1,19 @@
-import React, { useEffect, useRef, useState } from 'react';
-import type { WorkbookInstance } from '@fortune-sheet/react';
-import { DraftItem, EditorState, DocumentKind, RecentItem, SlideElement } from '../../types';
-import type { SlideCommandState, SlideEditorHandle } from '../../slides/SlideEditor';
-import {
-  autoSumSheet,
-  clearSheetSelection,
-  deleteSheetAxis,
-  fillSheetSelection,
-  freezeSheet,
-  freezeSheetAtSelection,
-  insertSheetAxis,
-  mergeSheetSelection,
-  setSheetBorder,
-  setSheetFill,
-  setSheetNumberFormat,
-  setSheetPrintSetup,
-  setSheetStyle,
-  sortSheetSelection,
-  toggleSheetFilter,
-  toggleSheetMark,
-  toggleSheetWrap,
-  unfreezeSheet,
-  unmergeSheetSelection,
-  addSheetDataValidation,
-} from '../../spreadsheet/sheetCommands';
-import { PrintSetupDialog } from '../../spreadsheet/PrintSetupDialog';
-import { defaultPrintSetup } from '../../spreadsheet/sheetPrint';
+import React, { useEffect, useState } from 'react';
 import { clearFormatting } from '../../document/clearFormatting';
 import { applyDocumentStyle } from '../../document/styles';
 import {
   useFormatPainter,
   formatPainter,
   captureDocumentFormat,
-  captureSheetFormat,
 } from '../formatPainter';
 import { RibbonGroup } from './RibbonGroup';
-import { tabsFor, type RibbonTab } from './tabs';
 import { RibbonButton, ribbonFieldStyle } from './RibbonButton';
-import { LanguageButton } from '../LanguageButton';
 import { i18n, t } from '../../i18n/instance';
-import { Backstage } from '../Backstage';
-import { LinkDialog } from '../LinkDialog';
-import { CommandSearch } from '../CommandSearch';
-import { QuickAccess } from '../QuickAccess';
-import { handleKeyTipKey, TAB_KEY_TIPS, type KeyTipMode } from '../keyTips';
+import { clipboardRasterFromFile } from '../../media/clipboardRaster';
+import { type KeyTipMode } from '../keyTips';
 import type { JSONContent } from '@tiptap/core';
 import { formatMargin, marginUnit, pageSetupFromDoc, parseMargin, type PageSetup } from '../../document/pageSetup';
 import {
-  Save,
-  Printer,
-  X,
   Undo2,
   Redo2,
   Bold,
@@ -67,8 +31,6 @@ import {
   Link as LinkIcon,
   Minus,
   FilePlus,
-  FolderOpen,
-  SaveAll,
   FileText,
   Search,
   Highlighter,
@@ -78,44 +40,18 @@ import {
   Scissors,
   Copy,
   ClipboardPaste,
-  Presentation,
-  Type,
-  Video,
-  Square,
-  Circle,
-  Triangle,
   Trash2,
-  ChevronUp,
-  ChevronDown,
-  WrapText,
-  Eraser,
   Plus,
-  Grid,
-  LayoutGrid,
-  Palette,
-  BringToFront,
-  SendToBack,
-  AlignStartHorizontal,
-  AlignCenterHorizontal,
-  AlignEndHorizontal,
   AlignStartVertical,
   AlignCenterVertical,
   AlignEndVertical,
-  AlignHorizontalDistributeCenter,
-  AlignVerticalDistributeCenter,
   Paintbrush,
   Superscript,
   Subscript,
   RemoveFormatting,
   Merge,
   Split,
-  Grid2x2,
-  Pin,
-  PinOff,
-  ArrowDownAZ,
-  ArrowDownZA,
   ListFilter,
-  Sigma,
   SpellCheck,
 } from 'lucide-react';
 
@@ -366,16 +302,14 @@ export function DocumentInsert({ editor, onInsertLink }: { editor: any; onInsert
   const insertImage = () => {
     const input = document.createElement('input');
     input.type = 'file';
-    input.accept = 'image/*';
+    input.accept = 'image/png,image/jpeg,image/gif,image/webp,image/bmp';
     input.onchange = (e) => {
       const file = (e.target as HTMLInputElement).files?.[0];
       if (!file || !editor) return;
-      const reader = new FileReader();
-      reader.onload = (re) => {
-        const src = re.target?.result as string;
-        editor.chain().focus().setImage({ src }).run();
-      };
-      reader.readAsDataURL(file);
+      void clipboardRasterFromFile(file).then((image) => {
+        if (!image || !editor) return;
+        editor.chain().focus().setImage({ src: image.src, alt: t('ribbon.pastedPicture') }).run();
+      });
     };
     input.click();
   };
@@ -585,6 +519,66 @@ export function TableTab({ editor }: { editor: any }) {
         <RibbonButton title={t('ribbon.mergeCells')} label={t('ribbon.mergeCells')} icon={<Merge size={14} />} disabled={!editor} onClick={() => editor.chain().focus().mergeCells().run()} />
         <RibbonButton title={t('ribbon.splitCell')} label={t('ribbon.splitCell')} icon={<Split size={14} />} disabled={!editor} onClick={() => editor.chain().focus().splitCell().run()} />
         <RibbonButton title={t('ribbon.deleteTable')} label={t('ribbon.deleteTable')} icon={<Trash2 size={14} />} disabled={!editor} onClick={() => editor.chain().focus().deleteTable().run()} />
+      </RibbonGroup>
+      <RibbonGroup label={t('ribbon.shading')}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+          {[
+            { color: '#ffffff', title: t('ribbon.noShading'), border: '1px solid var(--folio-border)' },
+            { color: '#e0f2fe', title: 'Blue' },
+            { color: '#dcfce7', title: 'Green' },
+            { color: '#fef3c7', title: 'Yellow' },
+            { color: '#f1f5f9', title: 'Gray' },
+          ].map((item, idx) => (
+            <button
+              key={idx}
+              type="button"
+              title={item.title}
+              disabled={!editor}
+              onClick={() => {
+                editor?.chain?.().focus?.().setCellAttribute?.('backgroundColor', item.color === '#ffffff' ? null : item.color)?.run?.();
+              }}
+              style={{
+                width: 18,
+                height: 18,
+                borderRadius: 3,
+                backgroundColor: item.color,
+                border: item.border || '1px solid rgba(0,0,0,0.15)',
+                cursor: editor ? 'pointer' : 'default',
+                padding: 0,
+              }}
+            />
+          ))}
+          <input
+            type="color"
+            title={t('ribbon.shading')}
+            aria-label={t('ribbon.shading')}
+            disabled={!editor}
+            onChange={(e) => {
+              editor?.chain?.().focus?.().setCellAttribute?.('backgroundColor', e.target.value)?.run?.();
+            }}
+            style={{ width: 22, height: 22, padding: 0, border: 'none', background: 'transparent', cursor: editor ? 'pointer' : 'default' }}
+          />
+        </div>
+      </RibbonGroup>
+      <RibbonGroup label={t('ribbon.cellAlignment')}>
+        <RibbonButton
+          title={t('ribbon.valignTop')}
+          icon={<AlignStartVertical size={14} />}
+          disabled={!editor}
+          onClick={() => editor?.chain?.().focus?.().setCellAttribute?.('verticalAlign', 'top')?.run?.()}
+        />
+        <RibbonButton
+          title={t('ribbon.valignCenter')}
+          icon={<AlignCenterVertical size={14} />}
+          disabled={!editor}
+          onClick={() => editor?.chain?.().focus?.().setCellAttribute?.('verticalAlign', 'middle')?.run?.()}
+        />
+        <RibbonButton
+          title={t('ribbon.valignBottom')}
+          icon={<AlignEndVertical size={14} />}
+          disabled={!editor}
+          onClick={() => editor?.chain?.().focus?.().setCellAttribute?.('verticalAlign', 'bottom')?.run?.()}
+        />
       </RibbonGroup>
     </>,
   );

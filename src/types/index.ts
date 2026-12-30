@@ -1,6 +1,7 @@
 import type { JSONContent } from '@tiptap/core';
+import type { DefinedName } from '../spreadsheet/names';
 
-export type DocumentKind = 'document' | 'spreadsheet' | 'presentation' | 'pdf';
+export type DocumentKind = 'document' | 'spreadsheet' | 'presentation' | 'pdf' | 'image';
 export type SupportedDocumentKind = 'document' | 'spreadsheet' | 'presentation';
 export type RecentFileRecord = RecentItem;
 export type RecoveredDraft = DraftItem;
@@ -19,7 +20,13 @@ export type SupportedFormat =
   | 'tmdx'
   | 'pmdx'
   | 'prdx'
-  | 'pdf';
+  | 'pdf'
+  | 'png'
+  | 'jpg'
+  | 'gif'
+  | 'webp'
+  | 'svg'
+  | 'bmp';
 
 export interface ImportWarning {
   item: string;
@@ -55,6 +62,8 @@ export interface DraftItem {
   path?: string;
   cleanHash?: string;
   diskStamp?: { modifiedMs: number; len: number } | null;
+  importReport?: ImportReport | null;
+  requiresSaveCopy?: boolean;
 }
 
 // Slide model
@@ -114,10 +123,14 @@ export interface EditorState {
   diskStamp?: { modifiedMs: number; len: number } | null;
   lastSavedAt?: Date;
   importReport?: ImportReport | null;
+  requiresSaveCopy?: boolean;
   historyEpoch?: number;
-  // Payload for document, spreadsheet, presentation, or pdf
+  // Payload for document, spreadsheet, presentation, pdf, or image
   documentContent?: JSONContent; // Tiptap JSON
   spreadsheetData?: any[]; // FortuneSheet sheets
+  /** Workbook names. Absent means the book has no names, including drafts saved as a sheet array. */
+  spreadsheetNames?: DefinedName[];
   presentationData?: PresentationModel;
   pdfData?: Uint8Array;
+  imageData?: Uint8Array;
 }

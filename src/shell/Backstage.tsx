@@ -91,6 +91,7 @@ export const Backstage: React.FC<BackstageProps> = ({
       const ext = editorState.path ? editorState.path.split('.').pop()?.toUpperCase() : 'PPTX';
       return ext || 'PPTX';
     }
+    if (editorState.kind === 'image') return editorState.format.toUpperCase();
     return 'PDF';
   };
 
@@ -125,6 +126,11 @@ export const Backstage: React.FC<BackstageProps> = ({
       const slidesCount = editorState.presentationData?.slides?.length || 0;
       return [
         { label: t('backstage.slides'), value: String(slidesCount), testId: 'backstage-stat-slides' },
+      ];
+    }
+    if (editorState.kind === 'image') {
+      return [
+        { label: t('backstage.fileFormat'), value: editorState.format.toUpperCase(), testId: 'backstage-stat-image' },
       ];
     }
     return [
@@ -313,7 +319,7 @@ export const Backstage: React.FC<BackstageProps> = ({
             {t('ribbon.saveAs')}
           </button>
 
-          {editorState.kind !== 'pdf' ? (
+          {editorState.kind !== 'pdf' && editorState.kind !== 'image' ? (
             <button
               type="button"
               data-testid="backstage-action-export-pdf"
@@ -800,7 +806,7 @@ export const Backstage: React.FC<BackstageProps> = ({
                   gap: 8,
                   padding: '10px 20px',
                   backgroundColor: 'var(--folio-teal)',
-                  color: '#ffffff',
+                  color: 'var(--folio-accent-contrast, #ffffff)',
                   border: 'none',
                   borderRadius: 6,
                   fontSize: 14,

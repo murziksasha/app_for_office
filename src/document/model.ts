@@ -5,9 +5,9 @@ import { Superscript } from '@tiptap/extension-superscript';
 import { Subscript } from '@tiptap/extension-subscript';
 import { Table } from '@tiptap/extension-table';
 import { TableRow } from '@tiptap/extension-table-row';
-import { TableHeader } from '@tiptap/extension-table-header';
-import { TableCell } from '@tiptap/extension-table-cell';
+import { FolioTableCell, FolioTableHeader } from './extensions/tableCellCustom';
 import { Image } from '@tiptap/extension-image';
+import { ClipboardImage } from './extensions/clipboardImage';
 import { Link } from '@tiptap/extension-link';
 import { TextStyle } from '@tiptap/extension-text-style';
 import { Color } from '@tiptap/extension-color';
@@ -57,12 +57,13 @@ export const documentExtensions: AnyExtension[] = [
     resizable: true,
   }),
   TableRow,
-  TableHeader,
-  TableCell,
+  FolioTableHeader,
+  FolioTableCell,
   Image.configure({
     inline: true,
     allowBase64: true,
   }),
+  ClipboardImage,
   Link.configure({
     openOnClick: false,
     HTMLAttributes: {

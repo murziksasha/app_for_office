@@ -3,6 +3,7 @@ import type { Sheet } from '@fortune-sheet/core';
 import type { PresentationModel } from '../types';
 import type { SupportedDocumentKind } from '../types';
 import { t } from '../i18n/instance';
+import { evaluateSheets } from '../spreadsheet/formula/eval';
 
 export interface TemplateDefinition {
   id: string;
@@ -132,6 +133,237 @@ export function createResumeDocContent(): JSONContent {
       },
     ],
   };
+}
+
+export function createCoverLetterDocContent(): JSONContent {
+  return {
+    type: 'doc',
+    content: [
+      {
+        type: 'heading',
+        attrs: { level: 1 },
+        content: [{ type: 'text', text: 'Cover Letter' }],
+      },
+      {
+        type: 'paragraph',
+        content: [{ type: 'text', text: '15 March 2026' }],
+      },
+      {
+        type: 'paragraph',
+        content: [{ type: 'text', text: 'Hiring Manager' }],
+      },
+      {
+        type: 'paragraph',
+        content: [{ type: 'text', text: 'Northwind Studio' }],
+      },
+      {
+        type: 'paragraph',
+        content: [{ type: 'text', text: 'Dear Hiring Manager,' }],
+      },
+      {
+        type: 'paragraph',
+        content: [
+          {
+            type: 'text',
+            text: 'I am writing to apply for the software engineer role. I build local-first office tools and care about clear documents.',
+          },
+        ],
+      },
+      {
+        type: 'paragraph',
+        content: [
+          {
+            type: 'text',
+            text: 'In my current role I shipped document, spreadsheet, and presentation editing that stays on the machine. I would like to bring that same care to your team.',
+          },
+        ],
+      },
+      {
+        type: 'paragraph',
+        content: [{ type: 'text', text: 'Thank you for your time. I am glad to discuss the role.' }],
+      },
+      {
+        type: 'paragraph',
+        content: [{ type: 'text', text: 'Sincerely,' }],
+      },
+      {
+        type: 'paragraph',
+        content: [{ type: 'text', text: 'Alex Johnson' }],
+      },
+    ],
+  };
+}
+
+export function createContractDocContent(): JSONContent {
+  return {
+    type: 'doc',
+    content: [
+      {
+        type: 'heading',
+        attrs: { level: 1 },
+        content: [{ type: 'text', text: 'Service Agreement' }],
+      },
+      {
+        type: 'paragraph',
+        content: [
+          {
+            type: 'text',
+            text: 'This agreement is between Northwind Studio ("Client") and Alex Johnson ("Contractor").',
+          },
+        ],
+      },
+      {
+        type: 'heading',
+        attrs: { level: 2 },
+        content: [{ type: 'text', text: 'Scope' }],
+      },
+      {
+        type: 'paragraph',
+        content: [
+          {
+            type: 'text',
+            text: 'The Contractor will prepare a local document workflow and deliver the finished files to the Client.',
+          },
+        ],
+      },
+      {
+        type: 'heading',
+        attrs: { level: 2 },
+        content: [{ type: 'text', text: 'Term' }],
+      },
+      {
+        type: 'paragraph',
+        content: [
+          {
+            type: 'text',
+            text: 'Work begins on 1 April 2026 and ends on 30 June 2026, unless both parties agree in writing to extend it.',
+          },
+        ],
+      },
+      {
+        type: 'heading',
+        attrs: { level: 2 },
+        content: [{ type: 'text', text: 'Payment' }],
+      },
+      {
+        type: 'paragraph',
+        content: [{ type: 'text', text: 'The Client pays 4,800 USD upon delivery of the finished files.' }],
+      },
+      {
+        type: 'heading',
+        attrs: { level: 2 },
+        content: [{ type: 'text', text: 'Signatures' }],
+      },
+      {
+        type: 'table',
+        content: [
+          {
+            type: 'tableRow',
+            content: [
+              { type: 'tableHeader', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Party' }] }] },
+              { type: 'tableHeader', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Name' }] }] },
+              { type: 'tableHeader', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Signature' }] }] },
+            ],
+          },
+          {
+            type: 'tableRow',
+            content: [
+              { type: 'tableCell', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Client' }] }] },
+              { type: 'tableCell', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Northwind Studio' }] }] },
+              { type: 'tableCell', content: [{ type: 'paragraph' }] },
+            ],
+          },
+          {
+            type: 'tableRow',
+            content: [
+              { type: 'tableCell', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Contractor' }] }] },
+              { type: 'tableCell', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Alex Johnson' }] }] },
+              { type: 'tableCell', content: [{ type: 'paragraph' }] },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+}
+
+function monthLabel(text: string, header = false) {
+  return header ? { v: text, m: text, bl: 1, bg: '#f1f5f9' } : { v: text, m: text };
+}
+
+function monthNumber(value: number) {
+  return { v: value, m: String(value), ct: { fa: 'General', t: 'n' } };
+}
+
+/** A month book: a status list, one sheet per day, and sums across `'1:31'`. */
+export function createMonthSheetData(): Sheet[] {
+  const directory = {
+    id: 'sheet-month-dir',
+    name: 'Справочники',
+    status: 0,
+    order: 0,
+    row: 8,
+    column: 4,
+    data: [
+      [monthLabel('Status', true)],
+      [monthLabel('Open')],
+      [monthLabel('Done')],
+    ],
+  };
+  const days = Array.from({ length: 31 }, (_, index) => {
+    const day = index + 1;
+    return {
+      id: `sheet-month-${day}`,
+      name: String(day),
+      status: 0,
+      order: day,
+      row: 8,
+      column: 4,
+      data: [
+        [monthLabel('Status', true), monthLabel('Amount', true), monthLabel('Hours', true)],
+        [null, monthNumber(0), monthNumber(0)],
+      ],
+      dataValidations: [{
+        range: { row: [1, 1] as [number, number], column: [0, 0] as [number, number] },
+        list: [] as string[],
+        source: { kind: 'range' as const, ref: 'Справочники!$A$2:$A$3' },
+      }],
+      conditionalFormats: [{
+        id: `cf-day-${day}`,
+        range: { row: [1, 1] as [number, number], column: [0, 0] as [number, number] },
+        kind: 'equal' as const,
+        matchText: 'Done',
+        colors: ['#bbf7d0'],
+      }],
+    };
+  });
+  const summary = {
+    id: 'sheet-month-sum',
+    name: 'Свод',
+    status: 0,
+    order: 32,
+    row: 8,
+    column: 4,
+    data: [
+      [monthLabel('Amount', true), { v: 0, m: '0', f: "=SUM('1:31'!B2)" }],
+      [monthLabel('Hours', true), { v: 0, m: '0', f: "=SUM('1:31'!C2)" }],
+    ],
+  };
+  const board = {
+    id: 'sheet-month-dash',
+    name: 'Дашборд',
+    status: 1,
+    order: 33,
+    row: 8,
+    column: 4,
+    data: [
+      [monthLabel('Amount', true), { v: 0, m: '0', f: '=Свод!B1' }],
+      [monthLabel('Hours', true), { v: 0, m: '0', f: '=Свод!B2' }],
+    ],
+  };
+  const sheets = [directory, ...days, summary, board];
+  evaluateSheets(sheets as any);
+  return sheets as Sheet[];
 }
 
 export function createBudgetSheetData(): Sheet[] {
@@ -454,11 +686,32 @@ export const TEMPLATES: TemplateDefinition[] = [
     getContent: createResumeDocContent,
   },
   {
+    id: 'doc-cover-letter',
+    kind: 'document',
+    titleKey: 'templates.coverLetterDocTitle',
+    descriptionKey: 'templates.coverLetterDocDesc',
+    getContent: createCoverLetterDocContent,
+  },
+  {
+    id: 'doc-contract',
+    kind: 'document',
+    titleKey: 'templates.contractDocTitle',
+    descriptionKey: 'templates.contractDocDesc',
+    getContent: createContractDocContent,
+  },
+  {
     id: 'sheet-budget',
     kind: 'spreadsheet',
     titleKey: 'templates.budgetSheetTitle',
     descriptionKey: 'templates.budgetSheetDesc',
     getContent: createBudgetSheetData,
+  },
+  {
+    id: 'sheet-month',
+    kind: 'spreadsheet',
+    titleKey: 'templates.monthSheetTitle',
+    descriptionKey: 'templates.monthSheetDesc',
+    getContent: createMonthSheetData,
   },
   {
     id: 'sheet-invoice',

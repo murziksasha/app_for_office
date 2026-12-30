@@ -54,10 +54,11 @@ The following capabilities are explicitly outside the scope of Folio:
 4. Native PDF vector editing, page restructuring, annotation, and OCR. (Edit as Document extracts selectable text into a new Document tab, and Save as PDF exports a new PDF from Document, Spreadsheet, or Presentation; the opened PDF reader remains viewer-only, writing original bytes back).
 5. Macro scripting engines (VBA, VBScript, Python macros).
 6. Cloud storage synchronization servers or proprietary account management.
+7. File drive network protocols, plugins, and handing a file to another program. File drive browses local fixed and removable folders only. The rules are in [`file-drive.md`](./file-drive.md).
 
 ### The Reason
 Folio prioritizes reliability, lightweight execution, clean boundaries, and offline longevity over complex, maintenance-heavy enterprise features.
 
 ### The Check
-Codebase review verifies no WebRTC, WebSocket collaboration servers, or VBA interpreters exist in the dependencies or source tree.
+Codebase review verifies no WebRTC, WebSocket collaboration servers, VBA interpreters, FTP client, or drive plugin host exist in the dependencies or source tree.
 

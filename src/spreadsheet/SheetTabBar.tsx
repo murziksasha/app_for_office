@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Plus, Palette, MoreHorizontal } from 'lucide-react';
+import { Plus } from 'lucide-react';
 import type { FortuneSheetData } from './adapters';
 import { validateSheetName } from './sheetCommands';
 import { t } from '../i18n/instance';
@@ -129,7 +129,7 @@ export const SheetTabBar: React.FC<SheetTabBarProps> = ({
               padding: '4px 10px',
               height: 24,
               borderRadius: '4px 4px 0 0',
-              backgroundColor: isActive ? '#ffffff' : 'transparent',
+              backgroundColor: isActive ? 'var(--folio-panel)' : 'transparent',
               color: isActive ? 'var(--folio-ink, #111827)' : 'var(--folio-ink-muted, #6b7280)',
               fontWeight: isActive ? 600 : 500,
               cursor: 'pointer',
@@ -192,7 +192,7 @@ export const SheetTabBar: React.FC<SheetTabBarProps> = ({
                   position: 'absolute',
                   bottom: 28,
                   left: 0,
-                  backgroundColor: '#ffffff',
+                  backgroundColor: 'var(--folio-panel)',
                   boxShadow: '0 4px 12px rgba(0,0,0,0.15)',
                   border: '1px solid var(--folio-border, #e5e7eb)',
                   borderRadius: 6,
@@ -231,7 +231,7 @@ export const SheetTabBar: React.FC<SheetTabBarProps> = ({
                     padding: '2px 4px',
                     borderRadius: 3,
                     border: '1px solid #d1d5db',
-                    backgroundColor: '#f9fafb',
+                    backgroundColor: 'var(--folio-bg)',
                     cursor: 'pointer',
                   }}
                 >

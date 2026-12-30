@@ -23,12 +23,12 @@ import { clampPageSetup, mmToTwip, PAGE_MM, readPageSetup, type PageSetup } from
 import {
   hasChromeContent,
   isStoryEmpty,
-  type ChromeParagraph,
   type ChromeRun,
   type ChromeStory,
   type ChromeZone,
   type DocumentChrome,
 } from '../chrome';
+import { fittedPixelSize, rasterPixelSize } from '../../media/clipboardRaster';
 
 function getAlignment(styleAttr: string | null): (typeof AlignmentType)[keyof typeof AlignmentType] {
   if (!styleAttr) return AlignmentType.LEFT;
@@ -63,11 +63,58 @@ interface RunStyleContext {
   font?: string;
 }
 
-function extractRuns(
-  node: Node,
-  ctx: RunStyleContext = {}
-): Array<TextRun | ExternalHyperlink | FootnoteReferenceRun> {
-  const runs: Array<TextRun | ExternalHyperlink | FootnoteReferenceRun> = [];
+type DocxImageType = 'png' | 'jpg' | 'gif' | 'bmp';
+
+/** Body pictures are data URLs. ImageRun has no WebP type; paste converts WebP to PNG first. */
+function imageRunFromElement(el: HTMLElement): ImageRun | null {
+  const parsed = parseDataImage(el.getAttribute('src') || '');
+  if (!parsed) return null;
+  const intrinsic = rasterPixelSize(parsed.bytes);
+  const widthAttr = Number(el.getAttribute('width'));
+  const heightAttr = Number(el.getAttribute('height'));
+  const box =
+    widthAttr > 0 && heightAttr > 0
+      ? fittedPixelSize(widthAttr, heightAttr)
+      : intrinsic
+        ? fittedPixelSize(intrinsic.width, intrinsic.height)
+        : { width: 48, height: 48 };
+  return new ImageRun({
+    data: parsed.bytes,
+    type: parsed.type,
+    transformation: box,
+  });
+}
+
+function parseDataImage(src: string): { type: DocxImageType; bytes: Uint8Array } | null {
+  if (!src.startsWith('data:image/')) return null;
+  const comma = src.indexOf(',');
+  if (comma < 0) return null;
+  const header = src.slice(5, comma).toLowerCase();
+  if (!header.startsWith('image/') || !header.includes(';base64')) return null;
+  const mime = header.slice('image/'.length).split(';')[0];
+  const type: DocxImageType | null =
+    mime === 'png' ? 'png' : mime === 'jpeg' || mime === 'jpg' ? 'jpg' : mime === 'gif' ? 'gif' : mime === 'bmp' ? 'bmp' : null;
+  if (!type) return null;
+  try {
+    const bytes = decodeBase64(src.slice(comma + 1).replace(/\s/g, ''));
+    if (bytes.byteLength === 0) return null;
+    return { type, bytes };
+  } catch {
+    return null;
+  }
+}
+
+function decodeBase64(value: string): Uint8Array {
+  const binary = atob(value);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+type DocRun = TextRun | ImageRun | ExternalHyperlink | FootnoteReferenceRun;
+
+function extractRuns(node: Node, ctx: RunStyleContext = {}): DocRun[] {
+  const runs: DocRun[] = [];
 
   if (node.nodeType === Node.TEXT_NODE) {
     const text = node.textContent || '';
@@ -100,6 +147,12 @@ function extractRuns(
 
     if (tag === 'br') {
       runs.push(new TextRun({ break: 1 }));
+      return runs;
+    }
+
+    if (tag === 'img') {
+      const image = imageRunFromElement(el);
+      if (image) runs.push(image);
       return runs;
     }
 
@@ -293,17 +346,9 @@ export async function exportDocx(
   chrome?: DocumentChrome | null,
   footnotes?: Array<{ id: string; text: string }> | null
 ): Promise<Blob> {
-  let docElement: HTMLElement;
-  if (typeof DOMParser !== 'undefined') {
-    const parser = new DOMParser();
-    const parsed = parser.parseFromString(htmlContent, 'text/html');
-    docElement = parsed.body;
-  } else {
-    // Node.js testing environment fallback
-    const { JSDOM } = await import('jsdom');
-    const dom = new JSDOM(htmlContent);
-    docElement = dom.window.document.body;
-  }
+  const parser = new DOMParser();
+  const parsed = parser.parseFromString(htmlContent, 'text/html');
+  const docElement = parsed.body;
 
   const paragraphsOrTables: Array<Paragraph | Table | TableOfContents> = [];
 
@@ -451,12 +496,21 @@ export async function exportDocx(
         const cells = Array.from(r.querySelectorAll('th, td'));
         return new TableRow({
           children: cells.map((c) => {
+            const bgAttr = c.getAttribute('data-background') || (c as HTMLElement).style.backgroundColor;
+            let shadingHex: string | undefined;
+            if (bgAttr) {
+              const hexMatch = bgAttr.match(/#?([a-f\d]{6})/i);
+              if (hexMatch) {
+                shadingHex = hexMatch[1].toUpperCase();
+              }
+            }
             return new TableCell({
               children: [
                 new Paragraph({
                   children: extractRuns(c),
                 }),
               ],
+              shading: shadingHex ? { fill: shadingHex } : undefined,
               borders: {
                 top: { style: BorderStyle.SINGLE, size: 1, color: 'D8D3C8' },
                 bottom: { style: BorderStyle.SINGLE, size: 1, color: 'D8D3C8' },

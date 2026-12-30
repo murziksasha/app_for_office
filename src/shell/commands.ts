@@ -48,7 +48,11 @@ export const commands: FolioCommand[] = [
     labelKey: 'ribbon.saveAs',
     kinds: ['any'],
     run: (ctx) => {
-      ctx?.onSaveAs?.() || ctx?.saveAs?.();
+      if (ctx?.onSaveAs) {
+        ctx.onSaveAs();
+      } else {
+        ctx?.saveAs?.();
+      }
     },
     shortcut: 'F12',
   },
@@ -369,12 +373,69 @@ export const commands: FolioCommand[] = [
     },
   },
   {
+    id: 'pdfMerge',
+    labelKey: 'ribbon.mergePdfs',
+    kinds: ['pdf'],
+    run: (ctx) => {
+      ctx?.openPdfTools?.('merge');
+    },
+  },
+  {
+    id: 'pdfExtract',
+    labelKey: 'ribbon.extractPages',
+    kinds: ['pdf'],
+    run: (ctx) => {
+      ctx?.openPdfTools?.('split');
+    },
+  },
+  {
+    id: 'pdfRotate',
+    labelKey: 'ribbon.rotatePage',
+    kinds: ['pdf'],
+    run: (ctx) => {
+      ctx?.openPdfTools?.('rotate');
+    },
+  },
+  {
     id: 'shortcuts',
     labelKey: 'shortcuts.title',
     kinds: ['any'],
     shortcut: '?',
     run: (ctx) => {
       ctx?.openShortcuts?.();
+    },
+  },
+  {
+    id: 'searchTabs',
+    labelKey: 'tabSearch.title',
+    kinds: ['any'],
+    shortcut: 'Ctrl+Shift+F',
+    run: (ctx) => {
+      ctx?.openTabSearch?.();
+    },
+  },
+  {
+    id: 'compareDocuments',
+    labelKey: 'diff.title',
+    kinds: ['document'],
+    run: (ctx) => {
+      ctx?.openCompareDocument?.();
+    },
+  },
+  {
+    id: 'mailMerge',
+    labelKey: 'mailMerge.title',
+    kinds: ['document'],
+    run: (ctx) => {
+      ctx?.openMailMerge?.();
+    },
+  },
+  {
+    id: 'exportHandouts',
+    labelKey: 'handouts.title',
+    kinds: ['presentation'],
+    run: (ctx) => {
+      ctx?.openHandoutExport?.();
     },
   },
 ];

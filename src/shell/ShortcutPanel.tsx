@@ -31,6 +31,7 @@ const SHORTCUT_LIST: ShortcutItem[] = [
   { keys: ['Ctrl', 'Z'], descriptionKey: 'ribbon.undo', category: 'navigation' },
   { keys: ['Ctrl', 'Y'], descriptionKey: 'ribbon.redo', category: 'navigation' },
   { keys: ['Ctrl', 'F'], descriptionKey: 'find.action', category: 'navigation' },
+  { keys: ['Ctrl', 'Shift', 'F'], descriptionKey: 'tabSearch.title', category: 'navigation' },
   { keys: ['Ctrl', 'H'], descriptionKey: 'find.replace', category: 'navigation', kinds: ['document'] },
   { keys: ['F5'], descriptionKey: 'slides.startShow', category: 'navigation', kinds: ['presentation'] },
   { keys: ['Shift', 'F5'], descriptionKey: 'slides.startCurrent', category: 'navigation', kinds: ['presentation'] },
@@ -96,7 +97,7 @@ export const ShortcutPanel: React.FC<ShortcutPanelProps> = ({ open, onClose, act
         style={{
           width: '640px',
           maxHeight: '80vh',
-          backgroundColor: 'var(--folio-page)',
+          backgroundColor: 'var(--folio-panel)',
           border: '1px solid var(--folio-border)',
           borderRadius: '8px',
           boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.15), 0 8px 10px -6px rgba(0, 0, 0, 0.1)',
@@ -214,7 +215,7 @@ export const ShortcutPanel: React.FC<ShortcutPanelProps> = ({ open, onClose, act
                             key={kIdx}
                             style={{
                               padding: '2px 6px',
-                              backgroundColor: 'var(--folio-page)',
+                              backgroundColor: 'var(--folio-panel)',
                               border: '1px solid var(--folio-border)',
                               borderRadius: '3px',
                               fontSize: '10px',

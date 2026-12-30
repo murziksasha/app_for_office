@@ -22,14 +22,15 @@ Storing Tiptap JSON guarantees consistent document semantics, eliminates HTML pa
 ### The Rule
 Spreadsheets are modeled as an array of sheet objects matching FortuneSheet specifications:
 - Each sheet contains an `id`, `name`, `status`, `order`, optional tab `color` hex string, `row`, `column`, and cell data matrix `data[r][c]`.
-- Each cell contains calculated values `v`, formatted text `m`, formula strings `f`, number formats `ct: { fa, t }` (including General, `0.00`, thousands `#,##0`, currency `#,##0.00`, percent `0%`, date `yyyy-MM-dd`, and time `hh:mm`), and styling attributes (bold `bl`, italic `it`, underline `un`, wrap `tb`, fill color `bg`, text color `fc`, alignment `ht`/`vt`). A merged block stores `mc` on the cells and `config.merge` on the sheet.
-- Sheet `config` also stores column widths, row heights, and `borderInfo`. `frozen` is the freeze pane. `filter_select` is the autofilter range. `conditionalFormats` stores an array of `{ id, range, kind: 'greater' | 'less' | 'scale', value?: number, colors: string[] }` beside `config`, with previous cell fills saved in `conditionalBase` so clearing rules restores them. Charts, pivot tables, and macros are not part of the model.
+- Each cell contains calculated values `v`, formatted text `m`, formula strings `f`, number formats `ct: { fa, t }` (including General, `0.00`, thousands `#,##0`, currency `#,##0.00`, percent `0%` and `0.0%`, date `yyyy-MM-dd`, weekday `ddd`, and time `hh:mm`), and styling attributes (bold `bl`, italic `it`, underline `un`, wrap `tb`, fill color `bg`, text color `fc`, alignment `ht`/`vt`). A date is stored as an Excel serial in `v` with `ct.t` of `d`. An unknown `ct.fa` keeps that code; `m` stays the imported display text, and a later recalculation uses the general number form. A merged block stores `mc` on the cells and `config.merge` on the sheet.
+- Sheet `config` also stores column widths, row heights, and `borderInfo`. `frozen` is the freeze pane. `filter_select` is the autofilter range. `conditionalFormats` stores an array of `{ id, range, kind: 'greater' | 'less' | 'equal' | 'scale', value?: number, matchText?: string, colors: string[], fontColor?: string }` beside `config`, with previous cell fills saved in `conditionalBase` and previous font colors in `conditionalFontBase` so clearing rules restores them. `printSetup` stores `orientation` (`portrait` or `landscape`), `fitPagesWide`, `fitPagesTall`, and optional `paperSize` (the Excel paper code from the file, such as `1` for Letter and `9` for A4). Charts, pivot tables, and macros are not part of the model.
+- Workbook names live on `spreadsheetNames`, beside the sheet array: `{ name, kind: 'range' | 'const', ref?, value? }`. A missing field means the book has no names. A draft saved before names existed is still the sheet array. A book that has names is stored as `{ sheets, names }`. Opening that draft restores both. A name is one range or a constant. Names that point at another file are not stored. A circular formula stores `#CYCLE!`.
 
 ### The Reason
 Maintaining sheet models as structured cell matrices separates raw mathematical formulas and formatting rules from UI canvas drawing.
 
 ### The Check
-`tests/spreadsheet.test.ts` verifies that multi-sheet workbooks preserve sheet names, numbers, strings, and cell formulas across XLSX and CSV/TSV import and export.
+`tests/spreadsheet.test.ts` verifies that multi-sheet workbooks preserve sheet names, numbers, strings, and cell formulas across XLSX and CSV/TSV import and export. `tests/spreadsheet_pro.test.ts` verifies cross-sheet formulas, sheet spans, date serials, number formats, list validations, conditional formatting, defined names, and landscape page setup, including `paperSize` and unknown format codes.
 
 ---
 
@@ -135,9 +136,11 @@ Data validation rules on a spreadsheet sheet are held in `FortuneSheetData.dataV
 interface DataValidationRule {
   range: { row: [number, number]; column: [number, number] };
   list: string[];
+  source?: { kind: 'list' } | { kind: 'range'; ref: string };
+  errorStyle?: 'stop' | 'warning' | 'information';
 }
 ```
-Validation applies to any cell whose coordinate `(row, col)` satisfies `row ∈ [r0, r1]` and `col ∈ [c0, c1]`. Values not contained in `list` are marked invalid. On XLSX export, rules are written to `worksheet.getCell(r, c).dataValidation = { type: 'list', allowBlank: true, formulae: ['"..."'] }`. On import, list validations are converted to `DataValidationRule`. Non-list validations are reported via `ImportReport.warnings` and omitted without corrupting cell content.
+Validation applies to any cell whose coordinate `(row, col)` satisfies `row ∈ [r0, r1]` and `col ∈ [c0, c1]`. A literal list is stored in `list`. A range source such as `Справочники!$C$6:$C$10` is stored in `source` and resolved from that sheet when the dropdown opens. Values not contained in the resolved list are marked invalid. `errorStyle: 'stop'` refuses a typed value that is not in the list. On XLSX export, one list validation is written for the rectangle: a quoted literal, or the range formula unchanged. On import, list validations are converted to `DataValidationRule`. Non-list validations are reported via `ImportReport.warnings` and omitted without corrupting cell content.
 
 ### Reason
 Structured sheets need dropdown constraints for discrete fields without losing non-conforming data or breaking file interchange with other spreadsheet processors.

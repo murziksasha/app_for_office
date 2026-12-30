@@ -6,7 +6,6 @@ import {
   applySheetFormat,
   captureDocumentFormat,
   captureSheetFormat,
-  formatPainter,
   FormatPainterManager,
 } from '../src/shell/formatPainter';
 

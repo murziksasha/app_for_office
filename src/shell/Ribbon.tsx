@@ -1,131 +1,39 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { WorkbookInstance } from '@fortune-sheet/react';
-import { DraftItem, EditorState, DocumentKind, RecentItem, SlideElement } from '../types';
+import { DraftItem, EditorState, DocumentKind, RecentItem } from '../types';
 import type { SlideCommandState, SlideEditorHandle } from '../slides/SlideEditor';
-import {
-  autoSumSheet,
-  clearSheetSelection,
-  deleteSheetAxis,
-  fillSheetSelection,
-  freezeSheet,
-  freezeSheetAtSelection,
-  insertSheetAxis,
-  mergeSheetSelection,
-  setSheetBorder,
-  setSheetFill,
-  setSheetNumberFormat,
-  setSheetPrintSetup,
-  setSheetStyle,
-  sortSheetSelection,
-  toggleSheetFilter,
-  toggleSheetMark,
-  toggleSheetWrap,
-  unfreezeSheet,
-  unmergeSheetSelection,
-  addSheetDataValidation,
-} from '../spreadsheet/sheetCommands';
-import { PrintSetupDialog } from '../spreadsheet/PrintSetupDialog';
-import { defaultPrintSetup } from '../spreadsheet/sheetPrint';
-import { clearFormatting } from '../document/clearFormatting';
-import { applyDocumentStyle } from '../document/styles';
-import {
-  useFormatPainter,
-  formatPainter,
-  captureDocumentFormat,
-  captureSheetFormat,
-} from './formatPainter';
 import { RibbonGroup } from './ribbon/RibbonGroup';
 import { tabsFor, type RibbonTab } from './ribbon/tabs';
 import { commandRow } from './ribbon/shared';
+import { PdfToolsPane } from './ribbon/pdfRibbon';
+import type { PdfToolMode } from '../pdf/pdfTools';
 import { DocumentHome, DocumentInsert, DocumentReferences, DocumentLayout, DocumentView, TableTab, PictureTab } from './ribbon/documentRibbon';
+import { ImagePictureTab, ImageViewTab } from './ribbon/imageRibbon';
+import type { ImageEditorHandle } from '../image/ImageViewer';
 import { SheetHome, SheetInsert, SheetLayout, SheetData, SheetView } from './ribbon/sheetRibbon';
 import { SlideHome, SlideInsert, SlideDesign, SlideShowTab, SlideView } from './ribbon/slideRibbon';
-import { RibbonButton, ribbonFieldStyle } from './ribbon/RibbonButton';
+import { RibbonButton } from './ribbon/RibbonButton';
 import { LanguageButton } from './LanguageButton';
-import { i18n, t } from '../i18n/instance';
+import { ThemeToggle } from './ThemeToggle';
+import { t } from '../i18n/instance';
 import { Backstage } from './Backstage';
 import { LinkDialog } from './LinkDialog';
 import { CommandSearch } from './CommandSearch';
 import { QuickAccess } from './QuickAccess';
+import { FileDriveButton } from '../drive/FileDriveButton';
 import { handleKeyTipKey, TAB_KEY_TIPS, type KeyTipMode } from './keyTips';
-import type { JSONContent } from '@tiptap/core';
-import { formatMargin, marginUnit, pageSetupFromDoc, parseMargin, type PageSetup } from '../document/pageSetup';
 import {
   Save,
   Printer,
-  X,
-  Undo2,
-  Redo2,
-  Bold,
-  Italic,
-  Underline,
-  Strikethrough,
-  AlignLeft,
-  AlignCenter,
-  AlignRight,
-  AlignJustify,
-  List,
-  ListOrdered,
   Table as TableIcon,
-  Image as ImageIcon,
-  Link as LinkIcon,
-  Minus,
   FilePlus,
   FolderOpen,
   SaveAll,
   FileText,
-  Search,
-  Highlighter,
-  Indent as IndentIcon,
-  Outdent as OutdentIcon,
-  SeparatorHorizontal,
-  Scissors,
-  Copy,
-  ClipboardPaste,
   Presentation,
-  Type,
-  Video,
-  Square,
-  Circle,
-  Triangle,
-  Trash2,
   ChevronUp,
   ChevronDown,
-  WrapText,
-  Eraser,
-  Plus,
-  Grid,
-  LayoutGrid,
-  Palette,
-  BringToFront,
-  SendToBack,
-  AlignStartHorizontal,
-  AlignCenterHorizontal,
-  AlignEndHorizontal,
-  AlignStartVertical,
-  AlignCenterVertical,
-  AlignEndVertical,
-  AlignHorizontalDistributeCenter,
-  AlignVerticalDistributeCenter,
-  Paintbrush,
-  Superscript,
-  Subscript,
-  RemoveFormatting,
-  Merge,
-  Split,
-  Grid2x2,
-  Pin,
-  PinOff,
-  ArrowDownAZ,
-  ArrowDownZA,
-  ListFilter,
-  Sigma,
-  SpellCheck,
 } from 'lucide-react';
-
-const DOC_FONT_SIZES = ['8pt', '9pt', '10pt', '11pt', '12pt', '14pt', '16pt', '18pt', '20pt', '24pt', '28pt', '36pt', '48pt', '72pt'];
-const SHEET_FONT_SIZES = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 36];
-const SLIDE_FONT_SIZES = [12, 14, 16, 18, 20, 24, 28, 32, 36, 44, 54, 72];
 
 interface RibbonProps {
   editorState: EditorState;
@@ -140,14 +48,20 @@ interface RibbonProps {
   onOpen: () => void;
   onSavePdf?: () => void;
   onEditAsDocument?: () => void;
+  onOpenPdfTools?: (mode: PdfToolMode) => void;
+  onCompareDocument?: () => void;
+  onMailMerge?: () => void;
+  onExportHandout?: () => void;
   onOpenReport?: () => void;
   onFind?: () => void;
+  onOpenTabSearch?: () => void;
   recentFiles?: RecentItem[];
   drafts?: DraftItem[];
   onOpenRecent?: (item: RecentItem) => void;
   onRestoreDraft?: (draft: DraftItem) => void;
   onDismissDraft?: (draft: DraftItem) => void;
   slideCommands?: React.RefObject<SlideEditorHandle | null>;
+  imageCommands?: React.RefObject<ImageEditorHandle | null>;
   slideState?: SlideCommandState;
   sheetApi?: React.RefObject<WorkbookInstance | null>;
   onStartSlideshow?: (mode: 'beginning' | 'current') => void;
@@ -156,6 +70,7 @@ interface RibbonProps {
   templates?: any[];
   showOutline?: boolean;
   onToggleOutline?: () => void;
+  onOpenDrive?: () => void;
 }
 
 export function getContextualTabs(isTable?: boolean, isPicture?: boolean): string[] {
@@ -169,7 +84,8 @@ const RIBBON_COLLAPSED_KEY = 'folio_ribbon_collapsed';
 
 export const Ribbon: React.FC<RibbonProps> = (props) => {
   const { editorState } = props;
-  const [activeTab, setActiveTab] = useState<RibbonTab>(editorState.kind === 'pdf' ? 'file' : 'home');
+  const homeTab: RibbonTab = editorState.kind === 'pdf' ? 'file' : editorState.kind === 'image' ? 'view' : 'home';
+  const [activeTab, setActiveTab] = useState<RibbonTab>(homeTab);
   const [keyTipMode, setKeyTipMode] = useState<KeyTipMode>('none');
   const [collapsed, setCollapsed] = useState(() => {
     try {
@@ -182,7 +98,7 @@ export const Ribbon: React.FC<RibbonProps> = (props) => {
   const expandTimer = useRef<number | null>(null);
 
   useEffect(() => {
-    setActiveTab(editorState.kind === 'pdf' ? 'file' : 'home');
+    setActiveTab(editorState.kind === 'pdf' ? 'file' : editorState.kind === 'image' ? 'view' : 'home');
   }, [editorState.kind, editorState.id]);
 
   useEffect(() => {
@@ -200,11 +116,11 @@ export const Ribbon: React.FC<RibbonProps> = (props) => {
 
   useEffect(() => {
     if (activeTab === 'table' && !isTableActive) {
-      setActiveTab('home');
-    } else if (activeTab === 'picture' && !isImageActive) {
+      setActiveTab(editorState.kind === 'image' ? 'view' : 'home');
+    } else if (activeTab === 'picture' && editorState.kind !== 'image' && !isImageActive) {
       setActiveTab('home');
     }
-  }, [activeTab, isTableActive, isImageActive]);
+  }, [activeTab, isTableActive, isImageActive, editorState.kind]);
 
   const clearExpandTimer = () => {
     if (expandTimer.current !== null) {
@@ -344,7 +260,7 @@ export const Ribbon: React.FC<RibbonProps> = (props) => {
         <Backstage
           editorState={editorState}
           docPageInfo={props.docPageInfo}
-          onClose={() => setActiveTab('home')}
+          onClose={() => setActiveTab(editorState.kind === 'image' ? 'view' : 'home')}
           onNew={props.onNew}
           onOpen={props.onOpen}
           onSave={props.onSave}
@@ -373,6 +289,7 @@ export const Ribbon: React.FC<RibbonProps> = (props) => {
         }}
       >
         {activeTab === 'file' && editorState.kind === 'pdf' && <FilePane {...props} />}
+        {activeTab === 'tools' && editorState.kind === 'pdf' && <PdfToolsPane onOpen={props.onOpenPdfTools} />}
         {activeTab === 'home' && editorState.kind === 'document' && (
           <DocumentHome editor={props.documentEditor} onFind={props.onFind} keyTipMode={keyTipMode} />
         )}
@@ -404,6 +321,12 @@ export const Ribbon: React.FC<RibbonProps> = (props) => {
         )}
         {activeTab === 'picture' && editorState.kind === 'document' && (
           <PictureTab editor={props.documentEditor} />
+        )}
+        {activeTab === 'picture' && editorState.kind === 'image' && (
+          <ImagePictureTab commands={props.imageCommands} />
+        )}
+        {activeTab === 'view' && editorState.kind === 'image' && (
+          <ImageViewTab zoom={props.zoom} onZoomChange={props.onZoomChange} />
         )}
         {activeTab === 'home' && editorState.kind === 'spreadsheet' && (
           <SheetHome api={props.sheetApi} onFind={props.onFind} />
@@ -465,6 +388,7 @@ function tabLabel(tab: RibbonTab): string {
   if (tab === 'view') return t('ribbon.view');
   if (tab === 'table') return t('ribbon.table');
   if (tab === 'picture') return t('ribbon.picture');
+  if (tab === 'tools') return t('ribbon.tools');
   return tab;
 }
 
@@ -495,7 +419,7 @@ function TabButton({
         fontSize: 13,
         fontWeight: active || file ? 600 : 500,
         backgroundColor: file && active ? 'var(--folio-accent)' : active ? 'var(--folio-panel)' : 'transparent',
-        color: file ? (active ? 'white' : 'var(--folio-teal)') : active ? 'var(--folio-ink)' : 'var(--folio-ink-muted)',
+        color: file ? (active ? 'var(--folio-accent-contrast, white)' : 'var(--folio-teal)') : active ? 'var(--folio-ink)' : 'var(--folio-ink-muted)',
         borderTopLeftRadius: 4,
         borderTopRightRadius: 4,
         borderBottom: !file && active ? '2px solid var(--folio-accent)' : '2px solid transparent',
@@ -540,7 +464,7 @@ function TitleBar(props: RibbonProps & { onInsertLink: () => void }) {
             height: 18,
             borderRadius: 3,
             backgroundColor: 'var(--folio-accent)',
-            color: 'white',
+            color: 'var(--folio-accent-contrast, white)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
@@ -549,11 +473,14 @@ function TitleBar(props: RibbonProps & { onInsertLink: () => void }) {
           <FileText size={12} />
         </div>
         <span>Folio</span>
+        {props.onOpenDrive && <FileDriveButton onClick={props.onOpenDrive} />}
       </div>
       <QuickAccess
         editorState={editorState}
         onSave={props.onSave}
         onPrint={props.onPrint}
+        onNew={() => props.onNew(editorState.kind)}
+        onOpen={props.onOpen}
         documentEditor={props.documentEditor}
         sheetApi={props.sheetApi}
         slideCommands={props.slideCommands}
@@ -621,9 +548,15 @@ function TitleBar(props: RibbonProps & { onInsertLink: () => void }) {
           applyPalette: props.slideCommands?.current?.applyPalette,
           toggleViewMode: props.slideCommands?.current?.toggleViewMode,
           toggleOutline: props.onToggleOutline,
+          openPdfTools: props.onOpenPdfTools,
+          openCompareDocument: props.onCompareDocument,
+          openMailMerge: props.onMailMerge,
+          openHandoutExport: props.onExportHandout,
+          openTabSearch: props.onOpenTabSearch,
         }}
       />
       <LanguageButton />
+      <ThemeToggle />
     </div>
   );
 }

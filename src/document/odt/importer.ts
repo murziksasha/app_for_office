@@ -123,21 +123,6 @@ export async function importOdt(
     };
   }
 
-  // Helper to extract image
-  const extractImage = async (href: string): Promise<string | null> => {
-    const cleanPath = href.replace(/^(\.\/|\/)/, '');
-    const imgFile = zip.file(cleanPath);
-    if (!imgFile) return null;
-    try {
-      const b64 = await imgFile.async('base64');
-      const ext = cleanPath.split('.').pop()?.toLowerCase() || 'png';
-      const mime = ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : `image/${ext}`;
-      return `data:${mime};base64,${b64}`;
-    } catch {
-      return null;
-    }
-  };
-
   // Helper to process inline spans and text
   const renderSpan = (sp: any): string => {
     if (!sp) return '';

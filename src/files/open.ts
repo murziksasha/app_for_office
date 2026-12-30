@@ -1,6 +1,6 @@
 import { detectFileType } from './detect';
 import { addRecentFile } from './recent';
-import { EditorState, SupportedFormat } from '../types';
+import { EditorState } from '../types';
 import { importDocx } from '../document/docx/importer';
 import { importOdt } from '../document/odt/importer';
 import { importRtf } from '../document/rtf/importer';
@@ -12,6 +12,7 @@ import { importXlsx, importCsvTsv } from '../spreadsheet/adapters';
 import { importPptx } from '../slides/pptxAdapter';
 import { t } from '../i18n/instance';
 import { stampClean } from './tabs';
+import { importRequiresSaveCopy } from './session';
 
 function documentWithSetup(
   html: string,
@@ -23,7 +24,7 @@ function documentWithSetup(
   if (pageSetup) doc = applyPageSetup(doc, pageSetup);
   if (chrome) doc = applyDocChrome(doc, chrome);
   if (footnotes && footnotes.length) {
-    doc.attrs = { ...(doc.attrs || {}), footnotes };
+    doc.attrs = { ...doc.attrs, footnotes };
   }
   return doc;
 }
@@ -119,8 +120,9 @@ export async function loadFileToEditor(
 
     case 'spreadsheet': {
       if (detection.format === 'xlsx' || detection.format === 'pmdx') {
-        const { sheets, report } = await importXlsx(buffer, fileName);
+        const { sheets, names, report } = await importXlsx(buffer, fileName);
         editorState.spreadsheetData = sheets;
+        editorState.spreadsheetNames = names;
         editorState.importReport = report;
       } else if (detection.format === 'csv') {
         const text = textDecoder.decode(buffer);
@@ -148,6 +150,11 @@ export async function loadFileToEditor(
       editorState.pdfData = new Uint8Array(buffer);
       break;
     }
+
+    case 'image': {
+      editorState.imageData = new Uint8Array(buffer);
+      break;
+    }
   }
 
   if (detection.isMacroFile) {
@@ -166,6 +173,10 @@ export async function loadFileToEditor(
     });
     editorState.importReport.skippedFeatures.push(t('dialog.vbaItem'));
   }
+
+  // Importers rebuild these packages from the editable model. A reported omission
+  // means writing to the original path could permanently remove source content.
+  editorState.requiresSaveCopy = importRequiresSaveCopy(editorState.importReport);
 
   // Register in recent files
   await addRecentFile({

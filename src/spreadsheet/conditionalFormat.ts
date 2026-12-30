@@ -1,13 +1,17 @@
 import type { FortuneSheetData, FortuneCell } from './adapters';
 
-export type ConditionalFormatKind = 'greater' | 'less' | 'scale';
+export type ConditionalFormatKind = 'greater' | 'less' | 'equal' | 'scale';
 
 export interface ConditionalFormatRule {
   id: string;
   range: { row: [number, number]; column: [number, number] };
   kind: ConditionalFormatKind;
   value?: number;
+  /** Text compared by an `equal` rule, such as a status label. */
+  matchText?: string;
   colors: string[];
+  /** Font color applied together with the fill when the rule matches. */
+  fontColor?: string;
 }
 
 function parseHex(hex: string): [number, number, number] {
@@ -65,12 +69,41 @@ function getNumericValue(cell: FortuneCell | null): number | null {
   return null;
 }
 
+function cellText(cell: FortuneCell | null): string {
+  if (!cell) return '';
+  if (cell.m != null && cell.m !== '') return String(cell.m);
+  if (cell.v == null) return '';
+  return String(cell.v);
+}
+
+function paintMatch(
+  sheet: FortuneSheetData,
+  cell: FortuneCell,
+  key: string,
+  base: Record<string, string | undefined>,
+  fonts: Record<string, string | undefined>,
+  fill: string | undefined,
+  fontColor: string | undefined,
+) {
+  if (fill) {
+    if (!(key in base)) base[key] = cell.bg;
+    cell.bg = fill;
+  }
+  if (fontColor) {
+    if (!(key in fonts)) fonts[key] = cell.fc;
+    cell.fc = fontColor;
+  }
+  sheet.conditionalBase = base;
+  sheet.conditionalFontBase = fonts;
+}
+
 export function applyConditionalFormatting(sheet: FortuneSheetData): FortuneSheetData {
   if (!sheet.conditionalFormats || sheet.conditionalFormats.length === 0) {
     return sheet;
   }
 
-  const base: Record<string, string | undefined> = { ...(sheet.conditionalBase || {}) };
+  const base: Record<string, string | undefined> = { ...sheet.conditionalBase };
+  const fonts: Record<string, string | undefined> = { ...sheet.conditionalFontBase };
 
   for (const rule of sheet.conditionalFormats) {
     const r0 = Math.min(...rule.range.row);
@@ -104,9 +137,26 @@ export function applyConditionalFormatting(sheet: FortuneSheetData): FortuneShee
           }
         }
       }
+    } else if (rule.kind === 'equal') {
+      const target = (rule.matchText ?? String(rule.value ?? '')).trim().toLowerCase();
+      const fill = rule.colors[0];
+      for (let r = r0; r <= r1; r++) {
+        for (let c = c0; c <= c1; c++) {
+          const cell = sheet.data[r]?.[c];
+          if (!cell) continue;
+          const key = `${r}_${c}`;
+          const match = cellText(cell).trim().toLowerCase() === target;
+          if (match) {
+            paintMatch(sheet, cell, key, base, fonts, fill, rule.fontColor);
+          } else if (key in base || key in fonts) {
+            if (key in base) cell.bg = base[key];
+            if (key in fonts) cell.fc = fonts[key];
+          }
+        }
+      }
     } else {
       const targetVal = rule.value ?? 0;
-      const fill = rule.colors[0] || '#f87171';
+      const fill = rule.colors[0] || (rule.fontColor ? undefined : '#f87171');
 
       for (let r = r0; r <= r1; r++) {
         for (let c = c0; c <= c1; c++) {
@@ -117,12 +167,10 @@ export function applyConditionalFormatting(sheet: FortuneSheetData): FortuneShee
           if (num !== null && cell) {
             const match = rule.kind === 'greater' ? num > targetVal : num < targetVal;
             if (match) {
-              if (!(key in base)) {
-                base[key] = cell.bg;
-              }
-              cell.bg = fill;
-            } else if (key in base) {
-              cell.bg = base[key];
+              paintMatch(sheet, cell, key, base, fonts, fill, rule.fontColor);
+            } else if (key in base || key in fonts) {
+              if (key in base) cell.bg = base[key];
+              if (key in fonts) cell.fc = fonts[key];
             }
           }
         }
@@ -131,6 +179,7 @@ export function applyConditionalFormatting(sheet: FortuneSheetData): FortuneShee
   }
 
   sheet.conditionalBase = base;
+  sheet.conditionalFontBase = fonts;
   return sheet;
 }
 
@@ -142,6 +191,7 @@ export function clearConditionalFormatting(sheet: FortuneSheetData, ruleId?: str
     : [...sheet.conditionalFormats];
 
   const base = sheet.conditionalBase || {};
+  const fonts = sheet.conditionalFontBase || {};
 
   for (const rule of rulesToClear) {
     const r0 = Math.min(...rule.range.row);
@@ -161,6 +211,11 @@ export function clearConditionalFormatting(sheet: FortuneSheetData, ruleId?: str
           }
           delete base[key];
         }
+        if (cell && key in fonts) {
+          if (fonts[key] !== undefined) cell.fc = fonts[key];
+          else delete cell.fc;
+          delete fonts[key];
+        }
       }
     }
   }
@@ -169,6 +224,7 @@ export function clearConditionalFormatting(sheet: FortuneSheetData, ruleId?: str
     ? sheet.conditionalFormats.filter((r) => r.id !== ruleId)
     : [];
   sheet.conditionalBase = base;
+  sheet.conditionalFontBase = fonts;
 
   return sheet;
 }

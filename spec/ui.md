@@ -5,7 +5,7 @@
 ### The Rule
 Interface chrome uses neutral surfaces, hairline borders, and one editor accent. Document is blue (`#0f6cbd`), Spreadsheet is green (`#107c41`), and Presentation is orange (`#c43e1c`). Home and PDF use the document blue. `--folio-accent` carries the active accent. `--folio-teal` is an alias of that accent so older chrome rules follow the open editor.
 
-A `ThemePreference` of `system`, `light`, or `dark` is stored as `folio_theme`. The default is `system`. `src/shell/theme.ts` writes `data-theme` on the document element. Settings offers the three choices. Theme changes recolor chrome only: document pages, cell values, slide artwork, and exported files keep their authored colors. The page surface stays white.
+A `ThemePreference` of `system`, `light`, or `dark` is stored as `folio_theme`. The default is `system`. `src/shell/theme.ts` writes `data-theme` on the document element. Settings offers the three choices. In addition, a quick two-state theme toggle sits immediately to the right of the UA/EN language button on the start screen header and in the title row of an open file. It displays a sun icon in dark mode and a moon icon in light mode with localized tooltip and accessible name, switching between light and dark on click and persisting an explicit choice in `folio_theme` (if `system` was active, clicking saves the opposite of the current resolved theme). Theme changes recolor chrome only: document pages, cell values, slide artwork, and exported files keep their authored colors. The page surface stays white.
 
 ### The Reason
 The refreshed office chrome stays quiet so the file, not the frame, carries the color. Light and dark themes match the system without recoloring saved work.
@@ -49,7 +49,7 @@ File groups are New, Open, Save, Print, and Settings. Save as PDF is absent on a
 
 A chevron at the right of the tab row, Ctrl+F1, or a double-click on a ribbon tab collapses or expands the tool strip. A single click selects that tab. When the strip is hidden, a single click also shows that tab’s tools. Tab names stay. PDF’s only tab is File, so collapsing hides the File pane until File is clicked again. The choice is stored on this machine as `folio_ribbon_collapsed` (`1` or `0`) and restored the next time the ribbon mounts.
 
-The title row combines the Folio mark, Quick Access (Save, Undo, Redo, Print), the file name, command search, and the language control. Save As, Print setup, and the other file operations stay in File. The language button shows `EN` or `UA` for the language in use. Its tooltip names the other language. One click switches every Folio-owned label immediately. Document, cell, and slide text stays as written. The last choice is stored as `folio_ui_lang` and wins over detection on the next launch. With no saved choice, the desktop build reads the Windows country and starts in Ukrainian when that country is `UA`. Any other country follows the Windows display language. The browser build uses `navigator.language`.
+The title row combines the Folio mark, Quick Access (Save, Undo, Redo, Print), the file name, command search, the language control, and the quick theme toggle immediately to the right of the language control. Save As, Print setup, and the other file operations stay in File. The language button shows `EN` or `UA` for the language in use. Its tooltip names the other language. One click switches every Folio-owned label immediately. Document, cell, and slide text stays as written. The last choice is stored as `folio_ui_lang` and wins over detection on the next launch. With no saved choice, the desktop build reads the Windows country and starts in Ukrainian when that country is `UA`. Any other country follows the Windows display language. The browser build uses `navigator.language`.
 
 The ribbon does not include dictation, designer assistance, add-ins, sharing, ink drawing, transitions, animations, a presenter view, mailings, or comments.
 
@@ -74,7 +74,7 @@ Settings is a dialog rendered with the interface theme and a single section list
    - Author email: `1versuses1@gmail.com` (presented as plain text and a `mailto:` link, without network requests).
    - Author phone: `063 556 70 90` (plain text).
    - Author place: `Ukraine, Chornomorsk` in English, `Україна, Чорноморськ` in Ukrainian.
-2. **General**: Repeats the existing language switch (`EN` / `UA`) and the appearance switch (`System` / `Light` / `Dark`). Language updates UI strings immediately and is stored in `folio_ui_lang`. Appearance is stored in `folio_theme`. The title-bar and start-screen language buttons stay.
+2. **General**: Repeats the existing language switch (`EN` / `UA`) and the appearance switch (`System` / `Light` / `Dark`). Language updates UI strings immediately and is stored in `folio_ui_lang`. Appearance is stored in `folio_theme`. The title-bar and start-screen language buttons and quick theme toggles stay.
 
 Settings is reachable from:
 - The start screen header, beside the language button.
@@ -242,7 +242,8 @@ Multi-sheet workbooks require direct visual management of sheet identity, color 
 - When an active cell is within a validated range, a floating dropdown picker (`[data-testid="folio-validation-dropdown"]`) appears allowing single-choice selection from the allowed items.
 - Selecting an item updates both the sheet cell value and the formula bar (`#luckysheet-functionbox-cell`).
 - If a cell contains an invalid value not in the permitted list, the picker highlights with an invalid value warning (`#f59e0b`).
-- Validation rules round-trip through XLSX via ExcelJS cell data validations with `type: 'list'` and `formulae: ['"Item1,Item2"']`. Unsupported validation kinds (e.g. custom formulas) warn on import and leave cell values intact.
+- Validation rules round-trip through XLSX via ExcelJS list validations with `type: 'list'` and `formulae: ['"Item1,Item2"']`, or a range formula such as `Справочники!$C$6:$C$10`. The dropdown shows the current non-empty values of that range. Unsupported validation kinds (e.g. custom formulas) warn on import and leave cell values intact.
+- Conditional formatting from the file is applied on the grid. Greater-than and less-than rules compare numbers. Equal rules compare text. A matching rule sets the fill and, when the rule has one, the font color.
 
 ### The Reason
 Constrained data entry with dropdown lists prevents errors, enforces consistency in tabular records, and aligns with ExcelJS/OpenXML spreadsheet validation patterns.
@@ -258,7 +259,7 @@ Constrained data entry with dropdown lists prevents errors, enforces consistency
 ### The Rule
 - The Spreadsheet ribbon includes a dedicated **Layout** tab alongside File, Home, and Insert:
   - **Page Setup group**: includes controls for Fit to Width (`fitWidth`), Repeat Header Row (`repeatHeaderRow`), Gridlines (`gridlines`), and a Print Setup dialog launcher (`[data-testid="folio-sheet-print-dialog"]`).
-- `printSetup` is stored on the active sheet model (`FortuneSheetData.printSetup`) as `{ fitWidth: boolean, repeatHeaderRow: boolean, gridlines: boolean }`, defaulting to all false flags.
+- `printSetup` is stored on the active sheet model (`FortuneSheetData.printSetup`) as `{ fitWidth: boolean, repeatHeaderRow: boolean, gridlines: boolean }`, defaulting to all false flags, and also keeps `orientation`, `fitPagesWide`, `fitPagesTall`, and `paperSize` when the file has them.
 - **Print Setup Dialog**: Modal dialog presenting checkbox controls for Fit to Width, Repeat Header Row, and Gridlines, with Cancel and OK buttons. Canceling leaves the sheet configuration untouched; confirming commits the new setup.
 - **Export & Print Fidelity**:
   - `exportPdf`: scales wide sheets to available printable width when `fitWidth` is true via `calculateFitWidthScale`; repeats header row 0 on subsequent pages when `repeatHeaderRow` is true; draws borders when `gridlines` or explicit cell borders are active.
@@ -394,12 +395,15 @@ Centralizing document lifecycle commands, properties, statistics, templates, and
 ## 22. Local Offline Templates
 
 ### The Rule
-- The application ships 2 built-in local offline templates per document kind (6 total, located in `src/templates/index.ts`):
-  - **Document**:
+- The application ships 9 built-in local offline templates in `src/templates/index.ts`:
+  - **Document** (4):
     - *Project Report* (`doc-report`): Executive summary, deliverables progress, and action items table.
     - *Professional Resume* (`doc-resume`): Candidate header, experience details, bullet points, and education.
+    - *Cover Letter* (`doc-cover-letter`): Date, recipient, body, and closing.
+    - *Service Agreement* (`doc-contract`): Parties, scope, term, payment, and a signature table.
   - **Spreadsheet**:
     - *Monthly Budget* (`sheet-budget`): Expense categories, planned vs actual columns, and difference formulas (`=B2-C2`).
+    - *Month* (`sheet-month`): Sheets «Справочники», `1`–`31`, «Свод», and «Дашборд». The summary uses `SUM` across `'1:31'`. Each day sheet lists statuses from the directory and paints an equal status.
     - *Commercial Invoice* (`sheet-invoice`): Header details, itemized table with quantities, unit prices, and row multiplication formulas (`=B5*C5`).
   - **Presentation**:
     - *Pitch Deck* (`pres-pitch`): 3-slide startup pitch (Title, Problem & Solution comparison, Market opportunity).
