@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dropHitsTarget, measureHomeDropTarget, type DropBox } from '../src/shell/dropTarget';
+import { dropHitsTarget, homeSurfaceAcceptsDrop, measureHomeDropTarget, type DropBox } from '../src/shell/dropTarget';
 
 const box: DropBox = { left: 10, top: 10, right: 100, bottom: 80, shown: true };
 
@@ -32,6 +32,12 @@ describe('home drop hit test', () => {
 
   it('misses when the box is not shown', () => {
     expect(dropHitsTarget({ x: 50, y: 40 }, { ...box, shown: false }, 1)).toBe(false);
+  });
+
+  it('opens a drop whenever the Home surface is visible', () => {
+    expect(homeSurfaceAcceptsDrop(box)).toBe(true);
+    expect(homeSurfaceAcceptsDrop({ ...box, shown: false })).toBe(false);
+    expect(homeSurfaceAcceptsDrop(null)).toBe(false);
   });
 
   it('treats a missing or hidden element as not shown', () => {

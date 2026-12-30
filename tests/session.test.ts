@@ -9,6 +9,7 @@ import {
   isDiskNewer,
   isDirtyHash,
   isLossySave,
+  importRequiresSaveCopy,
   isMacroPath,
   isSafeSavePath,
   lossyWarningMessage,
@@ -36,6 +37,16 @@ describe('path identity', () => {
     expect(pathsMatch('C:\\Docs\\Report.docx', 'c:/docs/report.docx')).toBe(true);
     expect(pathsMatch('C:\\Docs\\Report.docx', 'C:\\Other\\Report.docx')).toBe(false);
     expect(normalizePath('\\\\server\\share\\A.docx')).toBe('\\\\server\\share\\a.docx');
+  });
+});
+
+describe('import preservation', () => {
+  it('requires a copy when import dropped or substituted source features', () => {
+    const report = { fileName: 'x.docx', format: 'docx', importedAt: '', warnings: [], skippedFeatures: [] };
+    expect(importRequiresSaveCopy(report)).toBe(false);
+    expect(importRequiresSaveCopy({ ...report, skippedFeatures: ['Comments'] })).toBe(true);
+    expect(importRequiresSaveCopy({ ...report, warnings: [{ item: 'Chart', reason: 'Omitted' }] })).toBe(true);
+    expect(importRequiresSaveCopy({ ...report, fallbackUsed: true })).toBe(true);
   });
 });
 
@@ -263,7 +274,7 @@ describe('suggested save name', () => {
 
 describe('save filters for kind', () => {
   it('uses neutral labels without proprietary suite brand names', () => {
-    const kinds = ['document', 'spreadsheet', 'presentation', 'pdf'] as const;
+    const kinds = ['document', 'spreadsheet', 'presentation', 'pdf', 'image'] as const;
     for (const kind of kinds) {
       const filters = saveFiltersForKind(kind);
       expect(filters.length).toBeGreaterThan(0);

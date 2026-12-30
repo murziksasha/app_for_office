@@ -1,7 +1,17 @@
 import { PDFDocument, PDFPage, rgb, RGB, PDFImage } from 'pdf-lib';
 import { EditorState } from '../types';
-import { embedNotoFonts, EmbeddedFonts } from './fonts';
+import { createFontBook, type PdfFontBook } from './fontBook';
+import { familiesInState, defaultFontFor } from '../fonts/collect';
+import { loadCustomFonts } from '../fonts/registry';
 import { getActiveSheet } from '../files/session';
+import { i18n, t } from '../i18n/instance';
+import {
+  formatSheetPrintDate,
+  normalizePrintSetup,
+  planSheetPages,
+  sheetContentInsets,
+  type ColumnGroup,
+} from '../spreadsheet/sheetPrint';
 import { mmToPt, PAGE_MM, pageSetupFromDoc } from '../document/pageSetup';
 import {
   chromeFromDoc,
@@ -14,6 +24,8 @@ import {
 export interface ExportPdfOptions {
   scope?: 'current' | 'all';
   slideIndex?: number;
+  /** Clock injected by tests. The sheet footer formats this date in UTC. */
+  printedAt?: Date;
 }
 
 export interface ExportPdfResult {
@@ -100,30 +112,11 @@ interface TextToken {
   bold: boolean;
   italic: boolean;
   underline: boolean;
+  fontFamily?: string;
 }
 
-function filterGlyphs(
-  token: TextToken,
-  fonts: EmbeddedFonts,
-  recordOmission: (msg: string) => void
-): TextToken {
-  let clean = '';
-  for (const ch of token.text) {
-    const cp = ch.codePointAt(0)!;
-    if (fonts.hasGlyph(cp)) {
-      clean += ch;
-    } else {
-      recordOmission(`Dropped unsupported character: '${ch}' (U+${cp.toString(16).toUpperCase()})`);
-    }
-  }
-  return { ...token, text: clean };
-}
-
-function selectFont(bold: boolean, italic: boolean, fonts: EmbeddedFonts) {
-  if (bold && italic) return fonts.boldItalic;
-  if (bold) return fonts.bold;
-  if (italic) return fonts.italic;
-  return fonts.regular;
+function tokenWidth(token: TextToken, size: number, fonts: PdfFontBook, record: (msg: string) => void) {
+  return fonts.measure(token.text, size, token.bold, token.italic, token.fontFamily, record);
 }
 
 /**
@@ -141,12 +134,20 @@ export async function exportPdf(
   };
 
   const doc = await PDFDocument.create();
-  const fonts = await embedNotoFonts(doc);
+  await loadCustomFonts();
+  const fonts = await createFontBook(doc, familiesInState(state), defaultFontFor(state.kind));
 
   if (state.kind === 'document') {
     await exportDocument(doc, state, fonts, recordOmission);
   } else if (state.kind === 'spreadsheet') {
-    await exportSpreadsheet(doc, state, fonts, options.scope || 'current', recordOmission);
+    await exportSpreadsheet(
+      doc,
+      state,
+      fonts,
+      options.scope || 'current',
+      recordOmission,
+      options.printedAt ?? new Date(),
+    );
   } else if (state.kind === 'presentation') {
     await exportPresentation(
       doc,
@@ -170,7 +171,7 @@ export async function exportPdf(
 async function exportDocument(
   doc: PDFDocument,
   state: EditorState,
-  fonts: EmbeddedFonts,
+  fonts: PdfFontBook,
   recordOmission: (msg: string) => void
 ) {
   const setup = pageSetupFromDoc(state.documentContent);
@@ -195,6 +196,27 @@ async function exportDocument(
   };
 
   const nodes = state.documentContent?.content || [];
+
+  const drawBlockImage = async (src: string) => {
+    const embedded = await embedBase64Image(doc, src);
+    if (embedded.error) {
+      recordOmission(embedded.error);
+      return;
+    }
+    if (!embedded.image) return;
+    const img = embedded.image;
+    const scale = Math.min(1, CONTENT_WIDTH / img.width);
+    const drawWidth = img.width * scale;
+    const drawHeight = img.height * scale;
+    ensureSpace(drawHeight + 10);
+    currentPage.drawImage(img, {
+      x: marginLeft,
+      y: cursorY - drawHeight,
+      width: drawWidth,
+      height: drawHeight,
+    });
+    cursorY -= drawHeight + 10;
+  };
 
   for (const node of nodes) {
     if (node.type === 'pageBreak') {
@@ -232,23 +254,27 @@ async function exportDocument(
       const gapAfter = 6;
 
       const tokens = extractTokens(node, false);
-      if (tokens.length === 0) {
+      const images = collectImageSrcs(node);
+      if (tokens.length === 0 && images.length === 0) {
         cursorY -= lineHeight;
         continue;
       }
-      cursorY = renderParagraph(
-        currentPage,
-        ensureSpace,
-        tokens,
-        marginLeft,
-        cursorY,
-        CONTENT_WIDTH,
-        fontSize,
-        lineHeight,
-        gapAfter,
-        fonts,
-        recordOmission
-      );
+      if (tokens.length > 0) {
+        cursorY = renderParagraph(
+          currentPage,
+          ensureSpace,
+          tokens,
+          marginLeft,
+          cursorY,
+          CONTENT_WIDTH,
+          fontSize,
+          lineHeight,
+          gapAfter,
+          fonts,
+          recordOmission
+        );
+      }
+      for (const src of images) await drawBlockImage(src);
       continue;
     }
 
@@ -291,27 +317,7 @@ async function exportDocument(
 
     if (node.type === 'image') {
       const src = node.attrs?.src;
-      if (!src) continue;
-      const embedded = await embedBase64Image(doc, src);
-      if (embedded.error) {
-        recordOmission(embedded.error);
-        continue;
-      }
-      if (!embedded.image) continue;
-
-      const img = embedded.image;
-      const scale = Math.min(1, CONTENT_WIDTH / img.width);
-      const drawWidth = img.width * scale;
-      const drawHeight = img.height * scale;
-
-      ensureSpace(drawHeight + 10);
-      currentPage.drawImage(img, {
-        x: marginLeft,
-        y: cursorY - drawHeight,
-        width: drawWidth,
-        height: drawHeight,
-      });
-      cursorY -= drawHeight + 10;
+      if (src) await drawBlockImage(src);
       continue;
     }
 
@@ -366,15 +372,20 @@ async function exportDocument(
           for (const line of lines) {
             let lineX = cellX + 4;
             for (const token of line) {
-              const font = selectFont(token.bold, token.italic, fonts);
-              currentPage.drawText(token.text, {
-                x: lineX,
-                y: lineY,
-                size: 10,
-                font,
-                color: rgb(0, 0, 0),
-              });
-              const w = font.widthOfTextAtSize(token.text, 10);
+              const w = fonts.draw(
+                currentPage,
+                token.text,
+                {
+                  x: lineX,
+                  y: lineY,
+                  size: 10,
+                  bold: token.bold,
+                  italic: token.italic,
+                  family: token.fontFamily,
+                  color: rgb(0, 0, 0),
+                },
+                recordOmission
+              );
               if (token.underline) {
                 currentPage.drawLine({
                   start: { x: lineX, y: lineY - 1 },
@@ -451,7 +462,7 @@ async function renderPdfStory(
   contentWidth: number,
   marginBoundY: number,
   marginHeight: number,
-  fonts: EmbeddedFonts,
+  fonts: PdfFontBook,
   recordOmission: (msg: string) => void
 ) {
   if (!story) return;
@@ -497,6 +508,7 @@ async function renderPdfStory(
           bold: Boolean(run.bold),
           italic: Boolean(run.italic),
           underline: Boolean(run.underline),
+          fontFamily: run.fontFamily,
         };
         const fontSize = run.fontSize || defaultFontSize;
         const color = run.color ? parseColor(run.color) : rgb(0, 0, 0);
@@ -508,10 +520,8 @@ async function renderPdfStory(
     const filteredRuns: { token: TextToken; fontSize: number; font: any; width: number; color?: RGB }[] = [];
 
     for (const r of textRuns) {
-      const font = selectFont(r.token.bold, r.token.italic, fonts);
-      const filtered = filterGlyphs(r.token, fonts, recordOmission);
-      const w = font.widthOfTextAtSize(filtered.text, r.fontSize);
-      filteredRuns.push({ token: filtered, fontSize: r.fontSize, font, width: w, color: r.color });
+      const w = tokenWidth(r.token, r.fontSize, fonts, recordOmission);
+      filteredRuns.push({ token: r.token, fontSize: r.fontSize, font: fonts.regular, width: w, color: r.color });
       totalTextWidth += w;
     }
 
@@ -551,13 +561,20 @@ async function renderPdfStory(
     }
 
     for (const r of filteredRuns) {
-      page.drawText(r.token.text, {
-        x: currentX,
-        y: currentY,
-        size: r.fontSize,
-        font: r.font,
-        color: r.color || rgb(0, 0, 0),
-      });
+      fonts.draw(
+        page,
+        r.token.text,
+        {
+          x: currentX,
+          y: currentY,
+          size: r.fontSize,
+          bold: r.token.bold,
+          italic: r.token.italic,
+          family: r.token.fontFamily,
+          color: r.color || rgb(0, 0, 0),
+        },
+        recordOmission
+      );
 
       if (r.token.underline) {
         page.drawLine({
@@ -584,6 +601,21 @@ async function renderPdfStory(
   }
 }
 
+function collectImageSrcs(node: any): string[] {
+  const srcs: string[] = [];
+  const walk = (current: any) => {
+    if (!current) return;
+    if (current.type === 'image' && typeof current.attrs?.src === 'string' && current.attrs.src) {
+      srcs.push(current.attrs.src);
+    }
+    if (Array.isArray(current.content)) {
+      for (const child of current.content) walk(child);
+    }
+  };
+  walk(node);
+  return srcs;
+}
+
 function extractTokens(node: any, forceBold = false): TextToken[] {
   const tokens: TextToken[] = [];
   const walk = (n: any) => {
@@ -593,7 +625,8 @@ function extractTokens(node: any, forceBold = false): TextToken[] {
       const bold = forceBold || marks.some((m: any) => m.type === 'bold');
       const italic = marks.some((m: any) => m.type === 'italic');
       const underline = marks.some((m: any) => m.type === 'underline');
-      tokens.push({ text: n.text, bold, italic, underline });
+      const textStyle = marks.find((m: any) => m.type === 'textStyle');
+      tokens.push({ text: n.text, bold, italic, underline, fontFamily: textStyle?.attrs?.fontFamily });
       return;
     }
     if (n.content && Array.isArray(n.content)) {
@@ -610,12 +643,10 @@ function wrapTokensToLines(
   tokens: TextToken[],
   maxWidth: number,
   fontSize: number,
-  fonts: EmbeddedFonts,
+  fonts: PdfFontBook,
   recordOmission: (msg: string) => void
 ): TextToken[][] {
-  const cleanTokens = tokens
-    .map((t) => filterGlyphs(t, fonts, recordOmission))
-    .filter((t) => t.text.length > 0);
+  const cleanTokens = tokens.filter((t) => t.text.length > 0);
 
   if (cleanTokens.length === 0) return [[]];
 
@@ -624,13 +655,11 @@ function wrapTokensToLines(
   let currentLineWidth = 0;
 
   for (const token of cleanTokens) {
-    const font = selectFont(token.bold, token.italic, fonts);
-    // Split token into words
     const words = token.text.split(/(\s+)/);
 
     for (const word of words) {
       if (!word) continue;
-      const wordWidth = font.widthOfTextAtSize(word, fontSize);
+      const wordWidth = tokenWidth({ ...token, text: word }, fontSize, fonts, recordOmission);
 
       if (currentLineWidth + wordWidth <= maxWidth || currentLine.length === 0) {
         currentLine.push({ ...token, text: word });
@@ -667,7 +696,7 @@ function renderParagraph(
   fontSize: number,
   lineHeight: number,
   gapAfter: number,
-  fonts: EmbeddedFonts,
+  fonts: PdfFontBook,
   recordOmission: (msg: string) => void,
   firstLineOffset = 0
 ): number {
@@ -686,16 +715,20 @@ function renderParagraph(
     const baselineY = y - fontSize;
 
     for (const token of line) {
-      const font = selectFont(token.bold, token.italic, fonts);
-      page.drawText(token.text, {
-        x: lineX,
-        y: baselineY,
-        size: fontSize,
-        font,
-        color: rgb(0, 0, 0),
-      });
-
-      const w = font.widthOfTextAtSize(token.text, fontSize);
+      const w = fonts.draw(
+        page,
+        token.text,
+        {
+          x: lineX,
+          y: baselineY,
+          size: fontSize,
+          bold: token.bold,
+          italic: token.italic,
+          family: token.fontFamily,
+          color: rgb(0, 0, 0),
+        },
+        recordOmission
+      );
       if (token.underline) {
         page.drawLine({
           start: { x: lineX, y: baselineY - 2 },
@@ -719,9 +752,10 @@ function renderParagraph(
 async function exportSpreadsheet(
   doc: PDFDocument,
   state: EditorState,
-  fonts: EmbeddedFonts,
+  fonts: PdfFontBook,
   scope: 'current' | 'all',
-  recordOmission: (msg: string) => void
+  recordOmission: (msg: string) => void,
+  printedAt: Date,
 ) {
   const PAGE_WIDTH = 612; // US Letter portrait
   const PAGE_HEIGHT = 792;
@@ -763,85 +797,137 @@ async function exportSpreadsheet(
       continue;
     }
 
-    const colCount = maxC - minC + 1;
     const colWidths: number[] = [];
-    let totalColsWidth = 0;
 
     for (let c = minC; c <= maxC; c++) {
       const customLen = sheet.config?.columnlen?.[String(c)];
       const w = customLen ? Number(customLen) * 0.75 : 64;
       colWidths.push(w);
-      totalColsWidth += w;
     }
 
-    // Shrink wide sheet uniformly to page width
-    const scale = Math.min(1, AVAILABLE_WIDTH / Math.max(1, totalColsWidth));
-    const scaledColWidths = colWidths.map((w) => w * scale);
-    const fontSize = Math.max(4, 9 * scale);
-    const rowHeight = Math.max(8, 16 * scale);
+    const setup = normalizePrintSetup((sheet as any).printSetup);
+    const insets = sheetContentInsets(setup, MARGIN, PAGE_HEIGHT);
+    const plan = planSheetPages({
+      colWidths,
+      rowCount: maxR - minR + 1,
+      contentWidth: AVAILABLE_WIDTH,
+      contentHeight: insets.height,
+      setup,
+    });
+    const groups: ColumnGroup[] = plan.columnGroups.length
+      ? plan.columnGroups
+      : [{ startCol: 0, endCol: Math.max(0, colWidths.length - 1) }];
+    const totalPages = Math.max(1, plan.slices.length * groups.length);
+    const dateLabel = formatSheetPrintDate(printedAt, i18n.language || 'en');
+    const { scale, fontSize, rowHeight } = plan;
 
-    let page = doc.addPage([PAGE_WIDTH, PAGE_HEIGHT]);
-    let cursorY = PAGE_HEIGHT - MARGIN;
-
-    for (let r = minR; r <= maxR; r++) {
-      if (cursorY - rowHeight < MARGIN) {
-        page = doc.addPage([PAGE_WIDTH, PAGE_HEIGHT]);
-        cursorY = PAGE_HEIGHT - MARGIN;
-      }
-
-      const row = grid[r] || [];
+    const drawRow = (page: PDFPage, absoluteRow: number, group: ColumnGroup, cursorY: number) => {
+      const row = grid[absoluteRow] || [];
       let cellX = MARGIN;
-
-      for (let c = minC; c <= maxC; c++) {
-        const w = scaledColWidths[c - minC];
-        const cell = row[c];
-
-        // Draw cell border
-        page.drawRectangle({
-          x: cellX,
-          y: cursorY - rowHeight,
-          width: w,
-          height: rowHeight,
-          borderColor: rgb(0.85, 0.85, 0.85),
-          borderWidth: 0.5,
-        });
-
+      for (let i = group.startCol; i <= group.endCol; i++) {
+        const w = colWidths[i] * scale;
+        const cell = row[minC + i];
+        const fill = typeof cell?.bg === 'string' && cell.bg.trim() ? parseColor(cell.bg) : undefined;
+        const showBorder = Boolean(setup.gridlines || cell?.bd);
+        if (fill || showBorder) {
+          page.drawRectangle({
+            x: cellX,
+            y: cursorY - rowHeight,
+            width: w,
+            height: rowHeight,
+            color: fill,
+            borderColor: showBorder ? rgb(0.85, 0.85, 0.85) : undefined,
+            borderWidth: showBorder ? 0.5 : 0,
+          });
+        }
         // Displayed text (m, otherwise v; formula strings f are NOT written)
         const rawText = cell?.m != null ? String(cell.m) : cell?.v != null ? String(cell.v) : '';
-
         if (rawText.length > 0) {
-          const isBold = Boolean(cell?.bl === 1);
-          const isItalic = Boolean(cell?.it === 1);
-          const font = selectFont(isBold, isItalic, fonts);
-
-          // Drop unsupported glyphs
-          let clean = '';
-          for (const ch of rawText) {
-            const cp = ch.codePointAt(0)!;
-            if (fonts.hasGlyph(cp)) {
-              clean += ch;
-            } else {
-              recordOmission(`Dropped unsupported character: '${ch}' (U+${cp.toString(16).toUpperCase()})`);
-            }
-          }
-
-          if (clean.length > 0) {
-            // Clip / single line inside cell
-            page.drawText(clean, {
+          const fontColor = typeof cell?.fc === 'string' && cell.fc.trim() ? parseColor(cell.fc) : rgb(0, 0, 0);
+          fonts.draw(
+            page,
+            rawText,
+            {
               x: cellX + 2 * scale,
               y: cursorY - rowHeight + 3.5 * scale,
               size: fontSize,
-              font,
-              color: rgb(0, 0, 0),
-              maxWidth: Math.max(1, w - 4 * scale),
-            });
-          }
+              bold: Boolean(cell?.bl === 1),
+              italic: Boolean(cell?.it === 1),
+              family: typeof cell?.ff === 'string' ? cell.ff : undefined,
+              color: fontColor,
+            },
+            recordOmission,
+          );
         }
-
         cellX += w;
       }
+      return cursorY - rowHeight;
+    };
 
-      cursorY -= rowHeight;
+    const drawChrome = (page: PDFPage, pageNumber: number, pageTotal: number) => {
+      if (setup.headerText) {
+        fonts.draw(
+          page,
+          setup.headerText,
+          {
+            x: MARGIN,
+            y: PAGE_HEIGHT - MARGIN - 12,
+            size: 9,
+            bold: false,
+            italic: false,
+            color: rgb(0, 0, 0),
+          },
+          recordOmission,
+        );
+      }
+      if (!setup.footerText && !setup.pageFooter) return;
+      const footerY = MARGIN + 5;
+      if (setup.footerText) {
+        fonts.draw(
+          page,
+          setup.footerText,
+          {
+            x: MARGIN,
+            y: footerY,
+            size: 9,
+            bold: false,
+            italic: false,
+            color: rgb(0, 0, 0),
+          },
+          recordOmission,
+        );
+      }
+      if (setup.pageFooter) {
+        const line = t('ribbon.pageFooter', { page: pageNumber, total: pageTotal, date: dateLabel });
+        const lineWidth = fonts.measure(line, 9, false, false, undefined, recordOmission);
+        fonts.draw(
+          page,
+          line,
+          {
+            x: Math.max(MARGIN, PAGE_WIDTH - MARGIN - lineWidth),
+            y: footerY,
+            size: 9,
+            bold: false,
+            italic: false,
+            color: rgb(0, 0, 0),
+          },
+          recordOmission,
+        );
+      }
+    };
+
+    let pageNumber = 0;
+    for (const slice of plan.slices) {
+      for (const group of groups) {
+        pageNumber += 1;
+        const page = doc.addPage([PAGE_WIDTH, PAGE_HEIGHT]);
+        drawChrome(page, pageNumber, totalPages);
+        let cursorY = insets.top;
+        if (slice.repeatHeader) cursorY = drawRow(page, minR, group, cursorY);
+        for (let index = slice.start; index <= slice.end; index++) {
+          cursorY = drawRow(page, minR + index, group, cursorY);
+        }
+      }
     }
   }
 }
@@ -852,7 +938,7 @@ async function exportSpreadsheet(
 async function exportPresentation(
   doc: PDFDocument,
   state: EditorState,
-  fonts: EmbeddedFonts,
+  fonts: PdfFontBook,
   scope: 'current' | 'all',
   slideIndex: number,
   recordOmission: (msg: string) => void
@@ -868,9 +954,9 @@ async function exportPresentation(
       ? slides
       : [{ id: 'slide1', elements: [] }];
 
-  // 16:9 slide frame centered uniformly onto the landscape page
+  const slideSize = state.presentationData?.slideSize || '16:9';
   const frameWidth = 720;
-  const frameHeight = 405;
+  const frameHeight = slideSize === '4:3' ? 540 : slideSize === '16:10' ? 450 : 405;
   const frameX = (PAGE_WIDTH - frameWidth) / 2;
   const frameY = (PAGE_HEIGHT - frameHeight) / 2;
 
@@ -895,18 +981,174 @@ async function exportPresentation(
       const elemY = frameY + frameHeight - (elem.y / 100) * frameHeight - elemH;
 
       if (elem.type === 'rect') {
+        const shape = elem.shape || 'rect';
         const fill = elem.fill ? parseColor(elem.fill) : undefined;
         const borderColor = elem.borderColor ? parseColor(elem.borderColor) : undefined;
         const borderWidth = elem.borderWidth || (borderColor ? 1 : 0);
-        page.drawRectangle({
-          x: elemX,
-          y: elemY,
-          width: elemW,
-          height: elemH,
-          color: fill,
-          borderColor,
-          borderWidth,
-        });
+
+        if (shape === 'line') {
+          page.drawLine({
+            start: { x: elemX, y: elemY + elemH / 2 },
+            end: { x: elemX + elemW, y: elemY + elemH / 2 },
+            thickness: borderWidth || 2,
+            color: borderColor || fill || rgb(0, 0, 0),
+          });
+        } else if (shape === 'ellipse') {
+          page.drawEllipse({
+            x: elemX + elemW / 2,
+            y: elemY + elemH / 2,
+            xScale: elemW / 2,
+            yScale: elemH / 2,
+            color: fill,
+            borderColor,
+            borderWidth,
+          });
+        } else if (shape === 'triangle') {
+          let drawnTriangle = false;
+          if (typeof page.drawSvgPath === 'function') {
+            try {
+              const path = `M 0 0 L ${elemW / 2} ${elemH} L ${elemW} 0 Z`;
+              page.drawSvgPath(path, {
+                x: elemX,
+                y: elemY,
+                color: fill,
+                borderColor,
+                borderWidth,
+              });
+              drawnTriangle = true;
+            } catch {
+              drawnTriangle = false;
+            }
+          }
+          if (!drawnTriangle) {
+            page.drawRectangle({
+              x: elemX,
+              y: elemY,
+              width: elemW,
+              height: elemH,
+              color: fill,
+              borderColor,
+              borderWidth,
+            });
+            recordOmission('A triangle shape was simplified to a rectangle in the PDF.');
+          }
+        } else if (shape === 'roundRect') {
+          let drawnRoundRect = false;
+          if (typeof page.drawSvgPath === 'function') {
+            try {
+              const r = Math.min(8, elemW / 4, elemH / 4);
+              const path = `M ${r} 0 L ${elemW - r} 0 Q ${elemW} 0 ${elemW} ${r} L ${elemW} ${elemH - r} Q ${elemW} ${elemH} ${elemW - r} ${elemH} L ${r} ${elemH} Q 0 ${elemH} 0 ${elemH - r} L 0 ${r} Q 0 0 ${r} 0 Z`;
+              page.drawSvgPath(path, {
+                x: elemX,
+                y: elemY,
+                color: fill,
+                borderColor,
+                borderWidth,
+              });
+              drawnRoundRect = true;
+            } catch {
+              drawnRoundRect = false;
+            }
+          }
+          if (!drawnRoundRect) {
+            page.drawRectangle({
+              x: elemX,
+              y: elemY,
+              width: elemW,
+              height: elemH,
+              color: fill,
+              borderColor,
+              borderWidth,
+            });
+          }
+        } else {
+          page.drawRectangle({
+            x: elemX,
+            y: elemY,
+            width: elemW,
+            height: elemH,
+            color: fill,
+            borderColor,
+            borderWidth,
+          });
+        }
+
+        if (elem.text && shape !== 'line') {
+          const textColor = elem.color ? parseColor(elem.color) : rgb(0, 0, 0);
+          const baseSize = elem.fontSize || 18;
+          const fontSize = Math.max(6, (baseSize * frameWidth) / 960);
+          const lineHeight = fontSize * 1.25;
+          const rawLines = elem.text.split('\n');
+          const totalTextHeight = rawLines.length * lineHeight;
+          let textY = elemY + (elemH + totalTextHeight) / 2 - fontSize;
+          for (const rawLine of rawLines) {
+            const w = fonts.measure(rawLine, fontSize, Boolean(elem.bold), Boolean(elem.italic), elem.fontFamily, recordOmission);
+            let lineX = elemX + (elemW - w) / 2;
+            if (elem.align === 'left') lineX = elemX + 8;
+            else if (elem.align === 'right') lineX = elemX + elemW - w - 8;
+            fonts.draw(
+              page,
+              rawLine,
+              {
+                x: Math.max(elemX, lineX),
+                y: textY,
+                size: fontSize,
+                bold: Boolean(elem.bold),
+                italic: Boolean(elem.italic),
+                family: elem.fontFamily,
+                color: textColor,
+              },
+              recordOmission
+            );
+            textY -= lineHeight;
+          }
+        }
+        continue;
+      }
+
+      if (elem.type === 'table' && elem.rows && elem.rows.length > 0) {
+        const numRows = elem.rows.length;
+        const numCols = elem.rows[0]?.length || 1;
+        const cellW = elemW / numCols;
+        const cellH = elemH / numRows;
+
+        for (let r = 0; r < numRows; r++) {
+          for (let c = 0; c < numCols; c++) {
+            const cellX = elemX + c * cellW;
+            const cellY = elemY + elemH - (r + 1) * cellH;
+
+            page.drawRectangle({
+              x: cellX,
+              y: cellY,
+              width: cellW,
+              height: cellH,
+              borderColor: rgb(0, 0, 0),
+              borderWidth: 0.5,
+            });
+
+            const rawText = elem.rows[r]?.[c] || '';
+            if (rawText) {
+              let fontSize = Math.max(6, (12 * frameWidth) / 960);
+              const textW = fonts.measure(rawText, fontSize, Boolean(elem.bold), Boolean(elem.italic), elem.fontFamily, recordOmission);
+              const maxW = Math.max(1, cellW - 4);
+              if (textW > maxW) fontSize = Math.max(4, fontSize * (maxW / textW));
+              fonts.draw(
+                page,
+                rawText,
+                {
+                  x: cellX + 2,
+                  y: cellY + (cellH - fontSize) / 2,
+                  size: fontSize,
+                  bold: Boolean(elem.bold),
+                  italic: Boolean(elem.italic),
+                  family: elem.fontFamily,
+                  color: rgb(0, 0, 0),
+                },
+                recordOmission
+              );
+            }
+          }
+        }
         continue;
       }
 
@@ -933,65 +1175,43 @@ async function exportPresentation(
       }
 
       if (elem.type === 'text' && elem.text) {
-        const isBold = Boolean(elem.bold);
-        const isItalic = Boolean(elem.italic);
-        const font = selectFont(isBold, isItalic, fonts);
         const textColor = elem.color ? parseColor(elem.color) : rgb(0, 0, 0);
-
-        // Scale font size according to slide frame ratio
         const baseSize = elem.fontSize || 18;
         const fontSize = Math.max(6, (baseSize * frameWidth) / 960);
         const lineHeight = fontSize * 1.25;
-
-        // Clean text of unsupported glyphs
-        let cleanText = '';
-        for (const ch of elem.text) {
-          const cp = ch.codePointAt(0)!;
-          if (fonts.hasGlyph(cp)) {
-            cleanText += ch;
-          } else {
-            recordOmission(`Dropped unsupported character: '${ch}' (U+${cp.toString(16).toUpperCase()})`);
-          }
-        }
-
-        // Split text by lines and wrap
-        const rawLines = cleanText.split('\n');
+        const rawLines = elem.text.split('\n');
         let textY = elemY + elemH - fontSize;
-
-        for (const rawLine of rawLines) {
-          const words = rawLine.split(/(\s+)/);
-          let currentLine = '';
-
-          for (const word of words) {
-            const testLine = currentLine + word;
-            const w = font.widthOfTextAtSize(testLine, fontSize);
-            if (w <= elemW || !currentLine) {
-              currentLine = testLine;
-            } else {
-              if (textY >= elemY) {
-                page.drawText(currentLine, {
-                  x: elemX,
-                  y: textY,
-                  size: fontSize,
-                  font,
-                  color: textColor,
-                });
-                textY -= lineHeight;
-              }
-              currentLine = word.trimStart();
-            }
-          }
-
-          if (currentLine && textY >= elemY) {
-            page.drawText(currentLine, {
+        const paint = (line: string) => {
+          fonts.draw(
+            page,
+            line,
+            {
               x: elemX,
               y: textY,
               size: fontSize,
-              font,
+              bold: Boolean(elem.bold),
+              italic: Boolean(elem.italic),
+              family: elem.fontFamily,
               color: textColor,
-            });
-            textY -= lineHeight;
+            },
+            recordOmission
+          );
+          textY -= lineHeight;
+        };
+        for (const rawLine of rawLines) {
+          const words = rawLine.split(/(\s+)/);
+          let currentLine = '';
+          for (const word of words) {
+            const testLine = currentLine + word;
+            const w = fonts.measure(testLine, fontSize, Boolean(elem.bold), Boolean(elem.italic), elem.fontFamily, recordOmission);
+            if (w <= elemW || !currentLine) {
+              currentLine = testLine;
+            } else {
+              if (textY >= elemY) paint(currentLine);
+              currentLine = word.trimStart();
+            }
           }
+          if (currentLine && textY >= elemY) paint(currentLine);
         }
       }
     }

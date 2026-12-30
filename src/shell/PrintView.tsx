@@ -2,8 +2,14 @@ import React, { useEffect, useState } from 'react';
 import * as pdfjsLib from 'pdfjs-dist';
 import { EditorState, PresentationModel, Slide } from '../types';
 import { FortuneSheetData } from '../spreadsheet/adapters';
+import { formatSheetPrintDate, normalizePrintSetup } from '../spreadsheet/sheetPrint';
+import { i18n, t } from '../i18n/instance';
 import { mmToPx, PAGE_MM, pageSetupFromDoc, type PageSetup } from '../document/pageSetup';
 import { documentToHtml } from '../document/model';
+import { cssFamily } from '../fonts/names';
+import { ensureFamilies } from '../fonts/load';
+import { familiesInState, defaultFontFor } from '../fonts/collect';
+import { blobFromBytes, imageMime } from '../image/bytes';
 import {
   chromeFromDoc,
   formatFieldRun,
@@ -21,7 +27,14 @@ interface PrintViewProps {
   onDone: () => void;
 }
 
-function sheetCells(sheet: FortuneSheetData): string[][] {
+interface PrintCell {
+  text: string;
+  bg?: string;
+  color?: string;
+  bold: boolean;
+}
+
+function sheetCells(sheet: FortuneSheetData): PrintCell[][] {
   const rows = sheet.data || [];
   let maxRow = 0;
   let maxCol = 0;
@@ -34,26 +47,32 @@ function sheetCells(sheet: FortuneSheetData): string[][] {
       }
     });
   });
-  const grid: string[][] = [];
+  const grid: PrintCell[][] = [];
   for (let r = 0; r <= maxRow; r++) {
-    const line: string[] = [];
+    const line: PrintCell[] = [];
     for (let c = 0; c <= maxCol; c++) {
       const cell = rows[r]?.[c];
-      line.push(cell?.m ?? (cell?.v != null ? String(cell.v) : ''));
+      line.push({
+        text: cell?.m ?? (cell?.v != null ? String(cell.v) : ''),
+        bg: typeof cell?.bg === 'string' && cell.bg.trim() ? cell.bg : undefined,
+        color: typeof cell?.fc === 'string' && cell.fc.trim() ? cell.fc : undefined,
+        bold: cell?.bl === 1,
+      });
     }
     grid.push(line);
   }
-  return grid.length ? grid : [['']];
+  return grid.length ? grid : [[{ text: '', bold: false }]];
 }
 
-function SlidePage({ slide }: { slide: Slide }) {
+function SlidePage({ slide, slideSize }: { slide: Slide; slideSize?: '16:9' | '16:10' | '4:3' }) {
+  const height = slideSize === '4:3' ? 720 : slideSize === '16:10' ? 600 : 540;
   return (
     <div
       className="folio-print-slide"
       style={{
         position: 'relative',
         width: '960px',
-        height: '540px',
+        height: `${height}px`,
         background: slide.background || '#fff',
         breakAfter: 'page',
         overflow: 'hidden',
@@ -76,6 +95,151 @@ function SlidePage({ slide }: { slide: Slide }) {
             />
           );
         }
+        if (elem.type === 'table' && elem.rows) {
+          return (
+            <table
+              key={elem.id}
+              style={{
+                position: 'absolute',
+                left: `${elem.x}%`,
+                top: `${elem.y}%`,
+                width: `${elem.width}%`,
+                height: `${elem.height}%`,
+                borderCollapse: 'collapse',
+                tableLayout: 'fixed',
+                backgroundColor: '#ffffff',
+              }}
+            >
+              <tbody>
+                {elem.rows.map((row, rIdx) => (
+                  <tr key={rIdx}>
+                    {row.map((cellText, cIdx) => (
+                      <td
+                        key={cIdx}
+                        style={{
+                          border: '1px solid #000000',
+                          padding: '4px',
+                          fontSize: '12px',
+                          verticalAlign: 'top',
+                          overflow: 'hidden',
+                          whiteSpace: 'pre-wrap',
+                          wordBreak: 'break-word',
+                        }}
+                      >
+                        {cellText}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          );
+        }
+        if (elem.type === 'rect') {
+          const isLine = elem.shape === 'line';
+          return (
+            <div
+              key={elem.id}
+              style={{
+                position: 'absolute',
+                left: `${elem.x}%`,
+                top: `${elem.y}%`,
+                width: `${elem.width}%`,
+                height: `${elem.height}%`,
+                boxSizing: 'border-box',
+              }}
+            >
+              {isLine ? (
+                <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center' }}>
+                  <div style={{ width: '100%', borderTop: `${elem.borderWidth || 2}px solid ${elem.borderColor || '#0f766e'}` }} />
+                </div>
+              ) : elem.shape === 'triangle' ? (
+                <svg
+                  viewBox="0 0 100 100"
+                  preserveAspectRatio="none"
+                  style={{ position: 'absolute', width: '100%', height: '100%', top: 0, left: 0 }}
+                >
+                  <polygon
+                    points="50,0 100,100 0,100"
+                    fill={elem.fill || '#d6f3ef'}
+                    stroke={elem.borderColor || 'none'}
+                    strokeWidth={elem.borderColor ? elem.borderWidth || 1 : 0}
+                  />
+                </svg>
+              ) : elem.shape === 'ellipse' ? (
+                <div
+                  style={{
+                    position: 'absolute',
+                    width: '100%',
+                    height: '100%',
+                    top: 0,
+                    left: 0,
+                    borderRadius: '50%',
+                    backgroundColor: elem.fill || '#d6f3ef',
+                    border: elem.borderColor ? `${elem.borderWidth || 1}px solid ${elem.borderColor}` : undefined,
+                    boxSizing: 'border-box',
+                  }}
+                />
+              ) : elem.shape === 'roundRect' ? (
+                <div
+                  style={{
+                    position: 'absolute',
+                    width: '100%',
+                    height: '100%',
+                    top: 0,
+                    left: 0,
+                    borderRadius: '12px',
+                    backgroundColor: elem.fill || '#d6f3ef',
+                    border: elem.borderColor ? `${elem.borderWidth || 1}px solid ${elem.borderColor}` : undefined,
+                    boxSizing: 'border-box',
+                  }}
+                />
+              ) : (
+                <div
+                  style={{
+                    position: 'absolute',
+                    width: '100%',
+                    height: '100%',
+                    top: 0,
+                    left: 0,
+                    backgroundColor: elem.fill || '#e2ded6',
+                    border: elem.borderColor ? `${elem.borderWidth || 1}px solid ${elem.borderColor}` : undefined,
+                    boxSizing: 'border-box',
+                  }}
+                />
+              )}
+              {elem.text && !isLine && (
+                <div
+                  style={{
+                    position: 'relative',
+                    zIndex: 2,
+                    width: '100%',
+                    height: '100%',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: elem.align === 'left' ? 'flex-start' : elem.align === 'right' ? 'flex-end' : 'center',
+                    textAlign: elem.align || 'center',
+                    fontFamily: cssFamily(elem.fontFamily, 'Noto Sans'),
+                    fontSize: `${elem.fontSize || 18}px`,
+                    fontWeight: elem.bold ? 700 : 400,
+                    fontStyle: elem.italic ? 'italic' : 'normal',
+                    textDecoration: elem.underline ? 'underline' : 'none',
+                    color: elem.color || '#1e2022',
+                    padding: '8px',
+                    boxSizing: 'border-box',
+                    whiteSpace: 'pre-wrap',
+                    wordBreak: 'break-word',
+                  }}
+                >
+                  {elem.text}
+                </div>
+              )}
+            </div>
+          );
+        }
+        if (elem.type === 'video') {
+          return null;
+        }
         return (
           <div
             key={elem.id}
@@ -85,7 +249,7 @@ function SlidePage({ slide }: { slide: Slide }) {
               top: `${elem.y}%`,
               width: `${elem.width}%`,
               minHeight: `${elem.height}%`,
-              fontFamily: elem.fontFamily || 'system-ui, sans-serif',
+              fontFamily: cssFamily(elem.fontFamily, 'Noto Sans'),
               fontSize: `${elem.fontSize || 18}px`,
               fontWeight: elem.bold ? 700 : 400,
               fontStyle: elem.italic ? 'italic' : 'normal',
@@ -290,13 +454,34 @@ function DocumentPrintStack({ tab }: { tab: EditorState }) {
   );
 }
 
+function ImagePrint({ tab }: { tab: EditorState }) {
+  const [url, setUrl] = useState('');
+  useEffect(() => {
+    if (!tab.imageData) return;
+    const next = URL.createObjectURL(blobFromBytes(tab.imageData, imageMime(tab.format)));
+    setUrl(next);
+    return () => URL.revokeObjectURL(next);
+  }, [tab.imageData, tab.format]);
+  if (!url) return null;
+  return (
+    <div className="folio-print-root">
+      <img src={url} alt="" style={{ maxWidth: '100%', height: 'auto' }} />
+    </div>
+  );
+}
+
 export const PrintView: React.FC<PrintViewProps> = ({ tab, scope, slideIndex, pdfPage, onDone }) => {
   const [pdfUrls, setPdfUrls] = useState<string[]>([]);
 
   useEffect(() => {
     let cancelled = false;
     const urls: string[] = [];
-    const finish = () => {
+    const finish = async () => {
+      if (cancelled) return;
+      await ensureFamilies([defaultFontFor(tab.kind), ...familiesInState(tab)]);
+      if (typeof document !== 'undefined' && document.fonts?.ready) {
+        await document.fonts.ready;
+      }
       if (cancelled) return;
       document.body.dataset.folioPrint = 'extra';
       window.print();
@@ -354,24 +539,121 @@ export const PrintView: React.FC<PrintViewProps> = ({ tab, scope, slideIndex, pd
     const chosen = scope === 'all' ? sheets : active ? [active] : [];
     return (
       <div className="folio-print-root">
-        {chosen.map((sheet) => (
-          <table key={sheet.id || sheet.name} className="folio-print-sheet" style={{ breakAfter: 'page', borderCollapse: 'collapse', width: '100%' }}>
-            <caption style={{ textAlign: 'left', fontWeight: 700, marginBottom: '8px' }}>{sheet.name}</caption>
-            <tbody>
-              {sheetCells(sheet).map((row, r) => (
-                <tr key={r}>
-                  {row.map((cell, c) => (
-                    <td key={c} style={{ border: '1px solid #ccc', padding: '4px 6px', fontSize: '12px' }}>
-                      {cell}
+        {chosen.map((sheet) => {
+          const setup = normalizePrintSetup(sheet.printSetup);
+          const rows = sheetCells(sheet);
+          const header = rows[0] || [];
+          const dataRows = setup.repeatHeaderRow ? rows.slice(1) : rows;
+          let colCount = header.length;
+          for (const row of rows) if (row.length > colCount) colCount = row.length;
+          colCount = Math.max(1, colCount);
+          const fitPage = !setup.lockColumnWidths && (setup.fitWidth || setup.fitPagesWide > 0);
+          const showChrome = Boolean(setup.headerText || setup.footerText || setup.pageFooter);
+          const pageLine = setup.pageFooter
+            ? t('ribbon.pageFooter', {
+                page: '@@PAGE@@',
+                total: '@@TOTAL@@',
+                date: formatSheetPrintDate(new Date(), i18n.language || 'en'),
+              })
+            : '';
+          const pageSplit = pageLine.split('@@PAGE@@');
+          const totalSplit = (pageSplit[1] || '').split('@@TOTAL@@');
+          return (
+            <table
+              key={sheet.id || sheet.name}
+              className="folio-print-sheet"
+              style={{
+                breakAfter: 'page',
+                borderCollapse: 'collapse',
+                width: fitPage ? '100%' : 'auto',
+                tableLayout: fitPage ? 'fixed' : 'auto',
+              }}
+            >
+              <caption style={{ textAlign: 'left', fontWeight: 700, marginBottom: '8px' }}>{sheet.name}</caption>
+              {(setup.headerText || setup.repeatHeaderRow) && (
+                <thead style={{ display: 'table-header-group' }}>
+                  {setup.headerText && (
+                    <tr>
+                      <th
+                        colSpan={colCount}
+                        style={{ border: 'none', textAlign: 'left', fontWeight: 600, padding: '0 6px 8px', fontSize: '12px' }}
+                      >
+                        {setup.headerText}
+                      </th>
+                    </tr>
+                  )}
+                  {setup.repeatHeaderRow && (
+                    <tr>
+                      {header.map((cell, c) => (
+                        <th
+                          key={c}
+                          style={{
+                            border: setup.gridlines ? '1px solid #ccc' : 'none',
+                            padding: '4px 6px',
+                            fontSize: '12px',
+                            fontWeight: 700,
+                            textAlign: 'left',
+                            background: cell.bg,
+                            color: cell.color,
+                          }}
+                        >
+                          {cell.text}
+                        </th>
+                      ))}
+                    </tr>
+                  )}
+                </thead>
+              )}
+              <tbody>
+                {dataRows.map((row, r) => (
+                  <tr key={r}>
+                    {row.map((cell, c) => (
+                      <td
+                        key={c}
+                        style={{
+                          border: setup.gridlines ? '1px solid #ccc' : 'none',
+                          padding: '4px 6px',
+                          fontSize: '12px',
+                          fontWeight: cell.bold ? 700 : 400,
+                          background: cell.bg,
+                          color: cell.color,
+                        }}
+                      >
+                        {cell.text}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+              {showChrome && (setup.footerText || setup.pageFooter) && (
+                <tfoot style={{ display: 'table-footer-group' }}>
+                  <tr>
+                    <td colSpan={colCount} style={{ border: 'none', padding: '8px 6px 0', fontSize: '11px' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
+                        <span>{setup.footerText}</span>
+                        {setup.pageFooter && (
+                          <span>
+                            {pageSplit[0]}
+                            <span className="folio-print-page-current" />
+                            {totalSplit[0]}
+                            <span className="folio-print-page-total" />
+                            {totalSplit[1] || ''}
+                          </span>
+                        )}
+                      </div>
                     </td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        ))}
+                  </tr>
+                </tfoot>
+              )}
+            </table>
+          );
+        })}
       </div>
     );
+  }
+
+  if (tab.kind === 'image' && tab.imageData) {
+    return <ImagePrint tab={tab} />;
   }
 
   if (tab.kind === 'presentation') {
@@ -380,7 +662,7 @@ export const PrintView: React.FC<PrintViewProps> = ({ tab, scope, slideIndex, pd
     return (
       <div className="folio-print-root">
         {slides.map((slide) => (
-          <SlidePage key={slide.id} slide={slide} />
+          <SlidePage key={slide.id} slide={slide} slideSize={presentation.slideSize} />
         ))}
       </div>
     );

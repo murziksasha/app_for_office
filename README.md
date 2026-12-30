@@ -1,8 +1,8 @@
 # Folio — Local-First Office App
 
-**Folio** is a local-first office application running completely in the browser. It opens, edits, and saves everyday documents, spreadsheets, and slides directly on your computer with no account, no tracking, and no cloud uploads.
+**Folio** is a local-first office application for Windows desktop and the browser. It opens, edits, and saves everyday documents, spreadsheets, and presentations directly on your computer with no account, tracking, or cloud uploads. The Windows app uses Tauri 2; the browser build uses the File System Access API where available.
 
-In Chromium-based browsers (Chrome, Edge), Folio utilizes the **File System Access API** to save changes back to the original file in-place. In other browsers, it smoothly falls back to download-on-save.
+In Chromium-based browsers (Chrome, Edge), Folio uses the **File System Access API** to save changes back to the original file in place. Other browsers download a copy. If import notices identify features that cannot survive a save, Folio requires Save a Copy so the original stays intact.
 
 ---
 
@@ -11,33 +11,86 @@ In Chromium-based browsers (Chrome, Edge), Folio utilizes the **File System Acce
 - **Documents**:
   - Paper layout (Letter and A4 page formats, zoom, print)
   - Formats: Open `.docx`, `.odt`, `.rtf`, `.txt`, `.md`, `.html` / `.htm`; Save `.docx`, `.odt`, `.rtf`, `.md`, `.html`, `.txt`, plus Print (browser PDF)
-  - Marks & blocks: bold, italic, underline, strikethrough, font family, font size, text colors, highlight, headings 1–6, alignment, bullets, numbering, links, images, tables, dividers
-  - Live word and character count, find & replace floating panel, undo/redo
-  - Common shortcuts: <kbd>Ctrl+B</kbd>, <kbd>Ctrl+I</kbd>, <kbd>Ctrl+U</kbd>, <kbd>Ctrl+S</kbd>, <kbd>Ctrl+Z</kbd>, <kbd>Ctrl+Y</kbd>, <kbd>Ctrl+F</kbd>
-  - Import report: Lists any skipped elements (comments, tracked changes, text boxes, equations, headers/footers)
+  - Marks & blocks: bold, italic, underline, superscript, subscript, clear formatting, line spacing (1.0, 1.15, 1.5, 2.0), strikethrough, font family, font size, text colors, highlight, headings 1–6, alignment, bullets, numbering, links, images, tables, dividers, page breaks
+  - Headings outline: Dockable left navigation pane listing document headings 1–3 with one-click caret navigation
+  - Styles gallery: Ribbon gallery for quick application of Normal, Title, Heading 1–3, and Quote styles, fully round-tripped through `w:pStyle`
+  - Table of Contents: Dynamic multi-level table of contents with page numbering, dot leaders, and one-click updates
+  - Footnotes: Inline footnote references with dedicated editable footnotes area, serialized natively to DOCX (`word/footnotes.xml`) and ODT (`<text:note>`)
+  - Orientation & columns: Portrait / landscape orientation switching and multi-column layouts (1, 2, or 3 columns)
+  - Contextual ribbon tabs: Dedicated Table Layout and Picture Format tabs that appear automatically when editing tables or images
+  - Offline spell check: Completely private, bundled offline spell checking for English and Ukrainian, with squiggly error marking, right-click corrections, and customizable user dictionary
+  - Adaptive Mini Toolbar: Floating selection micro-toolbar for rapid text formatting (font sizes, bold, italic, underline, highlight, clear formatting, format painter) without leaving the cursor position
+  - Format painter: One-click single copy or double-click locked formatting painter for text marks and paragraph attributes
+  - Right-click context menus: Custom menus for text and tables with instant editing, formatting, and structural operations
+  - Status bar: Live word and character count, Page N of M indicator calculated via shared pagination engine, page size, save state, and document zoom
+  - Find & replace: Text-node-walking search that preserves formatting marks around replacements
+  - Common shortcuts: <kbd>Ctrl+B</kbd>, <kbd>Ctrl+I</kbd>, <kbd>Ctrl+U</kbd>, <kbd>Ctrl+S</kbd>, <kbd>Ctrl+Z</kbd>, <kbd>Ctrl+Y</kbd>, <kbd>Ctrl+F</kbd>, <kbd>Ctrl+H</kbd>
+  - Import report: Lists any skipped elements (comments, tracked changes, text boxes, equations, extra sections)
+  - Style resolution: Resolves document defaults and named styles (Normal, Heading 1–6, Title, Subtitle) from `word/styles.xml`
+  - Zero-byte & empty document support: Opens shell-created stub files and empty packages cleanly with preserved page setup
   - Mammoth safety-net fallback for non-standard `.docx` files
 
 - **Spreadsheets**:
   - Excel-style interactive grid powered by FortuneSheet (MIT)
   - Open & save `.xlsx`, `.csv`, `.tsv`
-  - Formulas (`=SUM`, `=AVERAGE`, etc.), multiple sheets, number formatting, bold/italic, cell background colors, text colors, column widths, freeze rows/columns
+  - Formulas (`=SUM`, `=SUMIF`, `=IF`, `=TEXT`, and other functions), cross-sheet references, multiple sheets, number formatting, bold/italic, cell background colors, text colors, column widths, freeze rows/columns
+  - Extended number formats: General, Number (`0.00`), Thousands (`#,##0`), Currency (`#,##0.00`), Percent, Date (`yyyy-MM-dd`), and Time (`hh:mm`)
+  - Series & Copy autofill: Automatic sequence completion for numbers and dates
+  - Freeze at selection: Multi-directional freeze pane based on active cell position
+  - Sheet Tab Bar: Color-coded tabs, double-click inline renaming with validation, drag-and-drop reordering, and XLSX tab color round-trip
+  - Conditional formatting: Highlight greater than, less than, equal-to text, font color, and 3-color heatmap scales
+  - Data validation: Dropdown lists, including a list taken from another sheet
+  - Print setup & Layout tab: Page Setup group for Fit to Width scaling, Repeat Header Row, and Gridlines on print and PDF export
+  - Format painter: Copy cell style and number format onto target cells
+  - Right-click context menu: Clean Folio-labeled row/column insertion, deletion, and clearing operations
+  - Selection statistics: Instant Count (non-empty), Sum, and Average for multi-cell ranges in the status bar
+  - Find: Active sheet display text search
 
 - **Presentations (Slides)**:
   - Open & save `.pptx`
   - 16:9 responsive slide canvas
+  - Slide layouts: Blank, Title Slide, Title and Content, and Two Content selectable from New Slide dropdown
   - Slide thumbnails navigation: add, duplicate, reorder, delete slides
   - Add and position text boxes, headings, body text, and images with font sizes and colors
+  - Fullscreen plain slideshow: F5 from beginning, Shift+F5 from current slide, left/right mouse and arrow navigation
+  - Arrange objects: Align (Left, Center, Right, Top, Middle, Bottom), Distribute (Horizontally, Vertically), and Z-Order (Bring Forward, Send Backward, Bring to Front, Send to Back)
+  - Snap and center guides: 2% coordinate grid snapping, automatic 1% slide center snapping with visual red dashed guide lines, and ribbon Snap to Grid toggle
+  - Right-click context menu: Duplicate, Delete, Bring Forward, and Send Backward on selected slide objects
+  - Slide sorter view: responsive overview grid of all slides with quick selection and navigation
+  - Offline palettes: Paper, Ink, and Teal styling palettes to transform presentation theme colors locally without remote dependencies
+  - Find: Full presentation search over elements, table cells, and speaker notes
+  - Presenter Laser Pointer: Interactive glowing red laser pointer dot during fullscreen slideshow, toggled via `L` key or presentation HUD button
 
 - **PDF Viewer**:
   - Read `.pdf` documents using `pdfjs-dist`
   - Page-by-page navigation, zoom in/out, and text search across pages
 
 - **Shell & Security**:
+  - Quick Access Toolbar: Persistent Save, Undo, Redo, and Print buttons above the ribbon
+  - Centralized command registry: Unified command model backing ribbon, context menus, quick access, and shortcuts
+  - Backstage File Pane: Full-window view for document properties, live statistics (word/page/sheet/slide counts), template selection, and file lifecycle
+  - Local offline templates: 6 built-in starter templates (Project Report, Professional Resume, Monthly Budget, Commercial Invoice, Pitch Deck, Business Review)
+  - Command Search: "Tell me what you want to do" search bar (`Alt+Q` / `Ctrl+Q`) in the ribbon title bar with keyboard navigation and execution
+  - Key Tips: Comprehensive keyboard ribbon navigation via `Alt` key badges (F, H, I, L, V), command triggers, and multi-level Escape dismissal
+  - Keyboard Shortcut Reference Palette: Global shortcut reference modal (`?`) searchable by action and category
+  - Zoom presets popover: Status bar zoom scrubber with popover menu for 50%–200%, Page Width, and Whole Page viewing
+  - Live autosave timestamp: Reactive status bar indicators showing active saving animation, unsaved edits alert, and clean save timestamp (`Saved at HH:MM`)
   - Warm paper aesthetic: cream canvas, ink text (`#1f2328`), and teal accent (`#0f766e`)
   - Start screen with New cards, Open button, drag-and-drop zone, and Recent files list with IndexedDB handle persistence
   - Unsaved edits guard (`beforeunload`) to prevent accidental tab closing
   - Local IndexedDB autosave drafts so work is never lost on refresh
   - Security default: DOMPurify sanitizes every HTML fragment before rendering; macro files (`.docm`, `.xlsm`, `.pptm`) never run code; legacy binary files (`.doc`, `.xls`, `.ppt`) are recognized and rejected with guidance to convert to modern Open XML formats.
+  - **File drive (Total Commander-lite)**: two local folders side by side. Stages 1–11 (PRs #13–#24, merged into `likeTotalCommander`) add:
+  - Navigation and UI: Back/Forward history buttons, history dropdown, root and parent buttons, bottom function-key bar, command line, drive list with free space, Brief / Full / Thumbnails views, tree, Quick View, swap panes, tabs and favorites, pinned tabs, Properties.
+  - File operations: background transfer queue with pause and resume, destination masks, multi-rename, branch view, attributes, file comparison, split and combine, advanced search, duplicate finder, folder compare and sync.
+  - Archiver: pack (`Alt+F5`) and unpack (`Alt+F9`) for ZIP, 7z, TAR, GZ, BZ2, XZ, and ZST; RAR reading; compression levels; multi-volume ZIP; AES passwords and 7z encrypted names; archive test.
+  - Network (desktop only): UNC folders, mapped network drives, FTP / FTPS / SFTP, saved connections, passwords in Windows Credential Manager.
+  - Viewer and editor: F3 text, hex, Unicode, image, and PDF with encoding choice and search; F4 built-in text editor.
+  - Settings (`Ctrl+,`): File drive themes, accent, fonts, columns, rebindable hotkeys, button bar, JSON import/export. Desktop settings are stored in `drive_settings.json`.
+  - Windows integration (desktop only): Explorer clipboard, native context menu, Recycle Bin, `.lnk` shortcuts, open with external programs, drag and drop with Explorer.
+  - Extras: command-line path insertion, copy names, folder sizes, checksum files, file-list export and print, Base64/UUEncode, user buttons, Start menu, custom column sets.
+  - Reliability: large listings stay responsive; Playwright e2e and GitHub Actions CI.
+  - User guide: [English](docs/file-drive-guide.md) and [Ukrainian](docs/file-drive-guide.uk.md). Full shortcut table: `spec/file-drive.md`.
 
 ---
 
@@ -78,11 +131,35 @@ In Chromium-based browsers (Chrome, Edge), Folio utilizes the **File System Acce
 
 4. **Run End-to-End smoke tests** (Playwright):
    ```bash
+   npx playwright install chromium
    npm run test:e2e
    ```
+   File drive browser flows are in `e2e/drive.spec.ts`. Desktop WebDriver tests are described in `wdio.tauri.conf.mjs`.
+
+   **CI**: `.github/workflows/ci.yml` runs on pull requests and on pushes to `dev` and `likeTotalCommander`. Ubuntu runs typecheck, lint, unit tests, and the web build on Node 24. Windows runs the frontend build, `cargo check`, `cargo test`, and `cargo build`.
+
+   **Desktop development**:
+   ```bash
+   npm run desktop
+   ```
+
+   To check private real-world files locally, place at least one `.docx`, `.xlsx`, and `.pptx` in a folder outside the repository, set `FOLIO_COMPAT_DIR` to that folder, and run `npx vitest run tests/compatibility_corpus.test.ts`. The test reads the files in memory and does not upload or rewrite them.
 
 5. **Build for production**:
    ```bash
    npm run build
    ```
+
+6. **Windows installer and portable folder**:
+   ```bash
+   npm run desktop:build
+   ```
+   The installer is `src-tauri/target/release/bundle/nsis/Folio_*_x64-setup.exe`. It can run in English or Ukrainian and registers file associations.
+
+   ```bash
+   npm run desktop:portable
+   ```
+   This builds the same app, then writes a zip at `src-tauri/target/release/bundle/portable/`. Unzip it and run `Folio.exe`. Keep `portable.txt` beside that file. Fonts, drafts, and recent files stay in the `data` folder next to it, so the folder can move to another PC. It does not register file associations and does not focus an installed Folio window. Windows 11 already includes the WebView2 runtime. A PC without that runtime needs it installed first. Folio does not download it.
+
+   Signing uses your own Authenticode certificate. Set `FOLIO_SIGN_THUMBPRINT` and run `scripts/sign-desktop.ps1` after the build. The script timestamps the signature. Folio itself makes no network request.
 

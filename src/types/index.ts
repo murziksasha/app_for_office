@@ -1,6 +1,10 @@
 import type { JSONContent } from '@tiptap/core';
+import type { DefinedName } from '../spreadsheet/names';
 
-export type DocumentKind = 'document' | 'spreadsheet' | 'presentation' | 'pdf';
+export type DocumentKind = 'document' | 'spreadsheet' | 'presentation' | 'pdf' | 'image';
+export type SupportedDocumentKind = 'document' | 'spreadsheet' | 'presentation';
+export type RecentFileRecord = RecentItem;
+export type RecoveredDraft = DraftItem;
 
 export type SupportedFormat =
   | 'docx'
@@ -16,7 +20,13 @@ export type SupportedFormat =
   | 'tmdx'
   | 'pmdx'
   | 'prdx'
-  | 'pdf';
+  | 'pdf'
+  | 'png'
+  | 'jpg'
+  | 'gif'
+  | 'webp'
+  | 'svg'
+  | 'bmp';
 
 export interface ImportWarning {
   item: string;
@@ -52,12 +62,15 @@ export interface DraftItem {
   path?: string;
   cleanHash?: string;
   diskStamp?: { modifiedMs: number; len: number } | null;
+  importReport?: ImportReport | null;
+  requiresSaveCopy?: boolean;
 }
 
 // Slide model
 export interface SlideElement {
   id: string;
-  type: 'text' | 'image' | 'rect' | 'video';
+  type: 'text' | 'image' | 'rect' | 'video' | 'table';
+  shape?: 'rect' | 'roundRect' | 'ellipse' | 'triangle' | 'line';
   x: number; // percentage or pt (0-100% or px)
   y: number;
   width: number;
@@ -77,6 +90,8 @@ export interface SlideElement {
   fill?: string;
   borderColor?: string;
   borderWidth?: number;
+  // table properties
+  rows?: string[][];
 }
 
 export interface Slide {
@@ -84,11 +99,13 @@ export interface Slide {
   title?: string;
   background?: string;
   elements: SlideElement[];
+  notes?: string;
 }
 
 export interface PresentationModel {
   title: string;
   slides: Slide[];
+  slideSize?: '16:9' | '16:10' | '4:3';
 }
 
 export interface EditorState {
@@ -97,18 +114,23 @@ export interface EditorState {
   fileName: string;
   format: SupportedFormat;
   filePath?: string;
+  path?: string;
   fileHandle?: FileSystemFileHandle;
   isDirty: boolean;
+  dirty?: boolean;
   cleanHash?: string;
   contentHash?: string;
   diskStamp?: { modifiedMs: number; len: number } | null;
   lastSavedAt?: Date;
   importReport?: ImportReport | null;
+  requiresSaveCopy?: boolean;
   historyEpoch?: number;
-  // Payload for document, spreadsheet, presentation, or pdf
+  // Payload for document, spreadsheet, presentation, pdf, or image
   documentContent?: JSONContent; // Tiptap JSON
   spreadsheetData?: any[]; // FortuneSheet sheets
+  /** Workbook names. Absent means the book has no names, including drafts saved as a sheet array. */
+  spreadsheetNames?: DefinedName[];
   presentationData?: PresentationModel;
   pdfData?: Uint8Array;
+  imageData?: Uint8Array;
 }
-

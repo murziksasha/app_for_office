@@ -10,6 +10,8 @@ import { htmlToMarkdown, htmlToPlainText, wrapInHtmlDocument } from '../document
 import { exportXlsx, exportCsvTsv } from '../spreadsheet/adapters';
 import { exportPptx } from '../slides/pptxAdapter';
 import { getActiveSheet } from './session';
+import { blobFromBytes, imageMime } from '../image/bytes';
+import { editImageBytes } from '../image/raster';
 
 export async function saveEditorContent(
   state: EditorState,
@@ -25,7 +27,8 @@ export async function saveEditorContent(
   // Ensure file name has matching extension
   const currentExt = targetName.split('.').pop()?.toLowerCase();
   const isHtmlHtm = format === 'html' && (currentExt === 'html' || currentExt === 'htm');
-  if (currentExt !== format && !isHtmlHtm) {
+  const isJpeg = format === 'jpg' && (currentExt === 'jpg' || currentExt === 'jpeg');
+  if (currentExt !== format && !isHtmlHtm && !isJpeg) {
     targetName = `${targetName.replace(/\.[^/.]+$/, '')}.${format}`;
   }
 
@@ -39,9 +42,10 @@ export async function saveEditorContent(
         const html = state.documentContent ? documentToHtml(state.documentContent) : '<p></p>';
         const pageSetup = pageSetupFromDoc(state.documentContent);
         const chrome = chromeFromDoc(state.documentContent);
+        const footnotes = (state.documentContent?.attrs?.footnotes as Array<{ id: string; text: string }>) || null;
 
         if (format === 'docx' || format === 'tmdx') {
-          blob = await exportDocx(html, pageSetup, chrome);
+          blob = await exportDocx(html, pageSetup, chrome, footnotes);
         } else {
           if (hasChromeContent(chrome)) {
             additionalWarnings.push({
@@ -51,7 +55,7 @@ export async function saveEditorContent(
           }
 
           if (format === 'odt') {
-            blob = await exportOdt(html, pageSetup);
+            blob = await exportOdt(html, pageSetup, footnotes);
           } else if (format === 'rtf') {
             blob = await exportRtf(html);
           } else if (format === 'md') {
@@ -78,7 +82,7 @@ export async function saveEditorContent(
           data: [],
         };
         if (format === 'xlsx' || format === 'pmdx') {
-          blob = await exportXlsx(sheets);
+          blob = await exportXlsx(sheets, state.spreadsheetNames);
         } else if (format === 'tsv') {
           blob = new Blob([exportCsvTsv(activeSheet, true)], {
             type: 'text/tab-separated-values;charset=utf-8',
@@ -103,6 +107,21 @@ export async function saveEditorContent(
           throw new Error('No PDF data to save');
         }
         blob = new Blob([state.pdfData as any], { type: 'application/pdf' });
+        break;
+      }
+
+      case 'image': {
+        if (!state.imageData || state.imageData.length === 0) {
+          throw new Error('No image data to save');
+        }
+        const target = format === 'jpg' || format === 'png' || format === 'webp' ? format : state.format;
+        let bytes = state.imageData;
+        if (target === 'png' || target === 'jpg' || target === 'webp') {
+          if (target !== state.format) {
+            bytes = (await editImageBytes(state.imageData, state.format, target, {})).bytes;
+          }
+        }
+        blob = blobFromBytes(bytes, imageMime(target));
         break;
       }
 

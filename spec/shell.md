@@ -6,7 +6,7 @@
 Folio has one top-level window. Each open file is a tab. With no files open, the window shows the full start screen and the tab strip is hidden. While at least one file is open, the file-chip row keeps a **+** pinned to its right edge.
 
 - Clicking **+** opens one Home chip and shows the start screen under that row: New Document, New Spreadsheet, New Presentation, Open, recents, drafts, and drop. Home sits after the file chips, and **+** does not scroll away with the chips.
-- A drop anywhere on the visible Home surface opens those files. The dashed box is the hint and highlights while a drag is over Home. A drop while a file tab is active does not open a file. Folders are ignored.
+- A drop anywhere on the visible Home surface opens those files. The dashed box is the hint and highlights while a drag is over Home. A drop while a file tab is active does not open a file. Folders are ignored. In the browser, Home reads the DOM file list. On desktop, that list stays empty for an external drop; the page opens paths from `folio://file-drop` only while Home is shown.
 - A second click on **+** focuses that same Home chip without adding a second Home tab.
 - Home is not a file. It is never dirty, has no draft, and is skipped by Save, Print, and the window-close pass. The window title is `Folio` while Home is active.
 - Opening or creating a file from Home adds a file tab and switches to it. Home stays in the strip. Because no file tab is active on Home, the first file opened becomes the active tab.
@@ -58,7 +58,7 @@ Ctrl+S saves the active tab. Save, Save As, F12, or Ctrl+Shift+S on a tab with n
 - Save As opens one system dialog (folder, name, type) listing every format that kind can write, with the current type first. Type labels use neutral names (Document, Spreadsheet, Presentation). A host without a save picker keeps an in-app name-and-type fallback step with the same neutral labels.
 - The tab becomes the new file. Unsaved edits are written only there; the old path is left at its last save.
 - A successful save clears that tab's draft. Recents keeps the old file and puts the new path first. A download with no path is not added to Recents.
-- Same-type saves and saves to docx, odt, rtf, html, xlsx, or pptx do not warn and do not reload. Editing history stays; Ctrl+Z changes the new file and marks it dirty.
+- Same-type saves and saves to docx, odt, rtf, html, xlsx, or pptx do not reload. Editing history stays; Ctrl+Z changes the new file and marks it dirty. When import reported skipped features, warnings, or a fallback parse, Save explains the risk and requires Save a Copy. Save As cannot target the original path or handle in this case. Draft recovery retains that protection.
 - Switching to txt, md, csv, or tsv warns on lossy switch with Save and Cancel. Cancel writes nothing and leaves the tab alone. Save writes, reloads the editor from written bytes through format importers, and bumps `historyEpoch` so the editor remounts with an empty undo stack.
 - CSV and TSV write the sheet on screen (`status === 1`, otherwise the first sheet) as displayed values, and the warning names that sheet.
 - The extension on the picked name wins. `.htm` is HTML. A bare name gets the open file's current extension. Any other extension writes nothing and is refused with an OK message.
@@ -70,13 +70,13 @@ Ctrl+S saves the active tab. Save, Save As, F12, or Ctrl+Shift+S on a tab with n
 Names for new files are `DocumentN.docx`, `WorkbookN.xlsx`, and `PresentationN.pptx`, using the smallest N not used by an open tab of that kind.
 
 - **Save as PDF**: A File command available on Document, Spreadsheet, and Presentation editors (absent on the PDF reader). Always prompts for a target path (suggesting the current base name plus `.pdf`), renders the PDF in memory, and writes it. Spreadsheets and presentations reuse the print scope dialog (Active sheet vs All sheets, All slides vs This slide) when multiple units exist; a single unit skips the question, and Cancel writes nothing. Save as PDF never clears dirty, never retargets the tab, and does not alter the tab's name, path, or format.
-- **Edit as Document**: Available on loaded PDF tabs via the File ribbon and the PDF viewer toolbar. It extracts selectable text and opens it as a new Document tab (format `docx`, dirty, no path or handle, named from the PDF base name using `nextFileName` to avoid duplicate titles). The PDF tab remains open, clean, and continues to save its original bytes. Unavailable on protected or unreadable PDFs; if no selectable text exists, no tab is created.
+- **Edit as Document**: Available on loaded PDF tabs via the File ribbon and the PDF viewer toolbar. It extracts selectable text and embedded raster images into a new Document tab (format `docx`, dirty, no path or handle, named from the PDF base name using `nextFileName` to avoid duplicate titles). Clear short large lines become headings, and real bullets or `1.` / `1)` lines become lists. Repeated headers, footers, and page numbers are left out. The import report says that positions, columns, and tables were not kept, and it lists dropped chrome, unreadable images, empty pages, and an unrecognized page size when those happened. The PDF tab remains open, clean, and continues to save its original bytes. Unavailable on protected or unreadable PDFs; if no selectable text and no readable image remain, no tab is created.
 
 ### The Reason
 One path cannot have two tabs, a silent overwrite can destroy a save made by another program, and lossy format conversions must be acknowledged before discarding document structure.
 
 ### The Check
-`tests/session.test.ts` covers the save decision, macro suggestions, lossy warnings, active sheet resolution, the missing path, the newer-disk conflict, and Save As onto an open path.
+`tests/session.test.ts` covers the save decision, macro suggestions, lossy warnings, import-loss copy protection, active sheet resolution, the missing path, the newer-disk conflict, and Save As onto an open path.
 
 ---
 
@@ -108,6 +108,7 @@ Ctrl+P prints the active tab through the WebView print dialog. Folio does not ch
 - Spreadsheets, slides, and PDFs ask only when there is more than one sheet, slide, or page. The choices are Active sheet or All sheets, All slides or This slide, and All pages or This page. Cancel does not open the system dialog.
 - One sheet, one slide, or one page skips the scope dialog.
 - The tab strip, ribbon, and status bar stay off the printed page. Sheet, slide, and PDF output is a print-only render. The on-screen editor stays as it is.
+- Spreadsheet printing and PDF export respect sheet `printSetup`: `fitWidth` scales wide columns to page width, `repeatHeaderRow` outputs recurring header rows at page breaks, and `gridlines` governs cell border visibility.
 
 ### The Reason
 A document is one flowing paper, not a set of numbered pages. Sheets, slides, and PDF pages are real units the user can choose.
@@ -129,7 +130,10 @@ A document is one flowing paper, not a set of numbered pages. Sheets, slides, an
 - `Ctrl+Tab` / `Ctrl+Shift+Tab`: Cycle tabs (including the Home tab when open, after the file chips).
 - `Ctrl+Z` / `Cmd+Z`, `Ctrl+Y` / `Cmd+Y`: Undo and redo inside the editor.
 - `Ctrl+B` / `Cmd+B`, `Ctrl+I` / `Cmd+I`, `Ctrl+U` / `Cmd+U`: Bold, italic, underline.
-- `Ctrl+F` / `Cmd+F`: Find and replace in a document.
+- `Ctrl+F` / `Cmd+F`: Find in a document (focuses find field).
+- `Ctrl+H` / `Cmd+H`: Find and replace in a document (focuses replace field).
+- `F5`: Start presentation slideshow from the beginning.
+- `Shift+F5`: Start presentation slideshow from the current slide.
 - `Escape`: Close the find palette or cancel the in-page choice dialog.
 - `Alt+F4`: Window close, which quits after the dirty-tab pass.
 
@@ -140,3 +144,35 @@ These match Windows Office habits without a second window per file.
 
 ### The Check
 Playwright covers Ctrl+N, the close dialog, and Ctrl+S on a new document. Editor formatting shortcuts remain in `e2e/smoke.spec.ts` test 2.
+
+---
+
+## 7. Status Bar
+
+### The Rule
+The status bar at the bottom of the window displays editor metrics and state:
+- For documents: word and character count, current page "Page N of M" based on caret position calculated via `src/document/pagination.ts`, page size (A4 / Letter), save state, and document zoom controls.
+- For spreadsheets: sheet count, and when the active selection spans more than one cell, non-empty Count, Sum, and Average for numeric values. When a single cell is selected, Count, Sum, and Average are hidden.
+- For presentations: slide count and save state.
+- For PDFs: page indicator and zoom controls.
+
+The status bar stays hidden on Home and print output.
+
+### The Reason
+Users need immediate feedback on document position, page metrics, selection statistics, and storage status without opening dialogs.
+
+### The Check
+`tests/pagination.test.ts` covers page counting and caret page location. `tests/sheet_commands.test.ts` verifies selectionStats over numeric, text, and empty cells. `e2e/document-tools.spec.ts` inserts a page break and reads "Page 2 of 2".
+
+---
+
+## 8. File Drive
+
+### The Rule
+File drive is a two-pane local folder browser. The button is on the start screen and in the ribbon title row. While it is the visible surface and no document tab is active, `F2` through `F8` are drive keys, as specified in [`file-drive.md`](./file-drive.md). While a document tab is active, the drive does not take those keys. `F5` and `Shift+F5` remain the slideshow shortcuts on a presentation. Opening a file from the drive uses the normal open pipeline and hides the drive until the user returns to it.
+
+### The Reason
+Folder browsing is part of the same window. Its keys must not replace slideshow or editor shortcuts behind an open tab.
+
+### The Check
+`tests/drive_view.test.tsx` covers the start-screen button and the `F5` gate.

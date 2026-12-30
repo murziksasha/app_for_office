@@ -61,9 +61,9 @@ export const TabStrip: React.FC<TabStripProps> = ({
                 maxWidth: '220px',
                 padding: '6px 8px',
                 borderRadius: '6px 6px 0 0',
-                background: active ? '#fff' : 'transparent',
+                background: active ? 'var(--folio-panel)' : 'transparent',
                 border: '1px solid var(--folio-border-light)',
-                borderBottomColor: active ? '#fff' : 'var(--folio-border-light)',
+                borderBottomColor: active ? 'var(--folio-panel)' : 'var(--folio-border-light)',
                 color: 'var(--folio-ink)',
                 cursor: 'pointer',
                 flexShrink: 0,
@@ -72,7 +72,7 @@ export const TabStrip: React.FC<TabStripProps> = ({
               <button
                 onClick={(e) => {
                   e.stopPropagation();
-                  tab.id && onSelect(tab.id);
+                  if (tab.id) onSelect(tab.id);
                 }}
                 title={tab.filePath || tab.fileName}
                 style={{
@@ -97,7 +97,7 @@ export const TabStrip: React.FC<TabStripProps> = ({
                 aria-label={t('tabs.close', { name: tab.fileName })}
                 onClick={(e) => {
                   e.stopPropagation();
-                  tab.id && onClose(tab.id);
+                  if (tab.id) onClose(tab.id);
                 }}
                 style={{
                   padding: 0,
@@ -125,9 +125,9 @@ export const TabStrip: React.FC<TabStripProps> = ({
               maxWidth: '220px',
               padding: '6px 8px',
               borderRadius: '6px 6px 0 0',
-              background: isHomeActive ? '#fff' : 'transparent',
+              background: isHomeActive ? 'var(--folio-panel)' : 'transparent',
               border: '1px solid var(--folio-border-light)',
-              borderBottomColor: isHomeActive ? '#fff' : 'var(--folio-border-light)',
+              borderBottomColor: isHomeActive ? 'var(--folio-panel)' : 'var(--folio-border-light)',
               color: 'var(--folio-ink)',
               cursor: 'pointer',
               flexShrink: 0,

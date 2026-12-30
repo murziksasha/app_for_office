@@ -1,6 +1,31 @@
-import { FormatFilter, PathStatus, PlatformAdapter, PlatformFileResult, PlatformSaveResult, SaveTarget } from './types';
+import {
+  DriveCollision,
+  DriveChecksum,
+  DriveEntry,
+  DriveProgress,
+  DriveSearchResult,
+  ContentSearchMatch,
+  DriveCommandOutput,
+  DriveVolume,
+  FormatFilter,
+  PathStatus,
+  PlatformAdapter,
+  PlatformFileResult,
+  PlatformSaveResult,
+  SaveTarget,
+  ArchiveInfo,
+  ArchivePackExOptions,
+  ArchiveTestResult,
+  NetworkShareInfo,
+  RemoteConnectResult,
+  RemoteProfileConfig,
+  ZipEntryInfo,
+  ClipboardFilesInfo,
+  RecycleBinItem,
+} from './types';
 import { FORMAT_MIME_TYPES } from './browser';
-import { dropHitsTarget, emitHomeDrag, measureHomeDropTarget } from '../shell/dropTarget';
+import { emitHomeDrag, homeSurfaceAcceptsDrop, measureHomeDropTarget } from '../shell/dropTarget';
+import { t } from '../i18n/instance';
 
 interface RustFilePayload {
   path: string;
@@ -14,6 +39,12 @@ async function tauriInvoke<T>(cmd: string, args?: Record<string, any>): Promise<
   }
   const { invoke } = await import('@tauri-apps/api/core');
   return invoke<T>(cmd, args);
+}
+
+function bytesFromInvoke(value: ArrayBuffer | Uint8Array | number[]): Uint8Array {
+  if (value instanceof ArrayBuffer) return new Uint8Array(value);
+  if (value instanceof Uint8Array) return value;
+  return new Uint8Array(value);
 }
 
 function payloadToFile(res: RustFilePayload): PlatformFileResult {
@@ -146,7 +177,7 @@ export class DesktopPlatformAdapter implements PlatformAdapter {
       }
       const { getCurrentWindow } = await import('@tauri-apps/api/window');
       await getCurrentWindow().setTitle(title);
-    } catch (err) {
+    } catch  {
       // In tests or non-window environments
       if (typeof document !== 'undefined') {
         document.title = title;
@@ -165,7 +196,7 @@ export class DesktopPlatformAdapter implements PlatformAdapter {
           const allow = confirmClose ? await confirmClose() : !isDirty();
           if (allow) await appWindow.destroy();
         });
-      } catch (err) {
+      } catch  {
         const handleBeforeUnload = (e: BeforeUnloadEvent) => {
           if (isDirty()) {
             e.preventDefault();
@@ -190,35 +221,60 @@ export class DesktopPlatformAdapter implements PlatformAdapter {
   }
 
   setupFileDropHandler(onFiles: (files: PlatformFileResult[]) => void): () => void {
-    let unlisten: (() => void) | undefined;
+    let unlistenWeb: (() => void) | undefined;
+    let unlistenFolio: (() => void) | undefined;
+    let lastKey = '';
+    let lastAt = 0;
+    const take = async (phase: string, paths: string[]) => {
+      if (phase === 'leave') {
+        emitHomeDrag(false);
+        return;
+      }
+      const home = homeSurfaceAcceptsDrop(measureHomeDropTarget());
+      if (phase === 'enter' || phase === 'over') {
+        emitHomeDrag(home);
+        return;
+      }
+      emitHomeDrag(false);
+      if (phase !== 'drop' || !home || !paths.length) return;
+      const key = paths.join('\0');
+      const now = Date.now();
+      if (key === lastKey && now - lastAt < 1000) return;
+      lastKey = key;
+      lastAt = now;
+      const loaded: PlatformFileResult[] = [];
+      const failures: string[] = [];
+      for (const targetPath of paths) {
+        try {
+          await this.allowPath(targetPath);
+          loaded.push(await this.readFile(targetPath));
+        } catch (err) {
+          const name = targetPath.split(/[\\/]/).pop() || targetPath;
+          const message = err instanceof Error && err.message ? err.message : t('dialog.couldNotOpen');
+          failures.push(`${name}: ${message}`);
+        }
+      }
+      if (loaded.length) onFiles(loaded);
+      if (failures.length) {
+        try {
+          await this.choose(t('dialog.cannotOpen'), failures.join('\n'), ['OK']);
+        } catch (err) {
+          console.error('Failed to read dropped file in desktop:', err);
+        }
+      }
+    };
     (async () => {
       try {
+        const { listen } = await import('@tauri-apps/api/event');
+        unlistenFolio = await listen<{ phase?: string; paths?: string[] }>('folio://file-drop', (event) => {
+          const phase = event.payload?.phase || '';
+          const paths = event.payload?.paths || [];
+          void take(phase, paths);
+        });
         const { getCurrentWebview } = await import('@tauri-apps/api/webview');
-        const webview = getCurrentWebview();
-        unlisten = await webview.onDragDropEvent(async (event) => {
-          if (event.payload.type === 'leave') {
-            emitHomeDrag(false);
-            return;
-          }
-          const box = measureHomeDropTarget();
-          const ratio = typeof window !== 'undefined' ? window.devicePixelRatio : 1;
-          const hit = dropHitsTarget(event.payload.position, box, ratio);
-          if (event.payload.type === 'enter' || event.payload.type === 'over') {
-            emitHomeDrag(hit);
-            return;
-          }
-          emitHomeDrag(false);
-          if (event.payload.type !== 'drop' || !event.payload.paths?.length || !hit) return;
-          const loaded: PlatformFileResult[] = [];
-          for (const targetPath of event.payload.paths) {
-            try {
-              await this.allowPath(targetPath);
-              loaded.push(await this.readFile(targetPath));
-            } catch (err) {
-              console.error('Failed to read dropped file in desktop:', err);
-            }
-          }
-          if (loaded.length) onFiles(loaded);
+        unlistenWeb = await getCurrentWebview().onDragDropEvent((event) => {
+          const paths = 'paths' in event.payload ? event.payload.paths : [];
+          void take(event.payload.type, paths || []);
         });
       } catch (err) {
         console.warn('Could not register Tauri file drop listener:', err);
@@ -226,7 +282,8 @@ export class DesktopPlatformAdapter implements PlatformAdapter {
     })();
 
     return () => {
-      if (unlisten) unlisten();
+      if (unlistenWeb) void unlistenWeb();
+      if (unlistenFolio) void unlistenFolio();
     };
   }
 
@@ -247,6 +304,345 @@ export class DesktopPlatformAdapter implements PlatformAdapter {
     return () => {
       if (unlisten) unlisten();
     };
+  }
+
+  async pickFontFiles(): Promise<PlatformFileResult[]> {
+    const rows = await tauriInvoke<RustFilePayload[]>('folio_pick_fonts');
+    return (rows || []).map(payloadToFile);
+  }
+
+  async fontList(): Promise<string> {
+    return tauriInvoke<string>('folio_font_list');
+  }
+
+  async fontPut(indexJson: string, files: Array<{ fileName: string; bytes: Uint8Array }>): Promise<void> {
+    await tauriInvoke('folio_font_put', {
+      indexJson,
+      files: files.map((file) => ({
+        fileName: file.fileName,
+        bytes: Array.from(file.bytes),
+      })),
+    });
+  }
+
+  async fontRead(fileName: string): Promise<Uint8Array> {
+    const bytes = await tauriInvoke<number[]>('folio_font_read', { fileName });
+    return new Uint8Array(bytes);
+  }
+
+  async fontRemove(family: string): Promise<void> {
+    await tauriInvoke('folio_font_remove', { family });
+  }
+
+  async driveVolumes(): Promise<DriveVolume[] | null> {
+    return tauriInvoke<DriveVolume[]>('folio_drive_volumes');
+  }
+
+  async drivePickFolder(): Promise<string | null> {
+    return tauriInvoke<string | null>('folio_drive_pick_folder');
+  }
+
+  async drivePrepare(path: string): Promise<string> {
+    return tauriInvoke<string>('folio_drive_prepare', { path });
+  }
+
+  async driveGrant(path: string): Promise<string> {
+    return tauriInvoke<string>('folio_drive_grant', { path });
+  }
+
+  async driveAllowFile(path: string): Promise<string> {
+    return tauriInvoke<string>('folio_drive_allow_file', { path });
+  }
+
+  async driveList(path: string): Promise<DriveEntry[]> {
+    return tauriInvoke<DriveEntry[]>('folio_drive_list', { path });
+  }
+
+  async driveMkdir(path: string, name: string): Promise<void> {
+    await tauriInvoke('folio_drive_mkdir', { path, name });
+  }
+
+  async driveCreateFile(path: string, name: string): Promise<void> {
+    await tauriInvoke('folio_drive_create_file', { path, name });
+  }
+
+  async driveRename(path: string, name: string): Promise<void> {
+    await tauriInvoke('folio_drive_rename', { path, name });
+  }
+
+  async driveCopy(sources: string[], destDir: string, collision: DriveCollision): Promise<void> {
+    await tauriInvoke('folio_drive_copy', { sources, destDir, collision });
+  }
+
+  async driveMove(sources: string[], destDir: string, collision: DriveCollision): Promise<void> {
+    await tauriInvoke('folio_drive_move', { sources, destDir, collision });
+  }
+
+  async driveCancel(): Promise<void> {
+    await tauriInvoke('folio_drive_cancel');
+  }
+
+  async driveDelete(paths: string[], permanent: boolean): Promise<void> {
+    await tauriInvoke('folio_drive_delete', { paths, permanent });
+  }
+
+  async driveSearch(root: string, pattern: string): Promise<DriveSearchResult> {
+    return tauriInvoke<DriveSearchResult>('folio_drive_search', { root, pattern });
+  }
+
+  async driveSize(path: string): Promise<number> {
+    return tauriInvoke<number>('folio_drive_size', { path });
+  }
+
+  async driveWriteFile(path: string, bytes: Uint8Array): Promise<void> {
+    await tauriInvoke('folio_drive_write_file', { path, bytes: Array.from(bytes) });
+  }
+
+  async driveRead(path: string, maxBytes: number): Promise<Uint8Array> {
+    const bytes = await tauriInvoke<ArrayBuffer | number[]>('folio_drive_read', { path, maxBytes });
+    return bytesFromInvoke(bytes);
+  }
+
+  async driveZipList(path: string): Promise<ZipEntryInfo[]> {
+    return tauriInvoke<ZipEntryInfo[]>('folio_drive_zip_list', { path });
+  }
+
+  async driveZipRead(path: string, name: string, maxBytes: number): Promise<Uint8Array> {
+    const bytes = await tauriInvoke<ArrayBuffer | number[]>('folio_drive_zip_read', { path, name, maxBytes });
+    return bytesFromInvoke(bytes);
+  }
+
+  async driveZipExtract(path: string, names: string[], destDir: string, collision: DriveCollision): Promise<void> {
+    await tauriInvoke('folio_drive_zip_extract', { path, names, destDir, collision });
+  }
+
+  async driveZipAdd(path: string, prefix: string, sources: string[]): Promise<void> {
+    await tauriInvoke('folio_drive_zip_add', { path, prefix, sources });
+  }
+
+  async driveZipRemove(path: string, names: string[]): Promise<void> {
+    await tauriInvoke('folio_drive_zip_remove', { path, names });
+  }
+
+  async driveArchiveList(path: string, password?: string): Promise<ZipEntryInfo[]> {
+    return tauriInvoke<ZipEntryInfo[]>('folio_drive_archive_list', { path, password: password ?? null });
+  }
+
+  async driveArchiveRead(path: string, name: string, maxBytes: number, password?: string): Promise<Uint8Array> {
+    const bytes = await tauriInvoke<ArrayBuffer | number[]>('folio_drive_archive_read', { path, name, maxBytes, password: password ?? null });
+    return bytesFromInvoke(bytes);
+  }
+
+  async driveArchiveExtract(
+    path: string,
+    names: string[],
+    destDir: string,
+    collision: DriveCollision,
+    intoStem: boolean,
+    password?: string,
+  ): Promise<void> {
+    await tauriInvoke('folio_drive_archive_extract', { path, names, destDir, collision, intoStem, password: password ?? null });
+  }
+
+  async driveArchivePack(destPath: string, sources: string[], password?: string): Promise<void> {
+    await tauriInvoke('folio_drive_archive_pack', { dest: destPath, sources, password: password ?? null });
+  }
+
+  async driveArchivePackEx(destPath: string, sources: string[], options?: ArchivePackExOptions): Promise<void> {
+    await tauriInvoke('folio_drive_archive_pack_ex', {
+      dest: destPath,
+      sources,
+      password: options?.password ?? null,
+      level: options?.level ?? null,
+      comment: options?.comment ?? null,
+      encryptNames: options?.encryptNames ?? false,
+      volumeBytes: options?.volumeBytes ?? null,
+    });
+  }
+
+  async driveArchiveTest(path: string, password?: string): Promise<ArchiveTestResult> {
+    return tauriInvoke<ArchiveTestResult>('folio_drive_archive_test', { path, password: password ?? null });
+  }
+
+  async driveArchiveInfo(path: string, password?: string): Promise<ArchiveInfo> {
+    return tauriInvoke<ArchiveInfo>('folio_drive_archive_info', { path, password: password ?? null });
+  }
+
+  async driveChecksum(path: string): Promise<DriveChecksum> {
+    return tauriInvoke<DriveChecksum>('folio_drive_checksum', { path });
+  }
+
+  async driveBatchRename(items: Array<[string, string]>): Promise<void> {
+    await tauriInvoke('folio_drive_batch_rename', { items });
+  }
+
+  async driveContentSearch(root: string, query: string): Promise<ContentSearchMatch[]> {
+    return tauriInvoke<ContentSearchMatch[]>('folio_drive_content_search', { root, query });
+  }
+
+  async driveRunCommand(cwd: string, command: string): Promise<DriveCommandOutput> {
+    return tauriInvoke<DriveCommandOutput>('folio_drive_run_command', { cwd, command });
+  }
+
+  async driveBranchList(root: string): Promise<DriveEntry[]> {
+    return tauriInvoke<DriveEntry[]>('folio_drive_branch_list', { root });
+  }
+
+  async driveSetAttributes(paths: string[], readOnly: boolean | null, modifiedMs: number | null): Promise<void> {
+    await tauriInvoke('folio_drive_set_attributes', { paths, readOnly, modifiedMs });
+  }
+
+  async driveSplitFile(source: string, destDir: string, chunkBytes: number): Promise<string[]> {
+    return tauriInvoke<string[]>('folio_drive_split_file', { source, destDir, chunkBytes });
+  }
+
+  async driveCombineFiles(sources: string[], destPath: string): Promise<void> {
+    await tauriInvoke('folio_drive_combine_files', { sources, destPath });
+  }
+
+  async driveRemoteSaveSecret(profileId: string, password: string): Promise<void> {
+    await tauriInvoke('folio_drive_remote_save_secret', { profileId, password });
+  }
+
+  async driveRemoteDeleteSecret(profileId: string): Promise<void> {
+    await tauriInvoke('folio_drive_remote_delete_secret', { profileId });
+  }
+
+  async driveRemoteConnect(config: RemoteProfileConfig, password?: string): Promise<RemoteConnectResult> {
+    return tauriInvoke<RemoteConnectResult>('folio_drive_remote_connect', { config, password: password ?? null });
+  }
+
+  async driveRemoteDisconnect(sessionId: string): Promise<void> {
+    await tauriInvoke('folio_drive_remote_disconnect', { sessionId });
+  }
+
+  async driveRemoteList(sessionId: string, path: string): Promise<DriveEntry[]> {
+    return tauriInvoke<DriveEntry[]>('folio_drive_remote_list', { sessionId, path });
+  }
+
+  async driveRemoteMkdir(sessionId: string, path: string): Promise<void> {
+    await tauriInvoke('folio_drive_remote_mkdir', { sessionId, path });
+  }
+
+  async driveRemoteDelete(sessionId: string, path: string, directory: boolean): Promise<void> {
+    await tauriInvoke('folio_drive_remote_delete', { sessionId, path, directory });
+  }
+
+  async driveRemoteRename(sessionId: string, from: string, to: string): Promise<void> {
+    await tauriInvoke('folio_drive_remote_rename', { sessionId, from, to });
+  }
+
+  async driveRemoteDownload(sessionId: string, remotePath: string, localDestPath: string, resume = false): Promise<void> {
+    await tauriInvoke('folio_drive_remote_download', { sessionId, remotePath, localDestPath, resume });
+  }
+
+  async driveRemoteUpload(sessionId: string, localSourcePath: string, remoteDestPath: string): Promise<void> {
+    await tauriInvoke('folio_drive_remote_upload', { sessionId, localSourcePath, remoteDestPath });
+  }
+
+  async driveNetListShares(): Promise<NetworkShareInfo[]> {
+    return tauriInvoke<NetworkShareInfo[]>('folio_drive_net_list_shares');
+  }
+
+  async driveNetMapDrive(letter: string, uncPath: string): Promise<void> {
+    await tauriInvoke('folio_drive_net_map_drive', { letter, uncPath });
+  }
+
+  async driveClipboardCopy(paths: string[], cut: boolean): Promise<void> {
+    await tauriInvoke('folio_drive_clipboard_copy', { paths, cut });
+  }
+
+  async driveClipboardRead(): Promise<ClipboardFilesInfo> {
+    return tauriInvoke<ClipboardFilesInfo>('folio_drive_clipboard_read');
+  }
+
+  async driveClipboardPaste(destDir: string, collision: DriveCollision): Promise<number> {
+    return tauriInvoke<number>('folio_drive_clipboard_paste', { destDir, collision });
+  }
+
+  async driveOpenExternal(path: string): Promise<void> {
+    await tauriInvoke('folio_drive_open_external', { path });
+  }
+
+  async driveOpenWith(path: string): Promise<void> {
+    await tauriInvoke('folio_drive_open_with', { path });
+  }
+
+  async driveCreateShortcut(target: string, destDir: string, name: string, description?: string): Promise<string> {
+    return tauriInvoke<string>('folio_drive_create_shortcut', { target, destDir, name, description: description ?? null });
+  }
+
+  async driveShellContextMenu(paths: string[]): Promise<void> {
+    await tauriInvoke('folio_drive_shell_context_menu', { paths });
+  }
+
+  async driveRecycleList(): Promise<RecycleBinItem[]> {
+    return tauriInvoke<RecycleBinItem[]>('folio_drive_recycle_list');
+  }
+
+  async driveRecycleRestore(ids: string[]): Promise<number> {
+    return tauriInvoke<number>('folio_drive_recycle_restore', { ids });
+  }
+
+  async driveRecycleEmpty(): Promise<void> {
+    await tauriInvoke('folio_drive_recycle_empty');
+  }
+
+  async driveRecycleOpen(): Promise<void> {
+    await tauriInvoke('folio_drive_recycle_open');
+  }
+
+  async driveSetDropActive(active: boolean): Promise<void> {
+    await tauriInvoke('folio_drive_set_drop_active', { active });
+  }
+
+  async driveCopyDropped(paths: string[], destDir: string, collision: DriveCollision): Promise<number> {
+    return tauriInvoke<number>('folio_drive_copy_dropped', { paths, destDir, collision });
+  }
+
+  async driveStartDragOut(paths: string[]): Promise<string> {
+    return tauriInvoke<string>('folio_drive_start_drag_out', { paths });
+  }
+
+  onDriveExternalDrop(handler: (paths: string[]) => void): () => void {
+    let active = true;
+    let unlisten: (() => void) | null = null;
+    void (async () => {
+      try {
+        const { listen } = await import('@tauri-apps/api/event');
+        const stop = await listen<{ paths?: string[] }>('folio://drive-external-drop', (event) => {
+          const paths = event.payload?.paths;
+          if (active && Array.isArray(paths) && paths.length > 0) {
+            handler(paths);
+          }
+        });
+        if (!active) stop();
+        else unlisten = stop;
+      } catch {
+        // ignore outside Tauri
+      }
+    })();
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }
+
+  async driveSettingsRead(): Promise<string | null> {
+    return tauriInvoke<string | null>('folio_drive_settings_read');
+  }
+
+  async driveSettingsWrite(json: string): Promise<void> {
+    await tauriInvoke('folio_drive_settings_write', { json });
+  }
+
+  async driveNetUnmapDrive(letter: string): Promise<void> {
+    await tauriInvoke('folio_drive_net_unmap_drive', { letter });
+  }
+
+  async listenDriveProgress(onProgress: (progress: DriveProgress) => void): Promise<() => void> {
+    const { listen } = await import('@tauri-apps/api/event');
+    return listen<DriveProgress>('folio://drive-progress', (event) => onProgress(event.payload));
   }
 }
 
