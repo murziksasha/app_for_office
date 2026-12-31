@@ -87,3 +87,6 @@ The drive is host I/O plus a pane. Format rules stay in the adapters the rest of
 ### The Check
 [`file-drive.md`](./file-drive.md) names the commands and the tests. Import boundaries match section 1.
 
+## Synchronization & Collaborative Editing
+- **Sync (`src-tauri/src/sync.rs`, `src/sync/`):** Pluggable `SyncRemote` abstraction supporting local Folder mirroring, WebDAV (with `keyring` OS keychain secrets), and OAuth 2.0 PKCE cloud providers (OneDrive / Google Drive, gated behind user-supplied Client IDs). See `docs/sync.md`.
+- **Collaborative Documents (`src/collab/`, `scripts/collab-server.mjs`):** Gated behind `folio:experimental:collab` (off by default). Uses `Y.Doc` + `y-prosemirror` / TipTap Collaboration extensions, `y-websocket` (with bundled LAN relay) or optional `y-webrtc`, and `idb-keyval` persistence for offline CRDT merges. See `docs/collaboration.md`.

@@ -10,6 +10,7 @@ mod archive;
 mod drive;
 mod app_store;
 mod network;
+mod sync;
 mod win_shell;
 use tauri::{Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_single_instance::init as single_instance_init;
@@ -1093,7 +1094,14 @@ pub fn run() {
             network::folio_drive_remote_upload,
             network::folio_drive_net_list_shares,
             network::folio_drive_net_map_drive,
-            network::folio_drive_net_unmap_drive
+            network::folio_drive_net_unmap_drive,
+            sync::folio_sync_run,
+            sync::folio_sync_resolve_conflict,
+            sync::folio_sync_save_secret,
+            sync::folio_sync_delete_secret,
+            sync::folio_sync_has_secret,
+            sync::folio_sync_test_webdav,
+            sync::folio_sync_oauth_loopback
         ])
         .run(context)
         .expect("error while running folio tauri application");

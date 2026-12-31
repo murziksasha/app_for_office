@@ -153,6 +153,10 @@ Vitest lives in `tests/`. Playwright lives in `e2e/`. A private compatibility co
 
 Collaboration and cloud sync. Office 97–2003 binary parsers. Macro runtimes. Total Commander binary plugins (WCX/WFX). Opening a file with another program is supported only as an explicit desktop File drive action (`Shift+Enter`, "Open with"). Desktop File drive supports explicit user-initiated UNC/mapped network shares and FTP/FTPS/SFTP sessions with OS Credential Manager storage; browser builds hide all network/FTP UI.
 
+## Sync & Experimental Collaborative Editing (2027)
+- **Sync engine (`src-tauri/src/sync.rs`, `src/sync/`, `docs/sync.md`):** Two-way manifest-based sync (`mtime + size + SHA-256`) with conflict copies (`(conflict <date>)`) and UI resolution (`SyncDialog`). Supports **Folder sync** (disk, SMB, cloud desktop folders), **WebDAV** (OS keychain credentials via `keyring`), and **OneDrive / Google Drive** OAuth 2.0 PKCE clients (disabled in UI until the user configures their own OAuth Client ID).
+- **Collaborative editing (`src/collab/`, `scripts/collab-server.mjs`, `docs/collaboration.md`):** Behind an experimental feature flag in Settings (`folio:experimental:collab`, off by default). Binds TipTap documents to Yjs (`@tiptap/extension-collaboration` + `@tiptap/extension-collaboration-caret`) with shared presence, IndexedDB offline persistence (`idb-keyval`), optional WebRTC, and a bundled LAN WebSocket relay (`npm run collab:server`). Spreadsheets and slides collaboration are out of scope for now.
+
 ## Autosave and crash recovery
 
 - `src/recovery/` keeps recovery snapshots of dirty tabs: documents, spreadsheets, presentations, and edited PDF or picture tabs. Snapshots are written 2s after the last edit and again on the interval from Settings. Unchanged tabs are not rewritten.
