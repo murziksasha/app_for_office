@@ -282,3 +282,15 @@ Drive shortcuts run only while File drive is visible. Configurable actions use t
 | `Ctrl+,` | File drive settings |
 
 Configurable actions: View, Edit, Copy, Move, New folder, Delete, Search, Swap panes, Quick View, Tree, Branch view, Multi-rename, Remote connect.
+
+## 11. Previews, recent files, and content search (2027)
+
+### The Rule
+Quick view may read up to 32 MB for images and Office/PDF files so a package is never parsed truncated; other files keep the 64 KB quick read. Office previews are read-only text or grids built from the package XML, never HTML inserted into the page. PDF preview uses the browser PDF viewer on a blob URL, revoked when the selection changes.
+
+Content search lists folders with `driveList` and reads files with `driveRead`, so it stays inside the folders the user granted. It extracts text in a worker, reports progress after each file, and stops between files when cancelled. Files over 32 MB are skipped. At most 500 hits are returned.
+
+Recent files are shared with the Start screen and Backstage and stored in app data. Revealing a file opens its parent folder in the active pane.
+
+### The Check
+`tests/content_search_2027.test.ts` covers the extractors on fixtures (docx, xlsx, pptx, pdf, md), snippets, subfolder and case options, extension filters, and cancellation. `tests/templates_recent_2027.test.tsx` covers the gallery, user templates, and recent list operations and missing-file detection. `app_store::tests::round_trips_allowed_files_and_rejects_others` covers the app data store.

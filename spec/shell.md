@@ -176,3 +176,9 @@ Folder browsing is part of the same window. Its keys must not replace slideshow 
 
 ### The Check
 `tests/drive_view.test.tsx` covers the start-screen button and the `F5` gate.
+
+## Autosave and Recovery
+
+- Recovery copies of dirty tabs are written 2 seconds after an edit and on the Settings interval. Desktop stores them in `<app data>/recovery/`, the browser in IndexedDB.
+- After an unclean shutdown, startup shows the Recovery dialog with the file name and autosave time, and Restore or Discard for each file (plus Restore all, Discard all, Later).
+- Settings has an "Autosave and recovery" section: keep recovery copies (on by default), interval in seconds (default 60), and "Also save to the original file" (off by default).

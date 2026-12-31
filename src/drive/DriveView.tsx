@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useLatest } from './useLatest';
 import { t } from '../i18n/instance';
 import type { ArchiveInfo, ArchiveTestResult, DriveCollision, DriveCommandOutput, DriveEntry, DriveProgress, DriveVolume, PlatformAdapter, PlatformFileResult, ZipEntryInfo } from '../platform';
 import { FileDriveButton } from './FileDriveButton';
@@ -12,6 +13,9 @@ import { FileDiffDialog } from './FileDiffDialog';
 import { AttributesDialog } from './AttributesDialog';
 import { SplitCombineDialog } from './SplitCombineDialog';
 import { AdvancedSearchDialog } from './AdvancedSearchDialog';
+import { ContentSearchDialog } from './ContentSearchDialog';
+import { DriveRecentDialog } from './DriveRecentDialog';
+import type { RecentItem } from '../types';
 import { DuplicateFinderDialog } from './DuplicateFinderDialog';
 import { ArchivePackDialog, type PackSubmitPayload } from './ArchivePackDialog';
 import { ArchiveUnpackDialog } from './ArchiveUnpackDialog';
@@ -182,6 +186,8 @@ type Dialog =
   | { kind: 'shortcut'; targetPath: string; value: string; destDir: string }
   | { kind: 'checksumFile'; mode: 'create' | 'verify'; basePath: string; fileNames: string[]; format: ChecksumFormat; verifyFileName?: string }
   | { kind: 'exportList'; basePath: string; entries: DriveEntry[] }
+  | { kind: 'contentSearch'; rootPath: string }
+  | { kind: 'recentFiles' }
   | null;
 
 export interface DriveViewProps {
@@ -191,6 +197,10 @@ export interface DriveViewProps {
   onClose: () => void;
   archivePath?: string | null;
   archiveNonce?: number;
+  /** Reveal this file in the active pane ("Show in file manager"). */
+  revealPath?: string | null;
+  revealNonce?: number;
+  onOpenRecent?: (item: RecentItem) => void;
   initial?: {
     leftPath: string;
     rightPath: string;
@@ -283,7 +293,7 @@ function sameDirectory(left: string, right: string): boolean {
   return left.replace(/[\\/]+$/, '').toLowerCase() === right.replace(/[\\/]+$/, '').toLowerCase();
 }
 
-export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, onOpenFile, onClose, initial, archivePath, archiveNonce = 0 }) => {
+export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, onOpenFile, onClose, initial, archivePath, archiveNonce = 0, revealPath, revealNonce = 0, onOpenRecent }) => {
   const persistedInit = useRef(initial ? null : loadDriveState());
   const [tabState, setTabState] = useState<{ left: PaneTabs; right: PaneTabs }>(() => {
     const p = persistedInit.current;
@@ -370,8 +380,9 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
   };
 
   // Stage 10: load settings from disk on desktop, migrating localStorage on first run
+  const openedWithInitialPanes = useRef(Boolean(initial)).current;
   useEffect(() => {
-    if (!controller.isDesktop || !controller.driveSettingsRead || initial) return undefined;
+    if (!controller.isDesktop || !controller.driveSettingsRead || openedWithInitialPanes) return undefined;
     let alive = true;
     void (async () => {
       try {
@@ -392,7 +403,7 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
     return () => {
       alive = false;
     };
-  }, [controller]);
+  }, [controller, openedWithInitialPanes]);
 
   const handleResizeColumn = (colId: DriveColumnId, nextWidth: number) => {
     const clamped = Number(Math.max(0.2, Math.min(4, nextWidth)).toFixed(2));
@@ -564,6 +575,8 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
     }
   };
 
+  const latestPaneActions = useLatest({ refreshLocalPanes });
+
   useEffect(() => {
     if (!controller.isDesktop) return undefined;
     void controller.driveSetDropActive?.(true);
@@ -575,7 +588,7 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
         try {
           const count = await controller.driveCopyDropped!(paths, pane.path, 'rename');
           setDialog({ kind: 'message', text: t('drive.externalDropCopied', { count }) });
-          await refreshLocalPanes();
+          await latestPaneActions.current.refreshLocalPanes();
         } catch (err) {
           showError(err);
         }
@@ -585,7 +598,7 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
       unsub?.();
       void controller.driveSetDropActive?.(false);
     };
-  }, [controller]);
+  }, [controller, latestPaneActions]);
 
   const clipboardCopyOrCut = async (side: Side, cut: boolean, explicitName?: string) => {
     if (!controller.driveClipboardCopy) return;
@@ -1021,6 +1034,8 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
     }
   };
 
+  const latestQueueActions = useLatest({ executeTransferWithOptions });
+
   useEffect(() => {
     if (queuePaused || queueRunningRef.current) return;
     const next = queueItems.find((item) => item.status === 'queued');
@@ -1028,7 +1043,7 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
     queueRunningRef.current = true;
     const startedAt = Date.now();
     setQueueItems((prev) => prev.map((it) => (it.id === next.id ? { ...it, status: 'running', startedAt } : it)));
-    void executeTransferWithOptions(next.kind, next.side, next.names, {
+    void latestQueueActions.current.executeTransferWithOptions(next.kind, next.side, next.names, {
       targetDir: next.targetDir,
       mask: next.mask,
       verify: next.verify,
@@ -1052,7 +1067,7 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
       .finally(() => {
         queueRunningRef.current = false;
       });
-  }, [queueItems, queuePaused]);
+  }, [queueItems, queuePaused, latestQueueActions]);
 
   const compareFileContents = async () => {
     const side = activeRef.current;
@@ -1423,6 +1438,8 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
     await loadDirectory(side, trimmed, 'push', true);
   };
 
+  const latestArchiveActions = useLatest({ loadDirectory, openZip });
+
   useEffect(() => {
     if (!archivePath) return;
     let cancelled = false;
@@ -1430,17 +1447,48 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
     const parent = parentPath(archivePath);
     if (!parent) return;
     void (async () => {
-      const opened = await loadDirectory('left', parent, 'push', true);
+      const opened = await latestArchiveActions.current.loadDirectory('left', parent, 'push', true);
       if (cancelled) return;
       if (opened) {
         pendingArchive.current = null;
-        await openZip('left', archivePath);
+        await latestArchiveActions.current.openZip('left', archivePath);
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [archivePath, archiveNonce]);
+  }, [archivePath, archiveNonce, latestArchiveActions]);
+
+  const revealFile = async (filePath: string) => {
+    const parent = parentPath(filePath);
+    if (!parent) return;
+    const name = baseName(filePath);
+    const side = activeRef.current;
+    setActiveSide(side);
+    const opened = await loadDirectory(side, parent, 'push', true);
+    if (!opened) return;
+    // Entries arrive through state; select on the next tick once the pane holds them.
+    window.setTimeout(() => {
+      update(side, (pane) => {
+        const names = rowNames(pane, showHiddenRef.current);
+        const index = names.findIndex((n) => n.toLowerCase() === name.toLowerCase());
+        if (index < 0) return pane;
+        return { ...pane, cursor: index, anchor: index, selected: [] };
+      });
+      setQuickView(true);
+    }, 0);
+  };
+
+  useEffect(() => {
+    if (!revealPath) return;
+    void revealFile(revealPath);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [revealPath, revealNonce]);
+
+  const openPathInFolio = async (filePath: string) => {
+    const name = filePath.split(/[\\/]/).pop() || filePath;
+    await openBytes(null, filePath, name);
+  };
 
   const goUp = (side: Side) => {
     const pane = panesRef.current[side];
@@ -2775,6 +2823,25 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
         )}
         <button
           type="button"
+          data-testid="drive-content-search-btn"
+          onClick={() => {
+            const p = panesRef.current[activeRef.current];
+            if (p.path) setDialog({ kind: 'contentSearch', rootPath: p.path });
+          }}
+          style={quietButton}
+        >
+          {t('drive.contentSearchTitle')}
+        </button>
+        <button
+          type="button"
+          data-testid="drive-recent-btn"
+          onClick={() => setDialog({ kind: 'recentFiles' })}
+          style={quietButton}
+        >
+          {t('start.recent')}
+        </button>
+        <button
+          type="button"
           data-testid="drive-export-list-btn"
           onClick={() => {
             const p = panesRef.current[activeRef.current];
@@ -2859,6 +2926,9 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
                 zipPath={srcPane.zipPath}
                 zipPrefix={srcPane.zipPrefix}
                 onClose={() => setQuickView(false)}
+                onOpenInFolio={() => {
+                  if (srcName) void activate(activeSide, srcName);
+                }}
               />
             );
           }
@@ -3110,6 +3180,33 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
       {dialog?.kind === 'overwrite' && (
         <OverwriteDialog name={dialog.name} onChoose={finishOverwrite} />
       )}
+        {dialog?.kind === 'contentSearch' && (
+          <ContentSearchDialog
+            controller={controller}
+            rootPath={dialog.rootPath}
+            onOpen={(p) => {
+              setDialog(null);
+              void openPathInFolio(p);
+            }}
+            onReveal={(p) => {
+              setDialog(null);
+              void revealFile(p);
+            }}
+            onClose={() => setDialog(null)}
+          />
+        )}
+        {dialog?.kind === 'recentFiles' && (
+          <DriveRecentDialog
+            onOpen={(item: RecentItem) => {
+              if (onOpenRecent) onOpenRecent(item);
+              else if (item.path) void openPathInFolio(item.path);
+            }}
+            onReveal={(item: RecentItem) => {
+              if (item.path) void revealFile(item.path);
+            }}
+            onClose={() => setDialog(null)}
+          />
+        )}
       {dialog?.kind === 'search' && (
         <AdvancedSearchDialog
           controller={controller}
@@ -3706,6 +3803,7 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
         >
           {[
             { id: 'open', label: t('drive.open'), run: () => void activate(contextMenu.side, contextMenu.name) },
+            { id: 'openInFolio', label: t('drive.openInFolio'), run: () => void activate(contextMenu.side, contextMenu.name) },
             ...(controller.driveOpenExternal ? [{ id: 'openExternal', label: `Shift+Enter · ${t('drive.openExternal')}`, run: () => void openExternal(contextMenu.side, contextMenu.name) }] : []),
             ...(controller.driveOpenWith ? [{ id: 'openWith', label: t('drive.openWith'), run: () => void openWithExternal(contextMenu.side, contextMenu.name) }] : []),
             ...(controller.driveClipboardCopy ? [
@@ -3867,7 +3965,7 @@ function PaneView({
 }) {
   const entries = useMemo(
     () => visibleEntries(pane, showHidden),
-    [pane.entries, pane.zipPath, pane.zipEntries, pane.zipPrefix, pane.filter, pane.sortKey, pane.sortAsc, showHidden],
+    [pane, showHidden],
   );
   const names = useMemo(() => {
     const list = entries.map((entry) => entry.name);
@@ -3884,17 +3982,18 @@ function PaneView({
     setDraftPath(pane.zipPath ? `${pane.zipPath}${pane.zipPrefix ? `/${pane.zipPrefix}` : ''}` : pane.path);
   }, [pane.path, pane.zipPath, pane.zipPrefix]);
   const rowHeight = rowHeightOf(fontSize);
+  const latestHeightChange = useLatest(onHeightChange);
   useEffect(() => {
     const node = scroller.current;
     if (!node || typeof ResizeObserver === 'undefined') return undefined;
     const observer = new ResizeObserver(() => {
       const nextH = node.clientHeight || 280;
       setHeight(nextH);
-      onHeightChange(nextH);
+      latestHeightChange.current(nextH);
     });
     observer.observe(node);
     return () => observer.disconnect();
-  }, []);
+  }, [latestHeightChange]);
   useEffect(() => {
     const node = scroller.current;
     if (!node) return;
@@ -3909,7 +4008,7 @@ function PaneView({
       node.scrollTop = next;
       setScroll(next);
     }
-  }, [pane.cursor, height]);
+  }, [pane.cursor, height, rowHeight]);
   const start = Math.max(0, Math.floor(scroll / rowHeight) - 4);
   const end = Math.min(names.length, start + Math.ceil(height / rowHeight) + 8);
   const selectedBytes = useMemo(
@@ -3948,7 +4047,7 @@ function PaneView({
     return () => {
       alive = false;
     };
-  }, [isCustomColMode, activeColSet?.id, pane.path, pane.zipPath, pane.remoteSessionId, entries.length]);
+  }, [isCustomColMode, activeColSet, pane.path, pane.zipPath, pane.remoteSessionId, entries, controller]);
   useEffect(() => {
     if (pane.viewMode !== 'thumbnails' || !pane.path || pane.zipPath) return undefined;
     let alive = true;
@@ -3974,7 +4073,7 @@ function PaneView({
       alive = false;
       for (const u of urls) URL.revokeObjectURL(u);
     };
-  }, [pane.viewMode, pane.path, pane.zipPath, entries.length]);
+  }, [pane.viewMode, pane.path, pane.zipPath, entries, controller]);
   const volume = volumes?.find((item) => pane.path.toLowerCase().startsWith(item.path.toLowerCase()));
   return (
     <section

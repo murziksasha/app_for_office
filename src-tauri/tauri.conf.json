@@ -198,6 +198,13 @@
         "role": "Viewer"
       }
     ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEJBQTgxQTQ1MThGRDkzMDEKUldRQmsvMFlSUnFvdXRNU2o2MGxTd01tMWwwNitCR2JIYXlPMVI2VDNhVnIzekZ3SnhIakZsOFEK",
+      "endpoints": [
+        "https://github.com/murziksasha/app_for_office/releases/latest/download/latest.json"
+      ]
+    }
   }
 }
-

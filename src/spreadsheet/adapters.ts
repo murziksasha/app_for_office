@@ -1,5 +1,6 @@
 import ExcelJS from 'exceljs';
 import JSZip from 'jszip';
+import { normalizeXlsxForExcelJs } from './xlsxCompat';
 import { ImportReport, ImportWarning } from '../types';
 import { applyConditionalFormatting, type ConditionalFormatRule } from './conditionalFormat';
 import type { DataValidationRule, ValidationErrorStyle } from './dataValidation';
@@ -377,7 +378,7 @@ export async function importXlsx(
   const unknownFns = new Set<string>();
 
   const workbook = new ExcelJS.Workbook();
-  await workbook.xlsx.load(buffer);
+  await workbook.xlsx.load(await normalizeXlsxForExcelJs(buffer));
   const palette = themePalette(workbook);
   const activeTab = workbook.views?.[0]?.activeTab ?? 0;
 

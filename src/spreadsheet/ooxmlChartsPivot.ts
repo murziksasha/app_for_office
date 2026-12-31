@@ -358,7 +358,14 @@ export async function extractChartsAndPivotsFromXlsx(
         }
       }
       const pFieldsRaw = def.pivotFields?.pivotField || [];
-      const pFields = (Array.isArray(pFieldsRaw) ? pFieldsRaw : [pFieldsRaw]).map((f: any) => f['@_name'] || '');
+      let pFields = (Array.isArray(pFieldsRaw) ? pFieldsRaw : [pFieldsRaw]).map((f: any) => f['@_name'] || '');
+      // Excel stores field names in the cache definition, not on pivotField.
+      if (cFile && pFields.some((name: string) => !name)) {
+        const cParsed = xmlParser.parse(await cFile.async('text'));
+        const rawCache = cParsed?.pivotCacheDefinition?.cacheFields?.cacheField || [];
+        const cacheNames = (Array.isArray(rawCache) ? rawCache : [rawCache]).map((f: any) => String(f?.['@_name'] ?? ''));
+        pFields = pFields.map((name: string, idx: number) => name || cacheNames[idx] || '');
+      }
       const rowFldIdx = Number(def.rowFields?.field?.['@_x'] ?? def.rowFields?.field?.[0]?.['@_x'] ?? 0);
       const colFldNode = def.colFields?.field;
       const colFldIdx = colFldNode !== undefined ? Number(Array.isArray(colFldNode) ? colFldNode[0]?.['@_x'] : colFldNode['@_x']) : -1;

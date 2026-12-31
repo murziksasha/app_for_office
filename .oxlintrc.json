@@ -15,7 +15,7 @@
     "react/refs": "off",
     "react/immutability": "off",
     "react/static-components": "off",
-    "react-hooks/exhaustive-deps": "warn"
+    "react-hooks/exhaustive-deps": "error"
   },
   "env": {
     "browser": true,

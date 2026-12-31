@@ -24,11 +24,11 @@ Local-first office app, version 1.0.0. Windows desktop is Tauri 2 (`src-tauri`, 
 - Home, file tabs, and a `+` chip. Home is not a file. The ribbon and status bar stay hidden on Home. A drop opens files only when it lands on the visible Home surface. The cursor may be reported in logical or physical pixels; either reading that hits Home counts.
 - In-window split view of two open tabs. On desktop, a tab can detach into its own window. The browser adapter no-ops detach.
 - File ribbon, Quick Access (Save, Undo, Redo, Print), command search (`Alt+Q` / `Ctrl+Q`), Alt key tips, shortcut panel (`?`), and cross-tab search (`Ctrl+Shift+F`).
-- Backstage lists properties, drafts, recents, and eight local templates: report, resume, cover letter, contract, budget, invoice, pitch deck, and business review (`src/templates`).
+- Backstage lists properties, drafts, recents, and the template gallery (`src/templates`). The Start screen and Backstage → New show the same gallery (`src/templates/TemplateGallery.tsx`): 18 built-in templates (documents: blank, letter, cover letter, resume, report, invoice, meeting notes, contract; spreadsheets: budget, invoice, schedule, to-do, sales tracker, month; presentations: blank, pitch, report, photo album) with SVG thumbnails rendered from the template model (`src/templates/thumbnail.ts`). New templates live in `src/templates/gallery.ts` and follow the UI language for their text. "New from template" or a click on the preview opens a new dirty tab. File → Info → "Save as template" stores the current document, spreadsheet, or presentation as a user template in app data (`user_templates.json`, see below); user templates can be deleted from the gallery.
 - Settings and About. Appearance is `system`, `light`, or `dark` (`folio_theme`, default `system`). Accents are Document blue `#0f6cbd`, Spreadsheet green `#107c41`, and Presentation orange `#c43e1c`. `--folio-teal` aliases the active accent. `data-theme` and `data-folio-kind` sit on the document element.
 - UI language is English or Ukrainian (`folio_ui_lang`, button `EN` / `UA`). With no saved choice, the desktop build starts in Ukrainian when the Windows country is `UA`. The browser build uses `navigator.language`.
 - Ribbon collapse is `folio_ribbon_collapsed`. Single click selects a tab. Double-click, `Ctrl+F1`, or the chevron toggles the tool strip.
-- Drafts use IndexedDB (`idb-keyval`, key `folio_draft_*`) about 1.5s after a dirty edit. Recents use `folio_recent_files` (browser handle or desktop path). PDF and picture tabs become dirty when their bytes change.
+- Drafts use IndexedDB (`idb-keyval`, key `folio_draft_*`) about 1.5s after a dirty edit. Recents are one shared list (`src/files/recent.ts`) used by the Start screen, Backstage → Open, and the file manager ("Recent Files" button). Each entry can be pinned, removed from the list, or revealed in the file manager; entries whose file is gone (parent folder still exists) are marked "Missing". The list is stored in app data: desktop `<app data>/folio-state/recent_files.json` through `folio_app_state_read` / `folio_app_state_write` (`src-tauri/src/app_store.rs`, portable builds use the portable data folder), browser IndexedDB with a localStorage fallback. The legacy IndexedDB key `folio_recent_files` is migrated on first read and kept in step. PDF and picture tabs become dirty when their bytes change.
 - Save writes the existing safe path. Save As, F12, and a missing path open the save dialog. A newer disk copy asks Overwrite, Save As, or Cancel. Import loss (skipped features, warnings, or a fallback parse) requires Save a Copy. Lossy switches to txt, md, csv, or tsv warn first. New names are `DocumentN.docx`, `WorkbookN.xlsx`, and `PresentationN.pptx`.
 - The window title is `Folio — {file name}` plus ` *` when the active tab is dirty, or `Folio` on Home. Closing a dirty tab asks Save, Don't save, or Cancel, then the desktop handler destroys the window.
 - Print (`Ctrl+P`) uses the host print dialog. Documents, spreadsheets, and presentations open the Print / Export to PDF dialog with a live preview (page range, orientation, paper, margins, scale, comments or notes). PDFs ask for the current page or all pages when there is more than one.
@@ -85,6 +85,12 @@ OCR calls Windows OCR through `folio_ocr_image_bytes`. The browser adapter throw
 
 Bundled OFL families are indexed by `src/fonts/catalog.json` and served from `public/fonts`. The user can import `.ttf` and `.otf`. Desktop stores them with `folio_font_list`, `folio_font_put`, `folio_font_read`, and `folio_font_remove`. The browser stores them in IndexedDB under `folio_custom_fonts`.
 
+### File manager and editors
+
+- Quick view (`Ctrl+Q`) previews images, text, DOCX/ODT (text), XLSX (sheet tabs and a cell grid), PPTX (text per slide), and PDF (embedded viewer plus extracted text). Extractors are in `src/drive/textExtract.ts` and use JSZip and pdf.js. "Open in Folio" is in the quick view header and in the row context menu.
+- "Show in file manager" in File → Info, and the folder icon on recent entries, opens the file manager at the file's folder, puts the cursor on the file, and turns quick view on (`revealPath` / `revealNonce` on `DriveView`).
+- "Search in files" in the file manager toolbar searches text inside DOCX, XLSX, PPTX, ODT, PDF, TXT, MD, CSV, TSV, RTF, and HTML in the active folder, optionally with subfolders and case matching. Extraction runs in a Web Worker (`src/drive/contentSearch.worker.ts`) with progress and cancel; results show a highlighted snippet, match count, "Open in Folio", and "Show in folder". The search loop is `src/drive/contentSearchCore.ts`; the worker client is `src/drive/contentSearchClient.ts`. The older Alt+F7 content search stays as it was.
+
 ## Where to change things
 
 - Shell and file flow: `src/App.tsx`, `src/shell/`, `src/files/open.ts`, `src/files/save.ts`, `src/files/session.ts`, `src/files/tabs.ts`.
@@ -135,6 +141,27 @@ To add a format: sniff it in `detect.ts`, import into the in-app model, export f
 
 Vitest lives in `tests/`. Playwright lives in `e2e/`. A private compatibility corpus is `tests/compatibility_corpus.test.ts` with `FOLIO_COMPAT_DIR` set outside the repository. That test reads files in memory and does not upload or rewrite them.
 
+## Tooling, CI, and updates (2027)
+
+- Node 24 is pinned in `.nvmrc` and `engines`. The Vitest setup (`tests/fixtures_setup.ts`) installs a fresh in-memory `localStorage`/`sessionStorage` per test file, so `npm test` passes on Node 24 and 25 and storage does not leak between parallel workers.
+- `react-hooks/exhaustive-deps` is an oxlint error. Use `src/drive/useLatest.ts` to read the latest callback inside an effect without re-running it.
+- Portable mode lives in `src-tauri/src/portable.rs`: portable = `--features portable` or `portable.txt` beside the executable. See `spec/desktop-windows.md` section 6.
+- CI runs on Windows, Ubuntu, and macOS. `.github/workflows/release.yml` builds installers on `v*` tags and publishes updater signatures when `TAURI_SIGNING_PRIVATE_KEY` is set.
+- Auto-update uses `tauri-plugin-updater` and `tauri-plugin-process`. The UI is in Settings -> About (`src/shell/SettingsDialog.tsx`) and calls `src/platform/updater.ts`, which loads the plugins lazily and only in the desktop app. Checks happen only when the user clicks. The endpoint is the latest GitHub release `latest.json`. The updater private key is not in the repository.
+
 ## Out of scope
 
 Collaboration and cloud sync. Office 97–2003 binary parsers. Macro runtimes. Total Commander binary plugins (WCX/WFX). Opening a file with another program is supported only as an explicit desktop File drive action (`Shift+Enter`, "Open with"). Desktop File drive supports explicit user-initiated UNC/mapped network shares and FTP/FTPS/SFTP sessions with OS Credential Manager storage; browser builds hide all network/FTP UI.
+
+## Autosave and crash recovery
+
+- `src/recovery/` keeps recovery snapshots of dirty tabs: documents, spreadsheets, presentations, and edited PDF or picture tabs. Snapshots are written 2s after the last edit and again on the interval from Settings. Unchanged tabs are not rewritten.
+- Desktop snapshots are JSON files in `<app data>/recovery/snapshots/`, written by `folio_recovery_write` in `src-tauri/src/recovery.rs` (temporary file, then rename). Browser snapshots are in IndexedDB under `folio_recovery_snapshot_*`. The older IndexedDB drafts (`folio_draft_*`) are still written and are offered as well.
+- Each window records a session in `recovery/sessions/` (`running`, with a heartbeat, or `clean`). On startup, snapshots of sessions that ended `running` and are not alive (Web Locks, or a stale heartbeat) are listed in the Recovery dialog with Restore and Discard. Snapshots of windows that are still open are left alone. A normal window close marks the session `clean`.
+- A snapshot is removed when its tab is saved, closed, or no longer dirty. Settings (`folio_autosave`): on/off, interval 10–3600 s, and "Also save to the original file". That option writes only files that already have a path or handle, never prompts, and skips files changed on disk, macro paths, and files that need Save a Copy.
+
+## Round-trip corpus
+
+- `tests/fixtures/roundtrip/` holds `docx-report.docx`, `docx-review.docx`, `xlsx-analysis.xlsx`, and `pptx-deck.pptx`, generated by `scripts/generate-roundtrip-fixtures.py` (python-docx, openpyxl, python-pptx). The files are committed.
+- `tests/roundtrip_corpus.test.ts` runs import, export, and re-import through `loadFileToEditor` and `saveEditorContent`, and compares content. Known gaps are `it.todo`: color-scale conditional formatting, and placeholder positions inherited from slide layouts.
+- `src/spreadsheet/xlsxCompat.ts` rewrites xlsx packages into the layout ExcelJS reads (prefixed drawing namespaces, `xl/commentsN.xml`, `xl/drawings/vmlDrawingN.vml`, comment text in runs) before `importXlsx` loads them.
