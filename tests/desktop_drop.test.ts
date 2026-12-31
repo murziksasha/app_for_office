@@ -90,9 +90,9 @@ describe('desktop file drop handler & Tauri capabilities', () => {
 
     const onFiles = vi.fn();
     const stop = desktopAdapter.setupFileDropHandler(onFiles);
-    await new Promise((r) => setTimeout(r, 0));
-
-    expect(capturedHandler).not.toBeNull();
+    await vi.waitFor(() => {
+      expect(capturedHandler).not.toBeNull();
+    });
 
     await capturedHandler!({
       payload: { type: 'enter', paths: ['C:\\Users\\test\\Presentation1.pptx'], position: { x: 200, y: 200 } },
@@ -120,11 +120,12 @@ describe('desktop file drop handler & Tauri capabilities', () => {
 
     const stop = desktopAdapter.setupFileDropHandler(vi.fn());
     stop();
-    await new Promise((r) => setTimeout(r, 0));
-    expect(deferredResolve).not.toBeNull();
+    await vi.waitFor(() => {
+      expect(deferredResolve).not.toBeNull();
+    });
     deferredResolve!(lateUnlisten);
-    await new Promise((r) => setTimeout(r, 0));
-
-    expect(lateUnlisten).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => {
+      expect(lateUnlisten).toHaveBeenCalledTimes(1);
+    });
   });
 });
