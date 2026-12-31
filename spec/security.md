@@ -97,3 +97,12 @@ Browsing a folder is a session choice. Saving a document is a separate grant. Mi
 
 - External open (`ShellExecuteW`), "Open with…" (`SHOpenWithDialog`), Explorer context menu (`IContextMenu`), shortcut creation (`IShellLinkW`), and OLE drag-out (`DoDragDrop`) are desktop-only, explicit user-initiated actions gated by `resolve_granted_for_state`.
 - Clipboard paste (`CF_HDROP`) and Explorer drag-in read source paths directly from the OS clipboard or OLE drop payload in Rust and copy/move them only into an already-granted destination folder without expanding the persistent `drive_roots` set.
+
+---
+
+## AI Assistant and Plugins
+
+### The Rule
+- The AI assistant is off by default. Text leaves the machine only when the user runs an AI action or sends a chat message, and only to the endpoint configured in Settings.
+- On desktop the AI API key is stored in the OS credential store (`keyring`, service `folio-ai`) and is never returned to the webview. Rust adds it to outgoing requests and refuses non-http(s) URLs. In the browser the key is kept in memory for the session only.
+- Plugins and macros run in sandboxed iframes (`allow-scripts`, opaque origin) with `connect-src 'none'`. They reach the file only through the RPC facade, which enforces the permission manifest. Office VBA macros remain stripped and are never executed.

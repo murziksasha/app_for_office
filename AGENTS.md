@@ -85,6 +85,13 @@ OCR calls Windows OCR through `folio_ocr_image_bytes`. The browser adapter throw
 
 Bundled OFL families are indexed by `src/fonts/catalog.json` and served from `public/fonts`. The user can import `.ttf` and `.otf`. Desktop stores them with `folio_font_list`, `folio_font_put`, `folio_font_read`, and `folio_font_remove`. The browser stores them in IndexedDB under `folio_custom_fonts`.
 
+### AI assistant and plugins
+
+- The optional AI assistant is off by default (`src/ai/`). Provider settings (preset, protocol, base URL, model) live in `folio_ai_settings`. The API key goes to the OS credential store on desktop (`folio_ai_secret_*`, service `folio-ai`) and stays in page memory in the browser. It is never written to `localStorage`. Desktop requests go through Rust (`src-tauri/src/ai.rs`, `ureq`) and stream back over a Tauri channel; the browser uses `fetch`. Only an explicit user action sends text, and only to the configured endpoint.
+- AI edits are shown in a preview first and applied as one undoable step through `src/extensions/facade.ts`. Documents use one Tiptap transaction, sheets use the FortuneSheet API, and slides use `replacePresentation` on the slide editor handle.
+- Plugins and macros (`src/plugins/`) use Plugin API v1 from `src/plugins/api.ts`. They run in `<iframe sandbox="allow-scripts">` frames with `connect-src 'none'`, talk over postMessage RPC, and are limited by the permission manifest (`src/plugins/host.ts`). See `docs/plugins.md`. Examples are in `examples/plugins`. This does not change the rule that Office VBA macros are stripped and never run.
+- `ExtensionsHost` (`src/extensions/ExtensionsHost.tsx`) adds the bar under the ribbon with the AI toggle, Macros, and plugin buttons, and portals the AI panel into `.folio-workspace`.
+
 ## Where to change things
 
 - Shell and file flow: `src/App.tsx`, `src/shell/`, `src/files/open.ts`, `src/files/save.ts`, `src/files/session.ts`, `src/files/tabs.ts`.
