@@ -18,7 +18,20 @@ import {
   TableOfContents,
   FootnoteReferenceRun,
   PageOrientation,
+  InsertedTextRun,
+  DeletedTextRun,
+  CommentRangeStart,
+  CommentRangeEnd,
+  CommentReference,
+  TextWrappingType,
+  TabStopType,
+  TabStopPosition,
+  ShadingType,
 } from 'docx';
+import type { JSONContent } from '@tiptap/core';
+import type { FileMetadata } from '../../types';
+import type { DocumentComment } from '../extensions/review';
+import { formatMathDisplay } from '../extensions/equation';
 import { clampPageSetup, mmToTwip, PAGE_MM, readPageSetup, type PageSetup } from '../pageSetup';
 import {
   hasChromeContent,
@@ -643,6 +656,568 @@ export async function exportDocx(
         children: paragraphsOrTables,
       },
     ],
+  });
+
+  return await Packer.toBlob(doc);
+}
+
+type DirectRun =
+  | TextRun
+  | ImageRun
+  | ExternalHyperlink
+  | FootnoteReferenceRun
+  | InsertedTextRun
+  | DeletedTextRun
+  | CommentRangeStart
+  | CommentRangeEnd
+  | CommentReference;
+
+function mapDirectStyleName(styleName?: string): string | undefined {
+  if (!styleName) return undefined;
+  if (styleName === 'Normal' || styleName === 'Paragraph') return 'Normal';
+  if (styleName === 'Title') return 'Title';
+  if (styleName === 'Subtitle') return 'Subtitle';
+  if (styleName === 'Quote') return 'Quote';
+  if (styleName === 'Heading 1') return 'Heading1';
+  if (styleName === 'Heading 2') return 'Heading2';
+  if (styleName === 'Heading 3') return 'Heading3';
+  return undefined;
+}
+
+function mapDirectAlignment(align?: string): (typeof AlignmentType)[keyof typeof AlignmentType] {
+  if (align === 'center') return AlignmentType.CENTER;
+  if (align === 'right') return AlignmentType.RIGHT;
+  if (align === 'justify') return AlignmentType.JUSTIFIED;
+  return AlignmentType.LEFT;
+}
+
+function runStyleFromMarks(marks: Array<{ type: string; attrs?: Record<string, any> }> = []) {
+  const style: {
+    bold?: boolean;
+    italics?: boolean;
+    underline?: Record<string, never>;
+    strike?: boolean;
+    superScript?: boolean;
+    subScript?: boolean;
+    color?: string;
+    size?: number;
+    font?: string;
+    highlight?: string;
+    linkHref?: string;
+    trackIns?: { id: number; author: string; date: string };
+    trackDel?: { id: number; author: string; date: string };
+    commentId?: string;
+  } = {};
+
+  for (const m of marks) {
+    if (m.type === 'bold') style.bold = true;
+    else if (m.type === 'italic') style.italics = true;
+    else if (m.type === 'underline') style.underline = {};
+    else if (m.type === 'strike') style.strike = true;
+    else if (m.type === 'superscript') style.superScript = true;
+    else if (m.type === 'subscript') style.subScript = true;
+    else if (m.type === 'textStyle' && m.attrs) {
+      if (typeof m.attrs.color === 'string' && m.attrs.color) {
+        const clean = m.attrs.color.replace('#', '');
+        if (/^[0-9a-fA-F]{6}$/.test(clean)) style.color = clean;
+      }
+      if (typeof m.attrs.fontFamily === 'string' && m.attrs.fontFamily) {
+        style.font = m.attrs.fontFamily.replace(/['"]/g, '').split(',')[0].trim();
+      }
+      if (typeof m.attrs.fontSize === 'string' && m.attrs.fontSize) {
+        const pt = parseFloat(m.attrs.fontSize);
+        if (Number.isFinite(pt) && pt > 0) style.size = Math.round(pt * 2);
+      }
+    } else if (m.type === 'highlight' && m.attrs?.color) {
+      // docx highlight expects named color; keep yellow/cyan/green/magenta fallback or ignore custom hex
+      const c = String(m.attrs.color).toLowerCase();
+      if (c.includes('fef08a') || c.includes('ffff')) style.highlight = 'yellow';
+      else if (c.includes('bbf7') || c.includes('dcfce7')) style.highlight = 'green';
+      else if (c.includes('bae6') || c.includes('e0f2')) style.highlight = 'cyan';
+      else style.highlight = 'yellow';
+    } else if (m.type === 'link' && m.attrs?.href) {
+      style.linkHref = String(m.attrs.href);
+    } else if (m.type === 'trackInsertion') {
+      style.trackIns = {
+        id: Math.abs(hashId(String(m.attrs?.revisionId || '1'))),
+        author: String(m.attrs?.author || 'Author'),
+        date: String(m.attrs?.date || new Date().toISOString()),
+      };
+    } else if (m.type === 'trackDeletion') {
+      style.trackDel = {
+        id: Math.abs(hashId(String(m.attrs?.revisionId || '1'))),
+        author: String(m.attrs?.author || 'Author'),
+        date: String(m.attrs?.date || new Date().toISOString()),
+      };
+    } else if (m.type === 'commentMark' && m.attrs?.commentId) {
+      style.commentId = String(m.attrs.commentId);
+    }
+  }
+  return style;
+}
+
+function hashId(value: string): number {
+  const num = parseInt(value.replace(/\D/g, ''), 10);
+  if (Number.isFinite(num) && num > 0 && num < 2_000_000_000) return num;
+  let h = 1;
+  for (let i = 0; i < value.length; i++) {
+    h = (h * 31 + value.charCodeAt(i)) % 1_000_000_000;
+  }
+  return Math.max(1, h);
+}
+
+function buildDirectInlineRuns(
+  content: JSONContent[] | undefined,
+  commentNumMap: Map<string, number>,
+  revCounter: { next: number }
+): DirectRun[] {
+  if (!Array.isArray(content)) return [];
+  const runs: DirectRun[] = [];
+  const activeComments = new Set<string>();
+
+  const closeComment = (cid: string) => {
+    const numId = commentNumMap.get(cid);
+    if (numId !== undefined) {
+      runs.push(new CommentRangeEnd(numId));
+      runs.push(new CommentReference(numId));
+    }
+    activeComments.delete(cid);
+  };
+
+  for (const node of content) {
+    if (node.type === 'hardBreak') {
+      runs.push(new TextRun({ break: 1 }));
+      continue;
+    }
+
+    if (node.type === 'footnoteRef') {
+      const numId = parseInt(String(node.attrs?.id || '1'), 10) || 1;
+      runs.push(new FootnoteReferenceRun(numId));
+      continue;
+    }
+
+    if (node.type === 'equationNode') {
+      const tex = String(node.attrs?.tex || '');
+      runs.push(new TextRun({ text: formatMathDisplay(tex), italics: true }));
+      continue;
+    }
+
+    if (node.type === 'image') {
+      const parsed = parseDataImage(String(node.attrs?.src || ''));
+      if (parsed) {
+        const intrinsic = rasterPixelSize(parsed.bytes);
+        const w = Number(node.attrs?.width);
+        const h = Number(node.attrs?.height);
+        const box =
+          w > 0 && h > 0
+            ? fittedPixelSize(w, h)
+            : w > 0 && intrinsic
+              ? fittedPixelSize(w, Math.round((w * intrinsic.height) / Math.max(1, intrinsic.width)))
+              : intrinsic
+                ? fittedPixelSize(intrinsic.width, intrinsic.height)
+                : { width: 120, height: 120 };
+        const wrapMode = String(node.attrs?.wrapMode || 'inline');
+        const floating =
+          wrapMode !== 'inline'
+            ? {
+                horizontalPosition: { offset: 360000 },
+                verticalPosition: { offset: 0 },
+                wrap: {
+                  type: wrapMode === 'square' ? TextWrappingType.SQUARE : TextWrappingType.NONE,
+                },
+                behindDocument: wrapMode === 'behind',
+              }
+            : undefined;
+        runs.push(
+          new ImageRun({
+            data: parsed.bytes,
+            type: parsed.type,
+            transformation: box,
+            floating,
+          })
+        );
+      }
+      continue;
+    }
+
+    if (node.type === 'text') {
+      const text = node.text || '';
+      if (!text) continue;
+      const st = runStyleFromMarks((node.marks as any[]) || []);
+
+      // Handle comment transitions
+      for (const openCid of Array.from(activeComments)) {
+        if (openCid !== st.commentId) closeComment(openCid);
+      }
+      if (st.commentId && !activeComments.has(st.commentId)) {
+        const numId = commentNumMap.get(st.commentId);
+        if (numId !== undefined) {
+          runs.push(new CommentRangeStart(numId));
+          activeComments.add(st.commentId);
+        }
+      }
+
+      const baseOpts = {
+        text,
+        bold: st.bold,
+        italics: st.italics,
+        underline: st.underline,
+        strike: st.strike,
+        superScript: st.superScript,
+        subScript: st.subScript,
+        color: st.color,
+        size: st.size,
+        font: st.font,
+        highlight: st.highlight as any,
+      };
+
+      if (st.trackIns) {
+        runs.push(
+          new InsertedTextRun({
+            ...baseOpts,
+            id: revCounter.next++,
+            author: st.trackIns.author,
+            date: st.trackIns.date,
+          })
+        );
+      } else if (st.trackDel) {
+        runs.push(
+          new DeletedTextRun({
+            ...baseOpts,
+            id: revCounter.next++,
+            author: st.trackDel.author,
+            date: st.trackDel.date,
+          })
+        );
+      } else if (st.linkHref) {
+        runs.push(
+          new ExternalHyperlink({
+            link: st.linkHref,
+            children: [
+              new TextRun({
+                ...baseOpts,
+                underline: {},
+                color: st.color || '0f766e',
+              }),
+            ],
+          })
+        );
+      } else {
+        runs.push(new TextRun(baseOpts));
+      }
+    }
+  }
+
+  for (const openCid of Array.from(activeComments)) {
+    closeComment(openCid);
+  }
+
+  return runs;
+}
+
+/**
+ * Direct JSONContent -> DOCX serializer (bypasses lossy HTML intermediate).
+ */
+export async function exportDocumentToDocx(
+  docModel: JSONContent,
+  pageSetup?: PageSetup | null,
+  chrome?: DocumentChrome | null,
+  footnotes?: Array<{ id: string; text: string }> | null,
+  metadata?: FileMetadata | null
+): Promise<Blob> {
+  const setup = clampPageSetup(pageSetup ?? readPageSetup(docModel?.attrs?.pageSetup));
+  const rawComments: DocumentComment[] = Array.isArray(docModel?.attrs?.comments)
+    ? docModel.attrs.comments
+    : [];
+  const rawTabStopsMm: number[] = Array.isArray(docModel?.attrs?.tabStopsMm)
+    ? docModel.attrs.tabStopsMm
+    : [];
+
+  const commentNumMap = new Map<string, number>();
+  const docxComments: Array<{ id: number; author: string; date?: Date; parentId?: number; children: Paragraph[] }> = [];
+  let cIdSeq = 0;
+  for (const c of rawComments) {
+    const id = cIdSeq++;
+    commentNumMap.set(c.id, id);
+    const parsedDate = c.date ? new Date(c.date) : new Date();
+    docxComments.push({
+      id,
+      author: c.author || 'Author',
+      date: Number.isNaN(parsedDate.getTime()) ? new Date() : parsedDate,
+      children: [new Paragraph(c.text || '')],
+    });
+    for (const rep of c.replies || []) {
+      const repId = cIdSeq++;
+      const repDate = rep.date ? new Date(rep.date) : new Date();
+      docxComments.push({
+        id: repId,
+        parentId: id,
+        author: rep.author || 'Author',
+        date: Number.isNaN(repDate.getTime()) ? new Date() : repDate,
+        children: [new Paragraph(rep.text || '')],
+      });
+    }
+  }
+
+  const revCounter = { next: 1 };
+  const tabStops =
+    rawTabStopsMm.length > 0
+      ? rawTabStopsMm.map((mm) => ({
+          type: TabStopType.LEFT,
+          position: mmToTwip(mm) || TabStopPosition.MAX,
+        }))
+      : undefined;
+
+  type SectionBucket = {
+    children: Array<Paragraph | Table | TableOfContents>;
+    orientation: 'portrait' | 'landscape';
+    columns: 1 | 2 | 3;
+  };
+
+  const buckets: SectionBucket[] = [
+    {
+      children: [],
+      orientation: setup.orientation || 'portrait',
+      columns: setup.columns || 1,
+    },
+  ];
+
+  const pushBlock = (node: JSONContent, target: Array<Paragraph | Table | TableOfContents>) => {
+    if (node.type === 'pageBreak') {
+      target.push(new Paragraph({ pageBreakBefore: true }));
+      return;
+    }
+
+    if (node.type === 'horizontalRule') {
+      target.push(
+        new Paragraph({
+          border: { bottom: { color: 'CCCCCC', space: 1, style: BorderStyle.SINGLE, size: 6 } },
+          spacing: { before: 120, after: 120 },
+        })
+      );
+      return;
+    }
+
+    if (node.type === 'tableOfContents') {
+      const items = Array.isArray(node.attrs?.items) ? node.attrs.items : [];
+      target.push(
+        new TableOfContents('Table of Contents', {
+          cachedEntries: items.map((it: any) => ({
+            level: it.level || 1,
+            title: it.text || '',
+            page: it.page || 1,
+          })),
+        })
+      );
+      return;
+    }
+
+    if (node.type === 'paragraph') {
+      const attrs = node.attrs || {};
+      const lh = parseFloat(String(attrs.lineSpacing || '1.15'));
+      const lineTwips = Math.round((Number.isFinite(lh) ? lh : 1.15) * 240);
+      const before = typeof attrs.spaceBefore === 'number' && attrs.spaceBefore > 0 ? Math.round(attrs.spaceBefore * 20) : 100;
+      const after = typeof attrs.spaceAfter === 'number' && attrs.spaceAfter > 0 ? Math.round(attrs.spaceAfter * 20) : 100;
+      const leftIndent = typeof attrs.indent === 'number' && attrs.indent > 0 ? attrs.indent * 360 : undefined;
+      const firstLine = typeof attrs.firstLineIndent === 'number' && attrs.firstLineIndent > 0 ? Math.round(attrs.firstLineIndent * 15) : undefined;
+      target.push(
+        new Paragraph({
+          children: buildDirectInlineRuns(node.content, commentNumMap, revCounter),
+          style: mapDirectStyleName(attrs.styleName),
+          alignment: mapDirectAlignment(attrs.textAlign),
+          spacing: { before, after, line: lineTwips },
+          indent: leftIndent || firstLine ? { left: leftIndent, firstLine } : undefined,
+          tabStops,
+        })
+      );
+      return;
+    }
+
+    if (node.type === 'heading') {
+      const attrs = node.attrs || {};
+      const level = Number(attrs.level || 1);
+      const headingLevels: Record<number, (typeof HeadingLevel)[keyof typeof HeadingLevel]> = {
+        1: HeadingLevel.HEADING_1,
+        2: HeadingLevel.HEADING_2,
+        3: HeadingLevel.HEADING_3,
+        4: HeadingLevel.HEADING_4,
+        5: HeadingLevel.HEADING_5,
+        6: HeadingLevel.HEADING_6,
+      };
+      const isTitle = attrs.styleName === 'Title';
+      const headingVal = headingLevels[level] || HeadingLevel.HEADING_1;
+      target.push(
+        new Paragraph({
+          children: buildDirectInlineRuns(node.content, commentNumMap, revCounter),
+          heading: isTitle ? undefined : headingVal,
+          style: isTitle ? 'Title' : (headingVal as string),
+          alignment: mapDirectAlignment(attrs.textAlign),
+          spacing: { before: 240, after: 120 },
+        })
+      );
+      return;
+    }
+
+    if (node.type === 'blockquote') {
+      const inner = Array.isArray(node.content) ? node.content : [];
+      if (inner.length === 0) {
+        target.push(new Paragraph({ text: '', style: 'Quote', indent: { left: 720 } }));
+      } else {
+        for (const child of inner) {
+          target.push(
+            new Paragraph({
+              children: buildDirectInlineRuns(child.content, commentNumMap, revCounter),
+              style: 'Quote',
+              spacing: { before: 120, after: 120 },
+              indent: { left: 720 },
+            })
+          );
+        }
+      }
+      return;
+    }
+
+    if (node.type === 'bulletList' || node.type === 'orderedList') {
+      const isOrdered = node.type === 'orderedList';
+      for (const li of node.content || []) {
+        const para = (li.content || []).find((c) => c.type === 'paragraph') || li;
+        target.push(
+          new Paragraph({
+            children: buildDirectInlineRuns(para.content, commentNumMap, revCounter),
+            bullet: isOrdered ? undefined : { level: 0 },
+            spacing: { before: 40, after: 40 },
+          })
+        );
+      }
+      return;
+    }
+
+    if (node.type === 'table') {
+      const rows = (node.content || []).filter((r) => r.type === 'tableRow');
+      const tableRows = rows.map((row) => {
+        const cells = (row.content || []).filter((c) => c.type === 'tableCell' || c.type === 'tableHeader');
+        return new TableRow({
+          children: cells.map((cell) => {
+            const bgAttr = cell.attrs?.backgroundColor as string | undefined;
+            const hexMatch = bgAttr?.match(/#?([a-f\d]{6})/i);
+            const shadingHex = hexMatch ? hexMatch[1].toUpperCase() : undefined;
+            const borderHex = (cell.attrs?.borderColor as string | undefined)?.replace('#', '').toUpperCase() || 'D8D3C8';
+            const cellParas: Paragraph[] = [];
+            for (const child of cell.content || []) {
+              cellParas.push(
+                new Paragraph({
+                  children: buildDirectInlineRuns(child.content, commentNumMap, revCounter),
+                  alignment: mapDirectAlignment(child.attrs?.textAlign),
+                })
+              );
+            }
+            if (cellParas.length === 0) cellParas.push(new Paragraph({ text: '' }));
+            return new TableCell({
+              children: cellParas,
+              shading: shadingHex ? { type: ShadingType.CLEAR, fill: shadingHex } : undefined,
+              borders: {
+                top: { style: BorderStyle.SINGLE, size: 1, color: borderHex },
+                bottom: { style: BorderStyle.SINGLE, size: 1, color: borderHex },
+                left: { style: BorderStyle.SINGLE, size: 1, color: borderHex },
+                right: { style: BorderStyle.SINGLE, size: 1, color: borderHex },
+              },
+            });
+          }),
+        });
+      });
+      if (tableRows.length > 0) {
+        target.push(new Table({ rows: tableRows, width: { size: 100, type: WidthType.PERCENTAGE } }));
+      }
+    }
+  };
+
+  for (const block of docModel?.content || []) {
+    if (block.type === 'sectionBreak') {
+      buckets.push({
+        children: [],
+        orientation: block.attrs?.orientation === 'landscape' ? 'landscape' : 'portrait',
+        columns: block.attrs?.columns === 2 || block.attrs?.columns === 3 ? block.attrs.columns : 1,
+      });
+      continue;
+    }
+    pushBlock(block, buckets[buckets.length - 1].children);
+  }
+
+  for (const bucket of buckets) {
+    if (bucket.children.length === 0) {
+      bucket.children.push(new Paragraph({ text: '' }));
+    }
+  }
+
+  const basePage = PAGE_MM[setup.size];
+  const sectionHeaders: Record<string, Header> = {};
+  const sectionFooters: Record<string, Footer> = {};
+
+  if (chrome && hasChromeContent(chrome)) {
+    if (!isStoryEmpty(chrome.header)) sectionHeaders.default = new Header({ children: buildStoryChildren(chrome.header) });
+    if (!isStoryEmpty(chrome.footer)) sectionFooters.default = new Footer({ children: buildStoryChildren(chrome.footer) });
+    if (chrome.differentFirstPage) {
+      if (chrome.firstHeader && !isStoryEmpty(chrome.firstHeader)) sectionHeaders.first = new Header({ children: buildStoryChildren(chrome.firstHeader) });
+      if (chrome.firstFooter && !isStoryEmpty(chrome.firstFooter)) sectionFooters.first = new Footer({ children: buildStoryChildren(chrome.firstFooter) });
+    }
+  }
+
+  const footnotesMap: Record<number, { children: Paragraph[] }> = {};
+  if (footnotes && footnotes.length > 0) {
+    for (const fn of footnotes) {
+      const numId = parseInt(fn.id, 10) || 1;
+      footnotesMap[numId] = { children: [new Paragraph(fn.text || '')] };
+    }
+  }
+
+  const sections = buckets.map((bucket, idx) => {
+    const isLandscape = bucket.orientation === 'landscape';
+    const widthMm = isLandscape ? basePage.height : basePage.width;
+    const heightMm = isLandscape ? basePage.width : basePage.height;
+    const props: any = {
+      page: {
+        size: {
+          width: mmToTwip(widthMm),
+          height: mmToTwip(heightMm),
+          orientation: isLandscape ? PageOrientation.LANDSCAPE : PageOrientation.PORTRAIT,
+        },
+        margin: {
+          top: mmToTwip(setup.marginTop),
+          right: mmToTwip(setup.marginRight),
+          bottom: mmToTwip(setup.marginBottom),
+          left: mmToTwip(setup.marginLeft),
+        },
+      },
+    };
+    if (bucket.columns > 1) {
+      props.column = { count: bucket.columns, space: 720 };
+    }
+    if (idx === 0 && chrome?.differentFirstPage) {
+      props.titlePage = true;
+    }
+    return {
+      properties: props,
+      headers: idx === 0 && Object.keys(sectionHeaders).length > 0 ? sectionHeaders : undefined,
+      footers: idx === 0 && Object.keys(sectionFooters).length > 0 ? sectionFooters : undefined,
+      children: bucket.children,
+    };
+  });
+
+  const doc = new Document({
+    title: metadata?.title,
+    creator: metadata?.author,
+    subject: metadata?.subject,
+    keywords: metadata?.keywords,
+    styles: {
+      default: {
+        document: {
+          run: { font: 'Noto Serif' },
+        },
+      },
+    },
+    comments: docxComments.length > 0 ? { children: docxComments } : undefined,
+    footnotes: Object.keys(footnotesMap).length > 0 ? footnotesMap : undefined,
+    sections,
   });
 
   return await Packer.toBlob(doc);

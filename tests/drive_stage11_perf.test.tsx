@@ -10,18 +10,17 @@ import type { PlatformAdapter } from '../src/platform/types';
 
 function generateEntries(count: number): DriveEntry[] {
   const exts = ['docx', 'xlsx', 'pptx', 'pdf', 'txt', 'png', 'mp3', 'zip', 'json', 'csv'];
-  const out = new Array<DriveEntry>(count);
-  for (let i = 0; i < count; i++) {
+  const out: DriveEntry[] = Array.from({ length: count }, (_, i) => {
     const dir = i % 25 === 0;
     const ext = exts[i % exts.length];
-    out[i] = {
+    return {
       name: dir ? `folder_${String(count - i).padStart(6, '0')}` : `file_${String((i * 7919) % count).padStart(6, '0')}.${ext}`,
       directory: dir,
       size: dir ? null : (i * 137) % 10_000_000,
       modifiedMs: 1_700_000_000_000 + (i % 100_000) * 1000,
       readOnly: i % 11 === 0,
     };
-  }
+  });
   return out;
 }
 

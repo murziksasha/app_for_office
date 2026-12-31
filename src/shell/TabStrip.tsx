@@ -1,14 +1,17 @@
 import React from 'react';
-import { X, Plus } from 'lucide-react';
+import { X, Plus, ExternalLink, Columns2 } from 'lucide-react';
 import { EditorState } from '../types';
 import { t } from '../i18n/instance';
 
 interface TabStripProps {
   tabs: EditorState[];
   activeId?: string;
+  splitId?: string | null;
   homeOpen?: boolean;
   onSelect: (id: string) => void;
   onClose: (id: string) => void;
+  onDetachTab?: (id: string) => void;
+  onToggleSplit?: (id: string) => void;
   onSelectHome?: () => void;
   onCloseHome?: () => void;
   onNewTab?: () => void;
@@ -17,9 +20,12 @@ interface TabStripProps {
 export const TabStrip: React.FC<TabStripProps> = ({
   tabs,
   activeId,
+  splitId,
   homeOpen,
   onSelect,
   onClose,
+  onDetachTab,
+  onToggleSplit,
   onSelectHome,
   onCloseHome,
   onNewTab,
@@ -92,6 +98,52 @@ export const TabStrip: React.FC<TabStripProps> = ({
                 {tab.isDirty ? '● ' : ''}
                 {tab.fileName}
               </button>
+              {onToggleSplit && tabs.length > 1 && tab.id && tab.id !== activeId && (
+                <button
+                  type="button"
+                  data-testid="tab-split"
+                  title={splitId === tab.id ? t('tabs.closeSplit') : t('tabs.splitView')}
+                  aria-label={splitId === tab.id ? t('tabs.closeSplit') : t('tabs.splitView')}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onToggleSplit(tab.id!);
+                  }}
+                  style={{
+                    padding: 0,
+                    background: 'transparent',
+                    color: splitId === tab.id ? 'var(--folio-accent)' : 'var(--folio-ink-muted)',
+                    border: 'none',
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                  }}
+                >
+                  <Columns2 size={12} />
+                </button>
+              )}
+              {onDetachTab && tab.id && (
+                <button
+                  type="button"
+                  data-testid="tab-detach"
+                  title={t('tabs.detachWindow')}
+                  aria-label={t('tabs.detachWindow')}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onDetachTab(tab.id!);
+                  }}
+                  style={{
+                    padding: 0,
+                    background: 'transparent',
+                    color: 'var(--folio-ink-muted)',
+                    border: 'none',
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                  }}
+                >
+                  <ExternalLink size={12} />
+                </button>
+              )}
               <button
                 data-testid="tab-close"
                 aria-label={t('tabs.close', { name: tab.fileName })}

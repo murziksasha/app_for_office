@@ -1,4 +1,5 @@
 import {
+  PortableInfo,
   DriveCollision,
   DriveChecksum,
   DriveEntry,
@@ -187,16 +188,23 @@ export class DesktopPlatformAdapter implements PlatformAdapter {
 
   setupCloseGuard(isDirty: () => boolean, confirmClose?: () => Promise<boolean>): () => void {
     let unlisten: (() => void) | undefined;
+    let disposed = false;
     (async () => {
       try {
         const { getCurrentWindow } = await import('@tauri-apps/api/window');
         const appWindow = getCurrentWindow();
-        unlisten = await appWindow.onCloseRequested(async (event) => {
+        const stop = await appWindow.onCloseRequested(async (event) => {
           event.preventDefault();
           const allow = confirmClose ? await confirmClose() : !isDirty();
           if (allow) await appWindow.destroy();
         });
+        if (disposed) {
+          stop();
+        } else {
+          unlisten = stop;
+        }
       } catch  {
+        if (disposed) return;
         const handleBeforeUnload = (e: BeforeUnloadEvent) => {
           if (isDirty()) {
             e.preventDefault();
@@ -210,6 +218,7 @@ export class DesktopPlatformAdapter implements PlatformAdapter {
     })();
 
     return () => {
+      disposed = true;
       if (unlisten) unlisten();
     };
   }
@@ -223,6 +232,7 @@ export class DesktopPlatformAdapter implements PlatformAdapter {
   setupFileDropHandler(onFiles: (files: PlatformFileResult[]) => void): () => void {
     let unlistenWeb: (() => void) | undefined;
     let unlistenFolio: (() => void) | undefined;
+    let disposed = false;
     let lastKey = '';
     let lastAt = 0;
     const take = async (phase: string, paths: string[]) => {
@@ -266,22 +276,37 @@ export class DesktopPlatformAdapter implements PlatformAdapter {
     (async () => {
       try {
         const { listen } = await import('@tauri-apps/api/event');
-        unlistenFolio = await listen<{ phase?: string; paths?: string[] }>('folio://file-drop', (event) => {
+        const stopFolio = await listen<{ phase?: string; paths?: string[] }>('folio://file-drop', (event) => {
           const phase = event.payload?.phase || '';
           const paths = event.payload?.paths || [];
-          void take(phase, paths);
+          return take(phase, paths);
         });
+        if (disposed) {
+          stopFolio();
+        } else {
+          unlistenFolio = stopFolio;
+        }
+      } catch {
+        // Native folio://file-drop channel is optional when running under webview-only mocks.
+      }
+      try {
         const { getCurrentWebview } = await import('@tauri-apps/api/webview');
-        unlistenWeb = await getCurrentWebview().onDragDropEvent((event) => {
+        const stopWeb = await getCurrentWebview().onDragDropEvent((event) => {
           const paths = 'paths' in event.payload ? event.payload.paths : [];
-          void take(event.payload.type, paths || []);
+          return take(event.payload.type, paths || []);
         });
+        if (disposed) {
+          stopWeb();
+        } else {
+          unlistenWeb = stopWeb;
+        }
       } catch (err) {
         console.warn('Could not register Tauri file drop listener:', err);
       }
     })();
 
     return () => {
+      disposed = true;
       if (unlistenWeb) void unlistenWeb();
       if (unlistenFolio) void unlistenFolio();
     };
@@ -289,19 +314,26 @@ export class DesktopPlatformAdapter implements PlatformAdapter {
 
   setupOpenRequestHandler(onOpen: (paths: string[]) => void): () => void {
     let unlisten: (() => void) | undefined;
+    let disposed = false;
     (async () => {
       try {
         const { listen } = await import('@tauri-apps/api/event');
-        unlisten = await listen<{ paths?: string[]; path?: string }>('folio://open-files', (event) => {
+        const stop = await listen<{ paths?: string[]; path?: string }>('folio://open-files', (event) => {
           const paths = event.payload?.paths || (event.payload?.path ? [event.payload.path] : []);
           if (paths.length) onOpen(paths);
         });
+        if (disposed) {
+          stop();
+        } else {
+          unlisten = stop;
+        }
       } catch (err) {
         console.warn('Could not register Tauri open-file listener:', err);
       }
     })();
 
     return () => {
+      disposed = true;
       if (unlisten) unlisten();
     };
   }
@@ -332,6 +364,120 @@ export class DesktopPlatformAdapter implements PlatformAdapter {
 
   async fontRemove(family: string): Promise<void> {
     await tauriInvoke('folio_font_remove', { family });
+  }
+
+  async registerOpenPaths(paths: string[]): Promise<void> {
+    await tauriInvoke('folio_register_window_paths', { paths });
+  }
+
+  async findPathOwner(path: string): Promise<string | null> {
+    return tauriInvoke<string | null>('folio_find_path_owner', { path });
+  }
+
+  async focusWindow(label: string, path?: string): Promise<boolean> {
+    return tauriInvoke<boolean>('folio_focus_window', { label, path: path ?? null });
+  }
+
+  async detachTab(payloadJson: string, title: string): Promise<string | null> {
+    return tauriInvoke<string>('folio_detach_tab', { payloadJson, title });
+  }
+
+  async takeDetachedPayload(): Promise<string | null> {
+    return tauriInvoke<string | null>('folio_take_window_payload');
+  }
+
+  async createAuxWindow(mode: string, title: string, payloadJson: string, fullscreen?: boolean): Promise<string | null> {
+    return tauriInvoke<string>('folio_create_aux_window', {
+      mode,
+      title,
+      payloadJson,
+      fullscreen: Boolean(fullscreen),
+    });
+  }
+
+  async emitSyncEvent(channel: string, payload: unknown): Promise<void> {
+    const id = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    try {
+      const { emit } = await import('@tauri-apps/api/event');
+      await emit('folio://sync', { channel, payload, id });
+    } catch {
+      // fallback silently
+    }
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        const bc = new BroadcastChannel(`folio_sync_${channel}`);
+        bc.postMessage({ payload, id });
+        bc.close();
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  onSyncEvent(channel: string, handler: (payload: unknown) => void): () => void {
+    const seen = new Set<string>();
+    const deliver = (payload: unknown, id?: string) => {
+      if (id) {
+        if (seen.has(id)) return;
+        seen.add(id);
+        if (seen.size > 200) seen.clear();
+      }
+      handler(payload);
+    };
+
+    let unlistenTauri: (() => void) | undefined;
+    let disposed = false;
+    (async () => {
+      try {
+        const { listen } = await import('@tauri-apps/api/event');
+        const stop = await listen<{ channel: string; payload: unknown; id?: string }>('folio://sync', (ev) => {
+          if (ev.payload?.channel === channel) deliver(ev.payload.payload, ev.payload.id);
+        });
+        if (disposed) {
+          stop();
+        } else {
+          unlistenTauri = stop;
+        }
+      } catch {
+        // ignore
+      }
+    })();
+
+    let bc: BroadcastChannel | null = null;
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        bc = new BroadcastChannel(`folio_sync_${channel}`);
+        bc.onmessage = (ev) => deliver(ev.data?.payload, ev.data?.id);
+      }
+    } catch {
+      bc = null;
+    }
+
+    return () => {
+      disposed = true;
+      unlistenTauri?.();
+      bc?.close();
+    };
+  }
+
+  async ocrImageBytes(bytes: Uint8Array): Promise<string> {
+    return tauriInvoke<string>('folio_ocr_image_bytes', { bytes: Array.from(bytes) });
+  }
+
+  async getPortableInfo(): Promise<PortableInfo> {
+    return tauriInvoke<PortableInfo>('folio_portable_info');
+  }
+
+  async applyPortableAssociations(categories: string[]): Promise<PortableInfo> {
+    return tauriInvoke<PortableInfo>('folio_portable_apply_associations', { categories });
+  }
+
+  async removePortableAssociations(): Promise<PortableInfo> {
+    return tauriInvoke<PortableInfo>('folio_portable_remove_associations');
+  }
+
+  async openDataDirectory(): Promise<void> {
+    await tauriInvoke('folio_open_data_dir');
   }
 
   async driveVolumes(): Promise<DriveVolume[] | null> {

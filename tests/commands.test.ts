@@ -50,14 +50,14 @@ describe('Shared command list', () => {
     expect(onPrint).toHaveBeenCalledOnce();
   });
 
-  it('disables presentation redo', () => {
+  it('enables presentation redo', () => {
     const redo = getCommandById('redo');
     expect(redo).toBeDefined();
-    expect(getCommandsForKind('presentation').some((cmd) => cmd.id === 'redo')).toBe(false);
-    expect(commandIsEnabled(redo!, { kind: 'presentation' })).toBe(false);
+    expect(getCommandsForKind('presentation').some((cmd) => cmd.id === 'redo')).toBe(true);
+    expect(commandIsEnabled(redo!, { kind: 'presentation' })).toBe(true);
     const run = vi.fn();
     redo?.run({ kind: 'presentation', redo: run });
-    expect(run).not.toHaveBeenCalled();
+    expect(run).toHaveBeenCalledOnce();
   });
 });
 

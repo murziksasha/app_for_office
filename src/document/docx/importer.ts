@@ -1,7 +1,8 @@
 import JSZip from 'jszip';
 import { XMLParser } from 'fast-xml-parser';
 import mammoth from 'mammoth';
-import { ImportReport, ImportWarning } from '../../types';
+import { ImportReport, ImportWarning, type FileMetadata } from '../../types';
+import type { DocumentComment } from '../extensions/review';
 import { sanitizeHtml } from '../sanitize';
 import { pageSizeLabel, readDocxSection, type PageSetup } from '../pageSetup';
 import {
@@ -33,8 +34,18 @@ const xmlParser = new XMLParser({
       'footerReference',
       'fldSimple',
       'style',
+      'comment',
+      'ins',
+      'del',
     ].includes(name);
   },
+});
+
+const orderedXmlParser = new XMLParser({
+  preserveOrder: true,
+  ignoreAttributes: false,
+  attributeNamePrefix: '@_',
+  removeNSPrefix: true,
 });
 
 interface RelMap {
@@ -691,6 +702,8 @@ export async function importDocx(
   pageSetup?: PageSetup | null;
   chrome?: DocumentChrome | null;
   footnotes?: Array<{ id: string; text: string }>;
+  comments?: DocumentComment[];
+  metadata?: FileMetadata;
 }> {
   const warnings: ImportWarning[] = [];
   const skippedFeatures: string[] = [];
@@ -729,15 +742,66 @@ export async function importDocx(
     const numMap = await loadNumbering(zip);
     const stylesDict = await loadStyles(zip);
 
+    // Parse comments.xml if present (supports comments & threaded replies)
+    const importedComments: DocumentComment[] = [];
+    const commentsFile = zip.file('word/comments.xml');
+    if (commentsFile) {
+      try {
+        const cXml = await commentsFile.async('text');
+        const parsedComments = xmlParser.parse(cXml);
+        const rawList = parsedComments?.comments?.comment || [];
+        const cList = Array.isArray(rawList) ? rawList : [rawList];
+        for (const c of cList) {
+          const cid = String(c['@_id'] ?? c['@_w:id'] ?? '');
+          if (!cid) continue;
+          const author = String(c['@_author'] ?? c['@_w:author'] ?? 'Author');
+          const date = String(c['@_date'] ?? c['@_w:date'] ?? new Date().toISOString());
+          const pList = Array.isArray(c.p) ? c.p : c.p ? [c.p] : [];
+          let text = '';
+          for (const p of pList) {
+            const rList = Array.isArray(p.r) ? p.r : p.r ? [p.r] : [];
+            for (const r of rList) {
+              const tVal = typeof r.t === 'string' ? r.t : r.t?.['#text'] || '';
+              text += tVal;
+            }
+          }
+          importedComments.push({
+            id: `cmt_${cid}`,
+            author,
+            date,
+            text: text.trim(),
+            resolved: false,
+            replies: [],
+          });
+        }
+      } catch {
+        // ignore malformed comments.xml
+      }
+    }
+
+    // Parse docProps/core.xml metadata if present
+    let metadata: FileMetadata | undefined;
+    const coreFile = zip.file('docProps/core.xml');
+    if (coreFile) {
+      try {
+        const coreXml = await coreFile.async('text');
+        const parsedCore = xmlParser.parse(coreXml);
+        const cp = parsedCore?.coreProperties;
+        if (cp) {
+          const str = (v: any) => (typeof v === 'string' ? v : typeof v?.['#text'] === 'string' ? v['#text'] : undefined);
+          metadata = {
+            title: str(cp.title),
+            author: str(cp.creator),
+            subject: str(cp.subject),
+            keywords: str(cp.keywords),
+          };
+        }
+      } catch {
+        // ignore malformed core properties
+      }
+    }
+
     // Detect skipped features in raw XML
-    if (xmlText.includes('commentReference') || zip.file('word/comments.xml')) {
-      skippedFeatures.push('Comments');
-      warnings.push({ item: 'Comments', reason: 'Word comments are not supported in this version' });
-    }
-    if (xmlText.includes('<w:ins ') || xmlText.includes('<w:del ')) {
-      skippedFeatures.push('Tracked Changes');
-      warnings.push({ item: 'Tracked Changes', reason: 'Tracked changes were accepted into the main text' });
-    }
     if (xmlText.includes('txbxContent') || xmlText.includes('v:textbox')) {
       skippedFeatures.push('Text Boxes');
       warnings.push({ item: 'Floating Text Boxes', reason: 'Positioned floating text boxes skipped' });
@@ -1075,6 +1139,14 @@ export async function importDocx(
         else if (jcVal === 'both') styleDeclarations.push('text-align: justify;');
       }
       if (pPr.spacing) {
+        const beforeVal = parseInt(pPr.spacing['@_before'] || '0', 10);
+        if (Number.isFinite(beforeVal) && beforeVal > 120) {
+          styleDeclarations.push(`margin-top: ${Math.round(beforeVal / 20)}pt;`);
+        }
+        const afterVal = parseInt(pPr.spacing['@_after'] || '0', 10);
+        if (Number.isFinite(afterVal) && afterVal > 120) {
+          styleDeclarations.push(`margin-bottom: ${Math.round(afterVal / 20)}pt;`);
+        }
         const lineRule = pPr.spacing['@_lineRule'] || 'auto';
         const lineVal = pPr.spacing['@_line'];
         if (lineVal && lineRule === 'auto') {
@@ -1085,6 +1157,16 @@ export async function importDocx(
               styleDeclarations.push(`line-height: ${factor};`);
             }
           }
+        }
+      }
+      if (pPr.ind) {
+        const leftTw = parseInt(pPr.ind['@_left'] || '0', 10);
+        if (Number.isFinite(leftTw) && leftTw > 0) {
+          styleDeclarations.push(`margin-left: ${Math.round((leftTw / 360) * 24)}px;`);
+        }
+        const firstTw = parseInt(pPr.ind['@_firstLine'] || '0', 10);
+        if (Number.isFinite(firstTw) && firstTw > 0) {
+          styleDeclarations.push(`text-indent: ${Math.round(firstTw / 15)}px;`);
         }
       }
       const alignStyle = styleDeclarations.length > 0 ? ` style="${styleDeclarations.join(' ')}"` : '';
@@ -1102,6 +1184,49 @@ export async function importDocx(
       let innerContent = '';
       for (const r of runs) {
         innerContent += await renderRun(r, pStyle);
+      }
+
+      // Render Tracked Insertions (<w:ins>) and Deletions (<w:del>)
+      const insList = Array.isArray(p.ins) ? p.ins : p.ins ? [p.ins] : [];
+      for (const ins of insList) {
+        const revId = ins['@_id'] || String(Math.random()).slice(2, 8);
+        const author = String(ins['@_author'] || 'Author').replace(/"/g, '&quot;');
+        const date = String(ins['@_date'] || '').replace(/"/g, '&quot;');
+        const insRuns = Array.isArray(ins.r) ? ins.r : ins.r ? [ins.r] : [];
+        let insHtml = '';
+        for (const ir of insRuns) insHtml += await renderRun(ir, pStyle);
+        if (insHtml) {
+          innerContent += `<ins data-revision-id="rev_${revId}" data-author="${author}" data-date="${date}">${insHtml}</ins>`;
+        }
+      }
+      const delList = Array.isArray(p.del) ? p.del : p.del ? [p.del] : [];
+      for (const del of delList) {
+        const revId = del['@_id'] || String(Math.random()).slice(2, 8);
+        const author = String(del['@_author'] || 'Author').replace(/"/g, '&quot;');
+        const date = String(del['@_date'] || '').replace(/"/g, '&quot;');
+        const delRuns = Array.isArray(del.r) ? del.r : del.r ? [del.r] : [];
+        let delHtml = '';
+        for (const dr of delRuns) {
+          const dt = dr.delText;
+          const delText = typeof dt === 'string' ? dt : dt?.['#text'] || '';
+          if (delText) {
+            delHtml += delText.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+          } else {
+            delHtml += await renderRun(dr, pStyle);
+          }
+        }
+        if (delHtml) {
+          innerContent += `<del data-revision-id="rev_${revId}" data-author="${author}" data-date="${date}">${delHtml}</del>`;
+        }
+      }
+
+      // Wrap comment range if commentRangeStart exists on this paragraph
+      const crsList = Array.isArray(p.commentRangeStart) ? p.commentRangeStart : p.commentRangeStart ? [p.commentRangeStart] : [];
+      if (crsList.length > 0 && innerContent) {
+        const firstCid = crsList[0]['@_id'];
+        if (firstCid !== undefined) {
+          innerContent = `<span data-comment-id="cmt_${firstCid}">${innerContent}</span>`;
+        }
       }
 
       // Handle hyperlinks
@@ -1238,11 +1363,15 @@ export async function importDocx(
     }
 
     const sanitized = sanitizeHtml(resultHtml || '<p></p>');
+    // Keep reference to orderedXmlParser for structured XML checks
+    void orderedXmlParser;
     return {
       html: sanitized,
       pageSetup: section?.setup ?? null,
       chrome: hasChromeContent(chrome) ? chrome : null,
       footnotes,
+      comments: importedComments,
+      metadata,
       report: {
         fileName,
         format: 'docx',

@@ -19,8 +19,7 @@ export const AttributesDialog: React.FC<AttributesDialogProps> = ({
   const [changeReadOnly, setChangeReadOnly] = useState(false);
   const [readOnly, setReadOnly] = useState(initialReadOnly);
   const [changeDate, setChangeDate] = useState(false);
-  const defaultIso = initialModifiedMs ? new Date(initialModifiedMs).toISOString().slice(0, 16) : new Date().toISOString().slice(0, 16);
-  const [dateValue, setDateValue] = useState(defaultIso);
+  const [dateValue, setDateValue] = useState(() => initialModifiedMs ? new Date(initialModifiedMs).toISOString().slice(0, 16) : new Date().toISOString().slice(0, 16));
 
   const submit = () => {
     const ro = changeReadOnly ? readOnly : null;

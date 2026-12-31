@@ -11,20 +11,26 @@ import { applyDocChrome, type DocumentChrome } from '../document/chrome';
 import { importXlsx, importCsvTsv } from '../spreadsheet/adapters';
 import { importPptx } from '../slides/pptxAdapter';
 import { t } from '../i18n/instance';
-import { stampClean } from './tabs';
+import type { DocumentComment } from '../document/extensions/review';
 import { importRequiresSaveCopy } from './session';
+
+import { stampClean } from './tabs';
 
 function documentWithSetup(
   html: string,
   pageSetup?: PageSetup | null,
   chrome?: DocumentChrome | null,
-  footnotes?: Array<{ id: string; text: string }> | null
+  footnotes?: Array<{ id: string; text: string }> | null,
+  comments?: DocumentComment[] | null
 ) {
   let doc = htmlToDocument(html);
   if (pageSetup) doc = applyPageSetup(doc, pageSetup);
   if (chrome) doc = applyDocChrome(doc, chrome);
   if (footnotes && footnotes.length) {
     doc.attrs = { ...doc.attrs, footnotes };
+  }
+  if (comments && comments.length) {
+    doc.attrs = { ...doc.attrs, comments };
   }
   return doc;
 }
@@ -92,9 +98,10 @@ export async function loadFileToEditor(
   switch (detection.kind) {
     case 'document': {
       if (detection.format === 'docx' || detection.format === 'tmdx') {
-        const { html, report, pageSetup, chrome, footnotes } = await importDocx(buffer, fileName);
-        editorState.documentContent = documentWithSetup(html, pageSetup, chrome, footnotes);
+        const { html, report, pageSetup, chrome, footnotes, comments, metadata } = await importDocx(buffer, fileName);
+        editorState.documentContent = documentWithSetup(html, pageSetup, chrome, footnotes, comments);
         editorState.importReport = report;
+        if (metadata) editorState.metadata = metadata;
       } else if (detection.format === 'odt') {
         const { html, report, pageSetup, footnotes } = await importOdt(buffer, fileName);
         editorState.documentContent = documentWithSetup(html, pageSetup, null, footnotes);

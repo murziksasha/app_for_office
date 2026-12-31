@@ -12,8 +12,12 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
+    "lint": "oxlint",
+    "lint:fix": "oxlint --fix",
+    "typecheck": "tsc --noEmit",
     "desktop": "tauri dev",
     "desktop:build": "tauri build --bundles nsis",
+    "portable": "node scripts/build-portable.mjs",
     "desktop:portable": "tauri build --bundles nsis && node scripts/package-portable.mjs"
   },
   "keywords": [

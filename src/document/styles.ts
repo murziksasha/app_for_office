@@ -1,10 +1,12 @@
 export type DocumentStyleName =
   | 'Normal'
   | 'Title'
+  | 'Subtitle'
   | 'Heading 1'
   | 'Heading 2'
   | 'Heading 3'
-  | 'Quote';
+  | 'Quote'
+  | 'Emphasis';
 
 /**
  * Applies one of the standard document styles to the current editor selection.
@@ -30,6 +32,17 @@ export function applyDocumentStyle(editor: any, style: DocumentStyleName): void 
         .setHeading({ level: 1 })
         .updateAttributes('heading', { styleName: 'Title' })
         .setFontSize('26pt')
+        .run();
+      break;
+    case 'Subtitle':
+      editor
+        .chain()
+        .focus()
+        .clearNodes()
+        .setParagraph()
+        .updateAttributes('paragraph', { styleName: 'Subtitle' })
+        .setFontSize('15pt')
+        .setColor('#5c6370')
         .run();
       break;
     case 'Heading 1':
@@ -67,6 +80,13 @@ export function applyDocumentStyle(editor: any, style: DocumentStyleName): void 
         .setBlockquote()
         .updateAttributes('blockquote', { styleName: 'Quote' })
         .updateAttributes('paragraph', { styleName: 'Quote' })
+        .run();
+      break;
+    case 'Emphasis':
+      editor
+        .chain()
+        .focus()
+        .setItalic()
         .run();
       break;
   }

@@ -43,6 +43,39 @@ export const Indent = Extension.create({
               };
             },
           },
+          spaceBefore: {
+            default: 0,
+            parseHTML: (element) => {
+              const mt = parseFloat(element.style.marginTop || '0');
+              return Number.isFinite(mt) && mt > 0 ? Math.round(mt) : 0;
+            },
+            renderHTML: (attributes) => {
+              if (!attributes.spaceBefore || attributes.spaceBefore <= 0) return {};
+              return { style: `margin-top: ${attributes.spaceBefore}pt` };
+            },
+          },
+          spaceAfter: {
+            default: 0,
+            parseHTML: (element) => {
+              const mb = parseFloat(element.style.marginBottom || '0');
+              return Number.isFinite(mb) && mb > 0 ? Math.round(mb) : 0;
+            },
+            renderHTML: (attributes) => {
+              if (!attributes.spaceAfter || attributes.spaceAfter <= 0) return {};
+              return { style: `margin-bottom: ${attributes.spaceAfter}pt` };
+            },
+          },
+          firstLineIndent: {
+            default: 0,
+            parseHTML: (element) => {
+              const ti = parseFloat(element.style.textIndent || '0');
+              return Number.isFinite(ti) && ti !== 0 ? Math.round(ti) : 0;
+            },
+            renderHTML: (attributes) => {
+              if (!attributes.firstLineIndent) return {};
+              return { style: `text-indent: ${attributes.firstLineIndent}px` };
+            },
+          },
         },
       },
     ];

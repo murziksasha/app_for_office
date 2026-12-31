@@ -47,17 +47,17 @@ Supporting modern open standards (Open XML, ODF, plain text, RFC 4180) ensures i
 ## 3. Explicit Non-Goals
 
 ### The Rule
-The following capabilities are explicitly outside the scope of Folio:
+The following capabilities remain outside the scope of Folio:
 1. Real-time multiplayer collaborative editing.
-2. Embedded interactive 3D charts and dynamic OLAP pivot tables.
-3. Complex slide entrance/exit animations, timing curves, and media triggers. One local mp4 per slide, with sound, plays in the editor and is stored in the presentation.
-4. Native PDF vector editing, page restructuring, annotation, and OCR. (Edit as Document extracts selectable text into a new Document tab, and Save as PDF exports a new PDF from Document, Spreadsheet, or Presentation; the opened PDF reader remains viewer-only, writing original bytes back).
-5. Macro scripting engines (VBA, VBScript, Python macros).
-6. Cloud storage synchronization servers or proprietary account management.
-7. File drive network protocols, plugins, and handing a file to another program. File drive browses local fixed and removable folders only. The rules are in [`file-drive.md`](./file-drive.md).
+2. Macro scripting engines (VBA, VBScript, Python macros).
+3. Cloud storage synchronization servers or proprietary account management.
+4. Legacy Office 97–2003 binary parsers (`.doc`, `.xls`, `.ppt`).
+5. Total Commander binary plugins (WCX/WFX). File drive rules are in [`file-drive.md`](./file-drive.md).
+
+Note: Local offline document reviewing (comments and Track Changes), spreadsheet charts and pivot tables, slide transitions, animations, Presenter View, one local mp4 per slide, and local PDF annotations, form filling, and desktop OS OCR are supported offline capabilities.
 
 ### The Reason
-Folio prioritizes reliability, lightweight execution, clean boundaries, and offline longevity over complex, maintenance-heavy enterprise features.
+Folio prioritizes local-first privacy, reliability, and offline execution without external cloud services, remote accounts, or macro security risks.
 
 ### The Check
 Codebase review verifies no WebRTC, WebSocket collaboration servers, VBA interpreters, FTP client, or drive plugin host exist in the dependencies or source tree.

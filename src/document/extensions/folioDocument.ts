@@ -43,6 +43,16 @@ export const FolioDocument = Node.create({
         parseHTML: () => [],
         renderHTML: () => ({}),
       },
+      comments: {
+        default: [],
+        parseHTML: () => [],
+        renderHTML: () => ({}),
+      },
+      tabStopsMm: {
+        default: [],
+        parseHTML: () => [],
+        renderHTML: () => ({}),
+      },
     };
   },
 

@@ -68,14 +68,12 @@ export const commands: FolioCommand[] = [
   {
     id: 'redo',
     labelKey: 'ribbon.redoShort',
-    kinds: ['document', 'spreadsheet'],
+    kinds: ['document', 'spreadsheet', 'presentation'],
     enabled: (ctx) => {
-      if (ctx?.kind === 'presentation') return false;
       if (ctx?.kind === 'document') return Boolean(ctx.editor?.can?.().redo?.());
       return true;
     },
     run: (ctx) => {
-      if (ctx?.kind === 'presentation') return;
       const redo = ctx?.redo || ctx?.onRedo;
       redo?.();
     },

@@ -1,6 +1,16 @@
 import React, { useEffect, useImperativeHandle, useRef, useState } from 'react';
-import { PresentationModel, Slide, SlideElement } from '../types';
+import {
+  PresentationModel,
+  Slide,
+  SlideAnimationEffect,
+  SlideAnimationItem,
+  SlideElement,
+  SlideMaster,
+  SlideShapeKind,
+  SlideTransitionKind,
+} from '../types';
 import { createSlideLayout, type SlideLayoutType } from './pptxAdapter';
+import { parseRichTableHtmlForSlide } from './model';
 import {
   Box,
   ResizeDir,
@@ -38,17 +48,26 @@ export interface SlideEditorHandle {
   addText: () => void;
   addImage: () => void;
   addVideo: () => void;
-  addShape: (shape?: 'rect' | 'roundRect' | 'ellipse' | 'triangle' | 'line') => void;
-  addTable: () => void;
+  addShape: (shape?: SlideShapeKind) => void;
+  addTable: (rows?: number, cols?: number) => void;
   addTableRow: () => void;
   addTableColumn: () => void;
   deleteTableRow: () => void;
   deleteTableColumn: () => void;
   setSlideSize: (size: '16:9' | '16:10' | '4:3') => void;
   undo: () => void;
+  redo: () => void;
   deleteSelected: () => void;
   duplicateSelected?: () => void;
   patchSelected: (updates: Partial<SlideElement>) => void;
+  groupSelected?: () => void;
+  ungroupSelected?: () => void;
+  setSlideTransition?: (type: SlideTransitionKind, durationMs?: number) => void;
+  applyTransitionToAll?: (type: SlideTransitionKind, durationMs?: number) => void;
+  addElementAnimation?: (effect: SlideAnimationEffect, trigger?: 'onClick' | 'withPrevious') => void;
+  clearElementAnimations?: () => void;
+  toggleMasterView?: () => void;
+  updateMaster?: (updates: Partial<SlideMaster>) => void;
   alignSelected?: (alignment: Alignment) => void;
   distributeSelected?: (axis: DistributionAxis) => void;
   reorderSelected?: (action: ZOrderAction) => void;
@@ -65,6 +84,7 @@ export interface SlideEditorHandle {
 
 export interface SlideCommandState {
   canUndo: boolean;
+  canRedo?: boolean;
   slideCount: number;
   slideIndex: number;
   element: Pick<
@@ -83,18 +103,29 @@ export interface SlideCommandState {
     | 'borderColor'
     | 'borderWidth'
     | 'rows'
+    | 'rotation'
+    | 'opacity'
+    | 'shadow'
+    | 'groupId'
   > | null;
   selectedCount?: number;
   canAlign?: boolean;
   canDistribute?: boolean;
   canReorder?: boolean;
+  canGroup?: boolean;
+  canUngroup?: boolean;
   snapToGrid?: boolean;
   viewMode?: 'normal' | 'sorter';
+  editingMaster?: boolean;
+  activeMaster?: SlideMaster;
+  slideTransition?: Slide['transition'];
+  slideAnimations?: SlideAnimationItem[];
   slideSize?: '16:9' | '16:10' | '4:3';
 }
 
 export const emptySlideCommandState: SlideCommandState = {
   canUndo: false,
+  canRedo: false,
   slideCount: 0,
   slideIndex: 0,
   element: null,
@@ -112,26 +143,28 @@ interface SlideEditorProps {
   onFindRequestHandled?: () => void;
 }
 
-interface UndoSlot {
+interface HistorySnapshot {
+  presentation: PresentationModel;
   slideIndex: number;
-  elementId: string;
-  box: Box;
-  props?: Partial<SlideElement>;
+  selectedId: string | null;
 }
 
 interface Gesture {
   id: string;
   elementType: SlideElement['type'];
-  mode: 'move' | 'resize';
+  mode: 'move' | 'resize' | 'rotate';
   dir?: ResizeDir;
   pointerId: number;
   startClientX: number;
   startClientY: number;
   orig: Box;
+  origRotation: number;
+  origBoxes: Record<string, Box>;
   dragged: boolean;
   wasSelected: boolean;
   canvasW: number;
   canvasH: number;
+  beforePresentation: PresentationModel;
 }
 
 const RESIZE_DIRS: ResizeDir[] = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
@@ -197,7 +230,10 @@ export const SlideEditor = React.forwardRef<SlideEditorHandle, SlideEditorProps>
   const [selectedElementId, setSelectedElementId] = useState<string | null>(null);
   const [selectedElementIds, setSelectedElementIds] = useState<string[]>([]);
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [undoSlot, setUndoSlot] = useState<UndoSlot | null>(null);
+  const undoStackRef = useRef<HistorySnapshot[]>([]);
+  const redoStackRef = useRef<HistorySnapshot[]>([]);
+  const [historyTick, setHistoryTick] = useState(0);
+  const [editingMaster, setEditingMaster] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
   const [snapToGrid, setSnapToGrid] = useState(true);
@@ -232,7 +268,6 @@ export const SlideEditor = React.forwardRef<SlideEditorHandle, SlideEditorProps>
   const gestureRef = useRef<Gesture | null>(null);
   const onChangeRef = useRef(onChange);
   const indexRef = useRef(activeSlideIndex);
-  const undoRef = useRef(undoSlot);
   const playheadsRef = useRef<Record<string, number>>({});
   const urlCacheRef = useRef<Map<string, string>>(new Map());
   const pendingEditRef = useRef<string | null>(null);
@@ -240,7 +275,6 @@ export const SlideEditor = React.forwardRef<SlideEditorHandle, SlideEditorProps>
 
   onChangeRef.current = onChange;
   indexRef.current = activeSlideIndex;
-  undoRef.current = undoSlot;
 
   useEffect(() => {
     if (!gesturingRef.current) presentationRef.current = presentation;
@@ -265,47 +299,87 @@ export const SlideEditor = React.forwardRef<SlideEditorHandle, SlideEditorProps>
   const canvasWidth = 960;
   const canvasHeight = slideSize === '4:3' ? 720 : slideSize === '16:10' ? 600 : 540;
 
-  const commit = (nextSlides: Slide[]) => {
-    const updated = { ...presentationRef.current, slides: nextSlides };
+  const pushUndoSnapshot = (snapshot?: HistorySnapshot) => {
+    const entry = snapshot || {
+      presentation: JSON.parse(JSON.stringify(presentationRef.current)) as PresentationModel,
+      slideIndex: indexRef.current,
+      selectedId: selectedElementId,
+    };
+    const nextStack = [...undoStackRef.current.slice(-39), entry];
+    undoStackRef.current = nextStack;
+    redoStackRef.current = [];
+    setHistoryTick((t) => t + 1);
+  };
+
+  const commitModel = (updated: PresentationModel, recordUndo = true) => {
+    if (recordUndo && !gesturingRef.current) {
+      pushUndoSnapshot();
+    }
     presentationRef.current = updated;
     onChangeRef.current(updated);
   };
 
-  const mapActive = (recipe: (elements: SlideElement[]) => SlideElement[]) => {
+  const commit = (nextSlides: Slide[], recordUndo = true) => {
+    commitModel({ ...presentationRef.current, slides: nextSlides }, recordUndo);
+  };
+
+  const mapActive = (recipe: (elements: SlideElement[]) => SlideElement[], recordUndo = true) => {
     const idx = indexRef.current;
     const next = (presentationRef.current.slides || []).map((slide, i) =>
       i === idx ? { ...slide, elements: recipe(slide.elements) } : slide
     );
-    commit(next);
+    commit(next, recordUndo);
   };
 
-  const clearUndo = () => setUndoSlot(null);
+  const clearUndo = () => {
+    // Kept as no-op alias for legacy calls since commit() now automatically records multi-step undo
+  };
 
   const applyUndo = () => {
-    const slot = undoRef.current;
-    if (!slot) return;
-    const next = (presentationRef.current.slides || []).map((slide, i) => {
-      if (i !== slot.slideIndex) return slide;
-      return {
-        ...slide,
-        elements: slide.elements.map((el) =>
-          el.id === slot.elementId ? { ...el, ...slot.box, ...slot.props } : el
-        ),
-      };
-    });
-    commit(next);
-    setUndoSlot(null);
-    setActiveSlideIndex(slot.slideIndex);
-    setSelectedElementId(slot.elementId);
+    const prev = undoStackRef.current.pop();
+    if (!prev) return;
+    redoStackRef.current = [
+      ...redoStackRef.current,
+      {
+        presentation: JSON.parse(JSON.stringify(presentationRef.current)) as PresentationModel,
+        slideIndex: indexRef.current,
+        selectedId: selectedElementId,
+      },
+    ];
+    setHistoryTick((t) => t + 1);
+    presentationRef.current = prev.presentation;
+    onChangeRef.current(prev.presentation);
+    setActiveSlideIndex(Math.min(prev.slideIndex, Math.max(0, prev.presentation.slides.length - 1)));
+    setSelectedElementId(prev.selectedId);
+    setSelectedElementIds(prev.selectedId ? [prev.selectedId] : []);
+    setEditingId(null);
+  };
+
+  const applyRedo = () => {
+    const nextEntry = redoStackRef.current.pop();
+    if (!nextEntry) return;
+    undoStackRef.current = [
+      ...undoStackRef.current,
+      {
+        presentation: JSON.parse(JSON.stringify(presentationRef.current)) as PresentationModel,
+        slideIndex: indexRef.current,
+        selectedId: selectedElementId,
+      },
+    ];
+    setHistoryTick((t) => t + 1);
+    presentationRef.current = nextEntry.presentation;
+    onChangeRef.current(nextEntry.presentation);
+    setActiveSlideIndex(Math.min(nextEntry.slideIndex, Math.max(0, nextEntry.presentation.slides.length - 1)));
+    setSelectedElementId(nextEntry.selectedId);
+    setSelectedElementIds(nextEntry.selectedId ? [nextEntry.selectedId] : []);
     setEditingId(null);
   };
 
   const updateElementBox = (id: string, box: Box) => {
-    mapActive((elements) => elements.map((el) => (el.id === id ? { ...el, ...box } : el)));
+    mapActive((elements) => elements.map((el) => (el.id === id ? { ...el, ...box } : el)), false);
   };
 
-  const patchElement = (elemId: string, updates: Partial<SlideElement>, dropsUndo = false) => {
-    if (dropsUndo) clearUndo();
+  const patchElement = (elemId: string, updates: Partial<SlideElement>, _dropsUndo = false) => {
     mapActive((elements) => elements.map((el) => (el.id === elemId ? { ...el, ...updates } : el)));
   };
 
@@ -440,6 +514,30 @@ export const SlideEditor = React.forwardRef<SlideEditorHandle, SlideEditorProps>
   const handlePasteImage = (event: React.ClipboardEvent<HTMLDivElement>) => {
     const target = event.target as HTMLElement;
     if (target.closest('textarea, input, select')) return;
+
+    const html = event.clipboardData?.getData('text/html') || '';
+    const parsedTable = html ? parseRichTableHtmlForSlide(html) : null;
+    if (parsedTable) {
+      event.preventDefault();
+      const newEl: SlideElement = {
+        id: `tbl_${Date.now()}`,
+        type: 'table',
+        x: 15,
+        y: 22,
+        width: 70,
+        height: Math.min(60, Math.max(22, parsedTable.rows.length * 8)),
+        rows: parsedTable.rows,
+        tableCells: parsedTable.tableCells,
+        fontFamily: 'Noto Sans',
+        color: '#1e2022',
+      };
+      mapActive((elements) => [...elements, newEl]);
+      setSelectedElementId(newEl.id);
+      setSelectedElementIds([newEl.id]);
+      setEditingId(null);
+      return;
+    }
+
     const pick = clipboardRasterFile(event.clipboardData);
     if (!pick.ok) {
       if (pick.reason === 'rejected') {
@@ -516,7 +614,7 @@ export const SlideEditor = React.forwardRef<SlideEditorHandle, SlideEditorProps>
     input.click();
   };
 
-  const handleAddShape = (shape: 'rect' | 'roundRect' | 'ellipse' | 'triangle' | 'line' = 'rect') => {
+  const handleAddShape = (shape: SlideShapeKind = 'rect') => {
     clearUndo();
     const isLine = shape === 'line';
     const newEl: SlideElement = {
@@ -533,23 +631,22 @@ export const SlideEditor = React.forwardRef<SlideEditorHandle, SlideEditorProps>
     };
     mapActive((elements) => [...elements, newEl]);
     setSelectedElementId(newEl.id);
+    setSelectedElementIds([newEl.id]);
     setEditingId(null);
   };
 
-  const handleAddTable = () => {
+  const handleAddTable = (rows = 3, cols = 3) => {
     clearUndo();
+    const safeRows = Math.max(1, Math.min(8, rows));
+    const safeCols = Math.max(1, Math.min(10, cols));
     const newEl: SlideElement = {
       id: `tbl_${Date.now()}`,
       type: 'table',
       x: 20,
       y: 25,
       width: 60,
-      height: 30,
-      rows: [
-        ['', '', ''],
-        ['', '', ''],
-        ['', '', ''],
-      ],
+      height: Math.min(70, Math.max(20, safeRows * 9)),
+      rows: Array.from({ length: safeRows }, () => Array(safeCols).fill('')),
     };
     mapActive((elements) => [...elements, newEl]);
     setSelectedElementId(newEl.id);
@@ -603,16 +700,97 @@ export const SlideEditor = React.forwardRef<SlideEditorHandle, SlideEditorProps>
   };
 
   const handleSetSlideSize = (size: '16:9' | '16:10' | '4:3') => {
-    const updated = { ...presentationRef.current, slideSize: size };
-    presentationRef.current = updated;
-    onChangeRef.current(updated);
+    commitModel({ ...presentationRef.current, slideSize: size });
   };
 
   const handleApplyPalette = (paletteName: 'paper' | 'ink' | 'teal') => {
-    clearUndo();
     const updated = applyPalette(presentationRef.current, paletteName);
-    presentationRef.current = updated;
-    onChangeRef.current(updated);
+    commitModel(updated);
+  };
+
+  const handleGroupSelected = () => {
+    const ids = selectedElementIds.length > 0 ? selectedElementIds : (selectedElementId ? [selectedElementId] : []);
+    if (ids.length < 2) return;
+    const gid = `grp_${Date.now()}`;
+    const setIds = new Set(ids);
+    mapActive((elements) => elements.map((el) => (setIds.has(el.id) ? { ...el, groupId: gid } : el)));
+  };
+
+  const handleUngroupSelected = () => {
+    const slide = (presentationRef.current.slides || [])[indexRef.current];
+    if (!slide) return;
+    const ids = selectedElementIds.length > 0 ? selectedElementIds : (selectedElementId ? [selectedElementId] : []);
+    const targetGroups = new Set(
+      slide.elements.filter((el) => ids.includes(el.id) && el.groupId).map((el) => el.groupId!)
+    );
+    if (targetGroups.size === 0) return;
+    mapActive((elements) =>
+      elements.map((el) => {
+        if (el.groupId && targetGroups.has(el.groupId)) {
+          const copy = { ...el };
+          delete copy.groupId;
+          return copy;
+        }
+        return el;
+      })
+    );
+  };
+
+  const handleSetSlideTransition = (type: SlideTransitionKind, durationMs = 450) => {
+    const idx = indexRef.current;
+    const next = (presentationRef.current.slides || []).map((slide, i) =>
+      i === idx ? { ...slide, transition: type === 'none' ? undefined : { type, durationMs } } : slide
+    );
+    commit(next);
+  };
+
+  const handleApplyTransitionToAll = (type: SlideTransitionKind, durationMs = 450) => {
+    const next = (presentationRef.current.slides || []).map((slide) => ({
+      ...slide,
+      transition: type === 'none' ? undefined : { type, durationMs },
+    }));
+    commit(next);
+  };
+
+  const handleAddElementAnimation = (effect: SlideAnimationEffect, trigger: 'onClick' | 'withPrevious' = 'onClick') => {
+    const id = selectedElementId;
+    if (!id) return;
+    const idx = indexRef.current;
+    const next = (presentationRef.current.slides || []).map((slide, i) => {
+      if (i !== idx) return slide;
+      const existing = slide.animations || [];
+      const filtered = existing.filter((a) => a.elementId !== id);
+      const item: SlideAnimationItem = {
+        id: `anim_${Date.now()}`,
+        elementId: id,
+        effect,
+        order: filtered.length + 1,
+        trigger,
+      };
+      return { ...slide, animations: [...filtered, item] };
+    });
+    commit(next);
+  };
+
+  const handleClearElementAnimations = () => {
+    const idx = indexRef.current;
+    const targetId = selectedElementId;
+    const next = (presentationRef.current.slides || []).map((slide, i) => {
+      if (i !== idx) return slide;
+      const remaining = targetId
+        ? (slide.animations || []).filter((a) => a.elementId !== targetId)
+        : [];
+      return { ...slide, animations: remaining };
+    });
+    commit(next);
+  };
+
+  const handleUpdateMaster = (updates: Partial<SlideMaster>) => {
+    const existing = presentationRef.current.masters || [
+      { id: 'master_default', name: 'Default Master', background: '#ffffff', showSlideNumber: true, footerText: '' },
+    ];
+    const first = { ...existing[0], ...updates };
+    commitModel({ ...presentationRef.current, masters: [first, ...existing.slice(1)] });
   };
 
   const handleDeleteSelectedElement = () => {
@@ -732,12 +910,20 @@ export const SlideEditor = React.forwardRef<SlideEditorHandle, SlideEditorProps>
   const beginGesture = (
     event: React.PointerEvent,
     elem: SlideElement,
-    mode: 'move' | 'resize',
+    mode: 'move' | 'resize' | 'rotate',
     dir?: ResizeDir
   ) => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const rect = canvas.getBoundingClientRect();
+    const liveSlide = (presentationRef.current.slides || [])[indexRef.current];
+    const groupSiblings = elem.groupId
+      ? (liveSlide?.elements || []).filter((e) => e.groupId === elem.groupId)
+      : [elem];
+    const origBoxes: Record<string, Box> = {};
+    for (const item of groupSiblings) origBoxes[item.id] = boxOf(item);
+    const beforePresentation = JSON.parse(JSON.stringify(presentationRef.current)) as PresentationModel;
+
     gestureRef.current = {
       id: elem.id,
       elementType: elem.type,
@@ -747,10 +933,13 @@ export const SlideEditor = React.forwardRef<SlideEditorHandle, SlideEditorProps>
       startClientX: event.clientX,
       startClientY: event.clientY,
       orig: boxOf(elem),
+      origRotation: elem.rotation || 0,
+      origBoxes,
       dragged: false,
       wasSelected: selectedElementId === elem.id,
       canvasW: rect.width,
       canvasH: rect.height,
+      beforePresentation,
     };
     gesturingRef.current = true;
     const isMulti = event.shiftKey || event.ctrlKey || event.metaKey;
@@ -758,6 +947,9 @@ export const SlideEditor = React.forwardRef<SlideEditorHandle, SlideEditorProps>
       setSelectedElementIds((prev) =>
         prev.includes(elem.id) ? prev.filter((id) => id !== elem.id) : [...prev, elem.id]
       );
+      setSelectedElementId(elem.id);
+    } else if (elem.groupId && groupSiblings.length > 1) {
+      setSelectedElementIds(groupSiblings.map((g) => g.id));
       setSelectedElementId(elem.id);
     } else {
       setSelectedElementIds((prev) =>
@@ -777,6 +969,16 @@ export const SlideEditor = React.forwardRef<SlideEditorHandle, SlideEditorProps>
       const dyPx = ev.clientY - gesture.startClientY;
       if (!gesture.dragged && Math.hypot(dxPx, dyPx) < 4) return;
       gesture.dragged = true;
+
+      if (gesture.mode === 'rotate') {
+        const cx = rect.left + ((gesture.orig.x + gesture.orig.width / 2) / 100) * rect.width;
+        const cy = rect.top + ((gesture.orig.y + gesture.orig.height / 2) / 100) * rect.height;
+        const deg = Math.round((Math.atan2(ev.clientY - cy, ev.clientX - cx) * 180) / Math.PI + 90);
+        const snappedDeg = Math.abs(deg % 45) <= 3 ? Math.round(deg / 45) * 45 : deg;
+        mapActive((elements) => elements.map((el) => (el.id === gesture.id ? { ...el, rotation: snappedDeg } : el)), false);
+        return;
+      }
+
       const { minWidth, minHeight } = minPercents(gesture.canvasW, gesture.canvasH);
       const dx = (dxPx / gesture.canvasW) * 100;
       const dy = (dyPx / gesture.canvasH) * 100;
@@ -784,6 +986,26 @@ export const SlideEditor = React.forwardRef<SlideEditorHandle, SlideEditorProps>
         gesture.mode === 'move'
           ? moveBox(gesture.orig, dx, dy, minWidth, minHeight)
           : resizeBox(gesture.orig, gesture.dir || 'se', dx, dy, minWidth, minHeight);
+
+      if (gesture.mode === 'move' && Object.keys(gesture.origBoxes).length > 1) {
+        const appliedDx = next.x - gesture.orig.x;
+        const appliedDy = next.y - gesture.orig.y;
+        mapActive(
+          (elements) =>
+            elements.map((el) => {
+              const ob = gesture.origBoxes[el.id];
+              if (!ob) return el;
+              return {
+                ...el,
+                x: Math.max(0, Math.min(100 - ob.width, ob.x + appliedDx)),
+                y: Math.max(0, Math.min(100 - ob.height, ob.y + appliedDy)),
+              };
+            }),
+          false
+        );
+        return;
+      }
+
       if (gesture.mode === 'move' && snapToGrid) {
         const snapped = snapBox(next, 2, true);
         updateElementBox(gesture.id, snapped.box);
@@ -811,8 +1033,15 @@ export const SlideEditor = React.forwardRef<SlideEditorHandle, SlideEditorProps>
           (live.x !== gesture.orig.x ||
             live.y !== gesture.orig.y ||
             live.width !== gesture.orig.width ||
-            live.height !== gesture.orig.height);
-        if (moved) setUndoSlot({ slideIndex: indexRef.current, elementId: gesture.id, box: gesture.orig });
+            live.height !== gesture.orig.height ||
+            (live.rotation || 0) !== gesture.origRotation);
+        if (moved) {
+          pushUndoSnapshot({
+            presentation: gesture.beforePresentation,
+            slideIndex: indexRef.current,
+            selectedId: gesture.id,
+          });
+        }
         return;
       }
       if (gesture.mode === 'move' && (gesture.elementType === 'text' || gesture.elementType === 'rect') && gesture.wasSelected) {
@@ -851,8 +1080,17 @@ export const SlideEditor = React.forwardRef<SlideEditorHandle, SlideEditorProps>
       deleteTableColumn: handleDeleteTableColumn,
       setSlideSize: handleSetSlideSize,
       undo: applyUndo,
+      redo: applyRedo,
       deleteSelected: handleDeleteSelectedElement,
       duplicateSelected: handleDuplicateSelectedElement,
+      groupSelected: handleGroupSelected,
+      ungroupSelected: handleUngroupSelected,
+      setSlideTransition: handleSetSlideTransition,
+      applyTransitionToAll: handleApplyTransitionToAll,
+      addElementAnimation: handleAddElementAnimation,
+      clearElementAnimations: handleClearElementAnimations,
+      toggleMasterView: () => setEditingMaster((prev) => !prev),
+      updateMaster: handleUpdateMaster,
       alignSelected: handleAlign,
       distributeSelected: handleDistribute,
       reorderSelected: handleReorder,
@@ -868,26 +1106,20 @@ export const SlideEditor = React.forwardRef<SlideEditorHandle, SlideEditorProps>
       patchSelected: (updates) => {
         const id = selectedElementId;
         if (!id) return;
-        const slide = (presentationRef.current.slides || [])[indexRef.current];
-        const current = slide?.elements.find((item) => item.id === id);
-        if (!current) return;
-        const before: Partial<SlideElement> = {};
-        for (const key of Object.keys(updates) as Array<keyof SlideElement>) {
-          before[key] = current[key] as never;
-        }
-        setUndoSlot({ slideIndex: indexRef.current, elementId: id, box: boxOf(current), props: before });
-        patchElement(id, updates, false);
+        patchElement(id, updates);
       },
     }),
-    [selectedElementId, selectedElementIds, activeSlideIndex, viewMode],
   );
 
   useEffect(() => {
     const slide = (presentationRef.current.slides || [])[indexRef.current];
     const el = slide?.elements.find((item) => item.id === selectedElementId) || null;
     const ids = selectedElementIds.length > 0 ? selectedElementIds : (selectedElementId ? [selectedElementId] : []);
+    const hasGroup = slide?.elements.some((item) => ids.includes(item.id) && Boolean(item.groupId));
+    const activeMaster = presentationRef.current.masters?.[0];
     onSelectionChangeRef.current?.({
-      canUndo: Boolean(undoSlot),
+      canUndo: undoStackRef.current.length > 0,
+      canRedo: redoStackRef.current.length > 0,
       slideCount: (presentationRef.current.slides || []).length,
       slideIndex: indexRef.current,
       element: el
@@ -906,17 +1138,27 @@ export const SlideEditor = React.forwardRef<SlideEditorHandle, SlideEditorProps>
             borderColor: el.borderColor,
             borderWidth: el.borderWidth,
             rows: el.rows,
+            rotation: el.rotation,
+            opacity: el.opacity,
+            shadow: el.shadow,
+            groupId: el.groupId,
           }
         : null,
       selectedCount: ids.length,
       canAlign: ids.length >= 1,
       canDistribute: ids.length >= 3,
       canReorder: ids.length >= 1,
+      canGroup: ids.length >= 2,
+      canUngroup: Boolean(hasGroup),
       snapToGrid,
       viewMode,
+      editingMaster,
+      activeMaster,
+      slideTransition: slide?.transition,
+      slideAnimations: slide?.animations,
       slideSize: presentationRef.current.slideSize || '16:9',
     });
-  }, [selectedElementId, selectedElementIds, undoSlot, presentation, activeSlideIndex, snapToGrid, viewMode]);
+  }, [selectedElementId, selectedElementIds, historyTick, presentation, activeSlideIndex, snapToGrid, viewMode, editingMaster]);
 
   const selectMatch = (idx: number, matches: SlideMatch[]) => {
     const match = matches[idx];
@@ -1028,6 +1270,11 @@ export const SlideEditor = React.forwardRef<SlideEditorHandle, SlideEditorProps>
           if (typing) return;
           e.preventDefault();
           applyUndo();
+        }
+        if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === 'y' || (e.shiftKey && e.key.toLowerCase() === 'z'))) {
+          if (typing) return;
+          e.preventDefault();
+          applyRedo();
         }
         if (e.key === 'Delete' && selectedElementId && !typing) {
           e.preventDefault();
@@ -1293,6 +1540,68 @@ export const SlideEditor = React.forwardRef<SlideEditorHandle, SlideEditorProps>
           padding: '24px',
         }}
       >
+        {editingMaster && (
+          <div
+            data-testid="slide-master-bar"
+            style={{
+              marginBottom: '12px',
+              maxWidth: `${canvasWidth}px`,
+              width: '100%',
+              background: 'var(--folio-panel)',
+              border: '1px solid #0f6cbd',
+              borderRadius: '4px',
+              padding: '8px 12px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '10px',
+              fontSize: '12px',
+              flexWrap: 'wrap',
+            }}
+          >
+            <strong>{t('ribbon.slideMaster')}</strong>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <span>{t('ribbon.masterFooter')}:</span>
+              <input
+                type="text"
+                value={presentation.masters?.[0]?.footerText || ''}
+                onChange={(e) => handleUpdateMaster({ footerText: e.target.value })}
+                style={{ padding: '3px 6px', fontSize: 12, borderRadius: 3, border: '1px solid var(--folio-border)' }}
+              />
+            </label>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+              <input
+                type="checkbox"
+                checked={Boolean(presentation.masters?.[0]?.showSlideNumber)}
+                onChange={(e) => handleUpdateMaster({ showSlideNumber: e.target.checked })}
+              />
+              <span>{t('ribbon.slideNumber')}</span>
+            </label>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+              <span>{t('ribbon.fillColor')}:</span>
+              <input
+                type="color"
+                value={presentation.masters?.[0]?.background || '#ffffff'}
+                onChange={(e) => handleUpdateMaster({ background: e.target.value })}
+              />
+            </label>
+            <button
+              type="button"
+              onClick={() => setEditingMaster(false)}
+              style={{
+                padding: '4px 10px',
+                borderRadius: 4,
+                border: 'none',
+                backgroundColor: '#0f6cbd',
+                color: '#fff',
+                cursor: 'pointer',
+                fontSize: 12,
+              }}
+            >
+              {t('common.done') || 'Done'}
+            </button>
+          </div>
+        )}
         {notice && (
           <div
             role="status"
@@ -1324,12 +1633,12 @@ export const SlideEditor = React.forwardRef<SlideEditorHandle, SlideEditorProps>
           style={{
             width: `${canvasWidth}px`,
             height: `${canvasHeight}px`,
-            backgroundColor: currentSlide?.background || '#ffffff',
+            backgroundColor: presentation.masters?.[0]?.background || currentSlide?.background || '#ffffff',
             borderRadius: '4px',
             boxShadow: 'var(--folio-shadow-paper)',
             position: 'relative',
             overflow: 'hidden',
-            border: '1px solid var(--folio-border)',
+            border: editingMaster ? '2px dashed #0f6cbd' : '1px solid var(--folio-border)',
             flexShrink: 0,
           }}
           onClick={(e) => {
@@ -1408,6 +1717,9 @@ export const SlideEditor = React.forwardRef<SlideEditorHandle, SlideEditorProps>
                   boxSizing: 'border-box',
                   userSelect: isEditing ? 'text' : 'none',
                   touchAction: 'none',
+                  transform: elem.rotation ? `rotate(${elem.rotation}deg)` : undefined,
+                  opacity: elem.opacity ?? 1,
+                  filter: elem.shadow ? 'drop-shadow(0 4px 10px rgba(0,0,0,0.22))' : undefined,
                 }}
               >
                 {elem.type === 'text' && (
@@ -1484,6 +1796,62 @@ export const SlideEditor = React.forwardRef<SlideEditorHandle, SlideEditorProps>
                         <polygon
                           points="50,0 100,100 0,100"
                           fill={elem.fill || '#d6f3ef'}
+                          stroke={elem.borderColor || 'none'}
+                          strokeWidth={elem.borderColor ? elem.borderWidth || 1 : 0}
+                          vectorEffect="non-scaling-stroke"
+                        />
+                      </svg>
+                    ) : elem.shape === 'arrow' ? (
+                      <svg
+                        viewBox="0 0 100 100"
+                        preserveAspectRatio="none"
+                        style={{ position: 'absolute', width: '100%', height: '100%', top: 0, left: 0, pointerEvents: 'none' }}
+                      >
+                        <polygon
+                          points="0,30 62,30 62,8 100,50 62,92 62,70 0,70"
+                          fill={elem.fill || '#d6f3ef'}
+                          stroke={elem.borderColor || 'none'}
+                          strokeWidth={elem.borderColor ? elem.borderWidth || 1 : 0}
+                          vectorEffect="non-scaling-stroke"
+                        />
+                      </svg>
+                    ) : elem.shape === 'star' ? (
+                      <svg
+                        viewBox="0 0 100 100"
+                        preserveAspectRatio="none"
+                        style={{ position: 'absolute', width: '100%', height: '100%', top: 0, left: 0, pointerEvents: 'none' }}
+                      >
+                        <polygon
+                          points="50,3 63,36 98,38 71,60 80,95 50,75 20,95 29,60 2,38 37,36"
+                          fill={elem.fill || '#fef08a'}
+                          stroke={elem.borderColor || 'none'}
+                          strokeWidth={elem.borderColor ? elem.borderWidth || 1 : 0}
+                          vectorEffect="non-scaling-stroke"
+                        />
+                      </svg>
+                    ) : elem.shape === 'diamond' ? (
+                      <svg
+                        viewBox="0 0 100 100"
+                        preserveAspectRatio="none"
+                        style={{ position: 'absolute', width: '100%', height: '100%', top: 0, left: 0, pointerEvents: 'none' }}
+                      >
+                        <polygon
+                          points="50,2 98,50 50,98 2,50"
+                          fill={elem.fill || '#d6f3ef'}
+                          stroke={elem.borderColor || 'none'}
+                          strokeWidth={elem.borderColor ? elem.borderWidth || 1 : 0}
+                          vectorEffect="non-scaling-stroke"
+                        />
+                      </svg>
+                    ) : elem.shape === 'callout' ? (
+                      <svg
+                        viewBox="0 0 100 100"
+                        preserveAspectRatio="none"
+                        style={{ position: 'absolute', width: '100%', height: '100%', top: 0, left: 0, pointerEvents: 'none' }}
+                      >
+                        <polygon
+                          points="2,2 98,2 98,74 38,74 18,98 24,74 2,74"
+                          fill={elem.fill || '#e0f2fe'}
                           stroke={elem.borderColor || 'none'}
                           strokeWidth={elem.borderColor ? elem.borderWidth || 1 : 0}
                           vectorEffect="non-scaling-stroke"
@@ -1612,13 +1980,16 @@ export const SlideEditor = React.forwardRef<SlideEditorHandle, SlideEditorProps>
                     <tbody>
                       {elem.rows.map((row, rIdx) => (
                         <tr key={rIdx}>
-                          {row.map((cellText, cIdx) => (
+                          {row.map((cellText, cIdx) => {
+                            const styledCell = elem.tableCells?.[rIdx]?.[cIdx];
+                            return (
                             <td
                               key={cIdx}
                               style={{
                                 border: '1px solid #1e2022',
                                 padding: '2px',
                                 verticalAlign: 'top',
+                                backgroundColor: styledCell?.fill || undefined,
                               }}
                             >
                               <textarea
@@ -1645,14 +2016,16 @@ export const SlideEditor = React.forwardRef<SlideEditorHandle, SlideEditorProps>
                                   resize: 'none',
                                   background: 'transparent',
                                   fontSize: '13px',
+                                  fontWeight: styledCell?.bold ? 700 : 400,
                                   fontFamily: cssFamily(elem.fontFamily, 'Noto Sans'),
-                                  color: elem.color || '#1e2022',
+                                  color: styledCell?.color || elem.color || '#1e2022',
                                   padding: '2px 4px',
                                   boxSizing: 'border-box',
                                 }}
                               />
                             </td>
-                          ))}
+                            );
+                          })}
                         </tr>
                       ))}
                     </tbody>
@@ -1668,6 +2041,31 @@ export const SlideEditor = React.forwardRef<SlideEditorHandle, SlideEditorProps>
                   />
                 )}
 
+                {isSelected && (
+                  <div
+                    data-folio-rotate="1"
+                    title="Rotate"
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      e.preventDefault();
+                      beginGesture(e, elem, 'rotate');
+                    }}
+                    style={{
+                      position: 'absolute',
+                      top: -18,
+                      left: '50%',
+                      transform: 'translateX(-50%)',
+                      width: 12,
+                      height: 12,
+                      borderRadius: '50%',
+                      backgroundColor: '#0f6cbd',
+                      border: '2px solid #ffffff',
+                      boxShadow: '0 1px 4px rgba(0,0,0,0.3)',
+                      cursor: 'grab',
+                      zIndex: 6,
+                    }}
+                  />
+                )}
                 {isSelected &&
                   RESIZE_DIRS.map((dir) => (
                     <div
@@ -1684,6 +2082,26 @@ export const SlideEditor = React.forwardRef<SlideEditorHandle, SlideEditorProps>
               </div>
             );
           })}
+          {(presentation.masters?.[0]?.footerText || presentation.masters?.[0]?.showSlideNumber) && (
+            <div
+              data-testid="slide-master-footer"
+              style={{
+                position: 'absolute',
+                left: 16,
+                right: 16,
+                bottom: 8,
+                display: 'flex',
+                justifyContent: 'space-between',
+                fontSize: 11,
+                color: '#64748b',
+                pointerEvents: 'none',
+                zIndex: 0,
+              }}
+            >
+              <span>{presentation.masters?.[0]?.footerText || ''}</span>
+              <span>{presentation.masters?.[0]?.showSlideNumber ? `${activeSlideIndex + 1}` : ''}</span>
+            </div>
+          )}
         </div>
 
         {/* Notes field */}
@@ -1762,8 +2180,9 @@ function VideoBlock({
 
   useEffect(() => {
     const node = ref.current;
+    const playheadMap = playheads.current;
     return () => {
-      if (node) playheads.current[elementId] = node.currentTime;
+      if (node) playheadMap[elementId] = node.currentTime;
     };
   }, [elementId, playheads]);
 

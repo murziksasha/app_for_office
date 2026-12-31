@@ -28,6 +28,21 @@ export interface SaveTarget {
   name: string;
 }
 
+export type PortableAssocState = 'none' | 'current' | 'partial' | 'other';
+
+export interface PortableAssocCategoryStatus {
+  id: 'documents' | 'spreadsheets' | 'presentations' | 'text' | 'pdf' | 'pictures';
+  extensions: string[];
+  state: PortableAssocState;
+}
+
+export interface PortableInfo {
+  isPortable: boolean;
+  dataDir: string | null;
+  exePath: string | null;
+  categories: PortableAssocCategoryStatus[];
+}
+
 export interface DriveVolume {
   path: string;
   label: string;
@@ -157,6 +172,19 @@ export interface PlatformAdapter {
   fontPut(indexJson: string, files: Array<{ fileName: string; bytes: Uint8Array }>): Promise<void>;
   fontRead(fileName: string): Promise<Uint8Array>;
   fontRemove(family: string): Promise<void>;
+  registerOpenPaths(paths: string[]): Promise<void>;
+  findPathOwner(path: string): Promise<string | null>;
+  focusWindow(label: string, path?: string): Promise<boolean>;
+  detachTab(payloadJson: string, title: string): Promise<string | null>;
+  takeDetachedPayload(): Promise<string | null>;
+  createAuxWindow(mode: string, title: string, payloadJson: string, fullscreen?: boolean): Promise<string | null>;
+  emitSyncEvent(channel: string, payload: unknown): Promise<void>;
+  onSyncEvent(channel: string, handler: (payload: unknown) => void): () => void;
+  ocrImageBytes(bytes: Uint8Array): Promise<string>;
+  getPortableInfo(): Promise<PortableInfo>;
+  applyPortableAssociations(categories: string[]): Promise<PortableInfo>;
+  removePortableAssociations(): Promise<PortableInfo>;
+  openDataDirectory(): Promise<void>;
   driveVolumes(): Promise<DriveVolume[] | null>;
   drivePickFolder(): Promise<string | null>;
   drivePrepare(path: string): Promise<string>;

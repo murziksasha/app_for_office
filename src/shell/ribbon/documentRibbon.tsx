@@ -14,6 +14,7 @@ import { type KeyTipMode } from '../keyTips';
 import type { JSONContent } from '@tiptap/core';
 import { formatMargin, marginUnit, pageSetupFromDoc, parseMargin, type PageSetup } from '../../document/pageSetup';
 import {
+  X,
   Undo2,
   Redo2,
   Bold,
@@ -40,8 +41,12 @@ import {
   Scissors,
   Copy,
   ClipboardPaste,
+  Type,
   Trash2,
+  ChevronDown,
   Plus,
+  LayoutGrid,
+  Palette,
   AlignStartVertical,
   AlignCenterVertical,
   AlignEndVertical,
@@ -53,13 +58,48 @@ import {
   Split,
   ListFilter,
   SpellCheck,
+  Check,
+  MessageSquare,
+  Sigma,
 } from 'lucide-react';
 
 import { commandRow, useEditorTick, clip } from './shared';
 import { FontPicker } from '../../fonts/FontPicker';
 import { canonicalFamilyName, DEFAULT_DOCUMENT_FONT } from '../../fonts/names';
 import { bandState } from '../../document/bandState';
+import {
+  DocumentFormatDialog,
+  FontSizeCombo,
+  OfficeColorPicker,
+  RibbonSplitMenu,
+  TableGridPicker,
+} from './RibbonPopovers';
 const DOC_FONT_SIZES = ['8pt', '9pt', '10pt', '11pt', '12pt', '14pt', '16pt', '18pt', '20pt', '24pt', '28pt', '36pt', '48pt', '72pt'];
+
+function stepDocSize(current: string, dir: 1 | -1): string {
+  const num = parseFloat(String(current).replace(/pt$/i, '')) || 11;
+  const nums = DOC_FONT_SIZES.map((s) => parseFloat(s));
+  if (dir > 0) {
+    const next = nums.find((n) => n > num);
+    return `${next ?? Math.min(144, Math.round(num + 2))}pt`;
+  }
+  const prev = [...nums].reverse().find((n) => n < num);
+  return `${prev ?? Math.max(6, Math.round(num - 2))}pt`;
+}
+
+async function pastePlainText(editor: any) {
+  if (!editor) return;
+  try {
+    const text = await navigator.clipboard?.readText?.();
+    if (text) {
+      editor.chain().focus().insertContent(text).run();
+      return;
+    }
+  } catch {
+    // fallback to execCommand below
+  }
+  clip(editor, 'paste');
+}
 
 export function DocumentHome({
   editor,
@@ -73,14 +113,18 @@ export function DocumentHome({
   useEditorTick(editor);
   const painterState = useFormatPainter();
   const [bandFont, setBandFont] = useState<string | null>(null);
+  const [dialogMode, setDialogMode] = useState<'font' | 'paragraph' | null>(null);
+  const [moreStylesOpen, setMoreStylesOpen] = useState(false);
   useEffect(() => bandState.subscribe((focus) => {
     setBandFont(focus ? canonicalFamilyName(focus.marks.fontFamily) || DEFAULT_DOCUMENT_FONT : null);
   }), []);
   const markOn = (name: string, attrs?: Record<string, unknown>) => Boolean(editor?.isActive?.(name, attrs));
   const alignOn = (align: string) => Boolean(editor?.isActive?.({ textAlign: align }));
   const fontSize = editor?.getAttributes('textStyle')?.fontSize || '11pt';
+  const textColor = editor?.getAttributes('textStyle')?.color || '#1f2328';
+  const highlightColor = editor?.getAttributes('highlight')?.color || '#fef08a';
   const fontFamily = bandFont || canonicalFamilyName(editor?.getAttributes('textStyle')?.fontFamily) || DEFAULT_DOCUMENT_FONT;
-  const currentStyleAttr = editor?.getAttributes('paragraph')?.styleName || editor?.getAttributes('heading')?.styleName;
+  const currentStyleAttr = editor?.getAttributes('paragraph')?.styleName || editor?.getAttributes('heading')?.styleName || editor?.getAttributes('blockquote')?.styleName;
   const styleName = currentStyleAttr || (markOn('heading', { level: 1 })
     ? 'Heading 1'
     : markOn('heading', { level: 2 })
@@ -92,7 +136,18 @@ export function DocumentHome({
   return commandRow(
     <>
       <RibbonGroup label={t('ribbon.clipboard')}>
-        <RibbonButton large title={t('ribbon.paste')} label={t('ribbon.paste')} icon={<ClipboardPaste size={22} />} disabled={!editor} onClick={() => clip(editor, 'paste')} />
+        <RibbonSplitMenu
+          large
+          title={t('ribbon.paste')}
+          label={t('ribbon.paste')}
+          icon={<ClipboardPaste size={22} />}
+          disabled={!editor}
+          onPrimary={() => clip(editor, 'paste')}
+          items={[
+            { id: 'paste-default', label: t('ribbon.pasteDefault'), onClick: () => clip(editor, 'paste') },
+            { id: 'paste-plain', label: t('ribbon.pastePlainText'), onClick: () => void pastePlainText(editor) },
+          ]}
+        />
         <div style={{ display: 'flex', flexDirection: 'column' }}>
           <RibbonButton title={t('ribbon.cut')} label={t('ribbon.cut')} icon={<Scissors size={14} />} disabled={!editor} onClick={() => clip(editor, 'cut')} />
           <RibbonButton title={t('ribbon.copy')} label={t('ribbon.copy')} icon={<Copy size={14} />} disabled={!editor} onClick={() => clip(editor, 'copy')} />
@@ -111,7 +166,11 @@ export function DocumentHome({
         <RibbonButton title={t('ribbon.undo')} icon={<Undo2 size={16} />} disabled={!editor?.can().undo()} onClick={() => editor.chain().focus().undo().run()} />
         <RibbonButton title={t('ribbon.redo')} icon={<Redo2 size={16} />} disabled={!editor?.can().redo()} onClick={() => editor.chain().focus().redo().run()} />
       </RibbonGroup>
-      <RibbonGroup label={t('ribbon.font')}>
+      <RibbonGroup
+        label={t('ribbon.font')}
+        onLaunchDialog={() => setDialogMode('font')}
+        dialogTitle={t('ribbon.dialogLauncher', { group: t('ribbon.font') })}
+      >
         <FontPicker
           value={fontFamily}
           disabled={!editor}
@@ -124,20 +183,25 @@ export function DocumentHome({
             editor.chain().focus().setFontFamily(family).run();
           }}
         />
-        <select
-          aria-label={t('ribbon.fontSize')}
+        <FontSizeCombo
           title={t('ribbon.fontSize')}
-          value={DOC_FONT_SIZES.includes(fontSize) ? fontSize : '11pt'}
+          value={fontSize}
+          sizes={DOC_FONT_SIZES}
           disabled={!editor}
-          onChange={(e) => editor.chain().focus().setFontSize(e.target.value).run()}
-          style={{ ...ribbonFieldStyle, width: 72 }}
-        >
-          {DOC_FONT_SIZES.map((size) => (
-            <option key={size} value={size}>
-              {size.replace('pt', '')}
-            </option>
-          ))}
-        </select>
+          onChange={(val) => editor.chain().focus().setFontSize(val).run()}
+        />
+        <RibbonButton
+          title={t('ribbon.growFont')}
+          label="A↑"
+          disabled={!editor}
+          onClick={() => editor.chain().focus().setFontSize(stepDocSize(fontSize, 1)).run()}
+        />
+        <RibbonButton
+          title={t('ribbon.shrinkFont')}
+          label="A↓"
+          disabled={!editor}
+          onClick={() => editor.chain().focus().setFontSize(stepDocSize(fontSize, -1)).run()}
+        />
         <RibbonButton
           title={t('ribbon.bold')}
           icon={<Bold size={16} />}
@@ -183,17 +247,38 @@ export function DocumentHome({
           disabled={!editor}
           onClick={() => clearFormatting(editor)}
         />
-        <input
-          type="color"
+        <OfficeColorPicker
           title={t('ribbon.textColor')}
-          aria-label={t('ribbon.textColor')}
+          value={textColor}
+          icon={<Type size={14} />}
+          allowNone
+          noneLabel={t('ribbon.automaticColor')}
           disabled={!editor}
-          onChange={(e) => editor.chain().focus().setColor(e.target.value).run()}
-          style={{ width: 28, height: 28, padding: 0, border: 'none', background: 'transparent', cursor: 'pointer' }}
+          testId="doc-text-color-picker"
+          onSelect={(color) => {
+            if (!color) editor.chain().focus().unsetColor().run();
+            else editor.chain().focus().setColor(color).run();
+          }}
         />
-        <RibbonButton title={t('ribbon.highlight')} icon={<Highlighter size={16} />} pressed={markOn('highlight')} disabled={!editor} onClick={() => editor.chain().focus().toggleHighlight({ color: '#fef08a' }).run()} />
+        <OfficeColorPicker
+          title={t('ribbon.highlight')}
+          value={highlightColor}
+          icon={<Highlighter size={14} />}
+          allowNone
+          noneLabel={t('ribbon.noShading')}
+          disabled={!editor}
+          testId="doc-highlight-picker"
+          onSelect={(color) => {
+            if (!color) editor.chain().focus().unsetHighlight().run();
+            else editor.chain().focus().setHighlight({ color }).run();
+          }}
+        />
       </RibbonGroup>
-      <RibbonGroup label={t('ribbon.paragraph')}>
+      <RibbonGroup
+        label={t('ribbon.paragraph')}
+        onLaunchDialog={() => setDialogMode('paragraph')}
+        dialogTitle={t('ribbon.dialogLauncher', { group: t('ribbon.paragraph') })}
+      >
         <RibbonButton title={t('ribbon.alignLeft')} icon={<AlignLeft size={16} />} pressed={alignOn('left')} disabled={!editor} onClick={() => editor.chain().focus().setTextAlign('left').run()} />
         <RibbonButton title={t('ribbon.alignCenter')} icon={<AlignCenter size={16} />} pressed={alignOn('center')} disabled={!editor} onClick={() => editor.chain().focus().setTextAlign('center').run()} />
         <RibbonButton title={t('ribbon.alignRight')} icon={<AlignRight size={16} />} pressed={alignOn('right')} disabled={!editor} onClick={() => editor.chain().focus().setTextAlign('right').run()} />
@@ -222,10 +307,55 @@ export function DocumentHome({
         <StyleChip name="Heading 1" active={styleName === 'Heading 1'} onClick={() => applyDocumentStyle(editor, 'Heading 1')} style={{ fontSize: 14, fontWeight: 700 }} />
         <StyleChip name="Heading 2" active={styleName === 'Heading 2'} onClick={() => applyDocumentStyle(editor, 'Heading 2')} style={{ fontSize: 13, fontWeight: 700 }} />
         <StyleChip name="Heading 3" active={styleName === 'Heading 3'} onClick={() => applyDocumentStyle(editor, 'Heading 3')} style={{ fontSize: 12, fontWeight: 650, color: 'var(--folio-teal)' }} />
+        <div style={{ position: 'relative' }}>
+          <button
+            type="button"
+            title={t('ribbon.styles')}
+            aria-label={`${t('ribbon.styles')} more`}
+            onClick={() => setMoreStylesOpen((v) => !v)}
+            style={{
+              height: 52,
+              width: 24,
+              borderRadius: 4,
+              border: '1px solid var(--folio-border)',
+              background: 'var(--folio-panel)',
+              color: 'var(--folio-ink-muted)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              cursor: 'pointer',
+            }}
+          >
+            <ChevronDown size={14} />
+          </button>
+          {moreStylesOpen && (
+            <div
+              style={{
+                position: 'absolute',
+                top: '100%',
+                right: 0,
+                marginTop: 4,
+                padding: 8,
+                display: 'flex',
+                gap: 6,
+                zIndex: 400,
+                background: 'var(--folio-panel)',
+                border: '1px solid var(--folio-border)',
+                borderRadius: 6,
+                boxShadow: 'var(--folio-shadow-popup)',
+              }}
+            >
+              <StyleChip name="Subtitle" active={styleName === 'Subtitle'} onClick={() => { setMoreStylesOpen(false); applyDocumentStyle(editor, 'Subtitle'); }} style={{ fontSize: 13, color: '#5c6370' }} />
+              <StyleChip name="Quote" active={styleName === 'Quote'} onClick={() => { setMoreStylesOpen(false); applyDocumentStyle(editor, 'Quote'); }} style={{ fontStyle: 'italic' }} />
+              <StyleChip name="Emphasis" active={markOn('italic')} onClick={() => { setMoreStylesOpen(false); applyDocumentStyle(editor, 'Emphasis'); }} style={{ fontStyle: 'italic' }} />
+            </div>
+          )}
+        </div>
       </RibbonGroup>
       <RibbonGroup label={t('ribbon.editing')}>
         <RibbonButton large title={t('ribbon.find')} label={t('ribbon.find')} icon={<Search size={20} />} disabled={!editor} onClick={onFind} />
       </RibbonGroup>
+      {dialogMode && <DocumentFormatDialog mode={dialogMode} editor={editor} onClose={() => setDialogMode(null)} />}
     </>,
   );
 }
@@ -245,10 +375,12 @@ function StyleChip({
     Paragraph: t('ribbon.paragraph'),
     Normal: t('ribbon.styleNormal'),
     Title: t('ribbon.styleTitle'),
+    Subtitle: t('ribbon.styleSubtitle'),
     'Heading 1': t('ribbon.heading1'),
     'Heading 2': t('ribbon.heading2'),
     'Heading 3': t('ribbon.heading3'),
     Quote: t('ribbon.styleQuote'),
+    Emphasis: t('ribbon.styleEmphasis'),
   };
   const shown = labels[name] || name;
   return (
@@ -298,6 +430,10 @@ export function DocumentReferences({ editor }: { editor: any }) {
 export function DocumentInsert({ editor, onInsertLink }: { editor: any; onInsertLink: () => void }) {
   useEditorTick(editor);
   const inTable = Boolean(editor?.isActive('table'));
+  const [symbolOpen, setSymbolOpen] = useState(false);
+  const [eqOpen, setEqOpen] = useState(false);
+  const [eqInput, setEqInput] = useState('E = mc^2');
+  const COMMON_SYMBOLS = ['©', '®', '™', '§', '°', '±', '×', '÷', '≠', '≤', '≥', '≈', '∞', '∑', '√', 'π', 'α', 'β', '→', '←', '•', '—'];
 
   const insertImage = () => {
     const input = document.createElement('input');
@@ -322,13 +458,12 @@ export function DocumentInsert({ editor, onInsertLink }: { editor: any; onInsert
   return commandRow(
     <>
       <RibbonGroup label={t('ribbon.tables')}>
-        <RibbonButton
-          large
+        <TableGridPicker
           title={t('ribbon.tableHint')}
           label={t('ribbon.table')}
           icon={<TableIcon size={22} />}
           disabled={!editor}
-          onClick={() => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()}
+          onInsert={(rows, cols) => editor.chain().focus().insertTable({ rows, cols, withHeaderRow: true }).run()}
         />
         {inTable && (
           <>
@@ -347,6 +482,219 @@ export function DocumentInsert({ editor, onInsertLink }: { editor: any; onInsert
       </RibbonGroup>
       <RibbonGroup label={t('ribbon.pages')}>
         <RibbonButton title={t('ribbon.pageBreak')} label={t('ribbon.pageBreak')} icon={<SeparatorHorizontal size={16} />} disabled={!editor} onClick={() => editor.chain().focus().setPageBreak().run()} />
+        <RibbonButton title={t('ribbon.sectionBreak')} label={t('ribbon.sectionBreak')} icon={<LayoutGrid size={16} />} disabled={!editor} onClick={() => (editor.commands as any)?.insertSectionBreak?.({ orientation: 'portrait', columns: 1 })} />
+      </RibbonGroup>
+      <RibbonGroup label={t('ribbon.symbol')}>
+        <div style={{ position: 'relative' }}>
+          <RibbonButton title={t('ribbon.symbol')} label={t('ribbon.symbol')} icon={<Sigma size={16} />} disabled={!editor} onClick={() => setSymbolOpen((v) => !v)} />
+          {symbolOpen && (
+            <div
+              data-testid="doc-symbol-popover"
+              style={{
+                position: 'absolute',
+                top: '100%',
+                right: 0,
+                marginTop: 4,
+                zIndex: 400,
+                background: 'var(--folio-panel)',
+                border: '1px solid var(--folio-border)',
+                borderRadius: 6,
+                boxShadow: 'var(--folio-shadow-popup)',
+                padding: 8,
+                width: 196,
+                display: 'grid',
+                gridTemplateColumns: 'repeat(6, 28px)',
+                gap: 4,
+              }}
+            >
+              {COMMON_SYMBOLS.map((sym) => (
+                <button
+                  key={sym}
+                  type="button"
+                  onClick={() => {
+                    setSymbolOpen(false);
+                    editor.chain().focus().insertContent(sym).run();
+                  }}
+                  style={{
+                    height: 28,
+                    border: '1px solid var(--folio-border)',
+                    borderRadius: 4,
+                    background: 'var(--folio-bg)',
+                    color: 'var(--folio-ink)',
+                    fontSize: 14,
+                    cursor: 'pointer',
+                  }}
+                >
+                  {sym}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+        <div style={{ position: 'relative' }}>
+          <RibbonButton title={t('ribbon.equation')} label={t('ribbon.equation')} icon={<Type size={16} />} disabled={!editor} onClick={() => setEqOpen((v) => !v)} />
+          {eqOpen && (
+            <div
+              data-testid="doc-equation-popover"
+              style={{
+                position: 'absolute',
+                top: '100%',
+                right: 0,
+                marginTop: 4,
+                zIndex: 400,
+                background: 'var(--folio-panel)',
+                border: '1px solid var(--folio-border)',
+                borderRadius: 6,
+                boxShadow: 'var(--folio-shadow-popup)',
+                padding: 10,
+                width: 240,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 8,
+              }}
+            >
+              <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--folio-ink)' }}>{t('document.insertEquationTitle')}</div>
+              <input
+                type="text"
+                value={eqInput}
+                onChange={(e) => setEqInput(e.target.value)}
+                placeholder={t('document.equationPlaceholder')}
+                style={{ ...ribbonFieldStyle, width: '100%' }}
+              />
+              <button
+                type="button"
+                data-testid="doc-equation-insert-btn"
+                onClick={() => {
+                  setEqOpen(false);
+                  (editor.commands as any)?.insertEquation?.(eqInput);
+                }}
+                style={{
+                  padding: '5px 10px',
+                  borderRadius: 4,
+                  border: 'none',
+                  background: 'var(--folio-accent)',
+                  color: 'var(--folio-accent-contrast)',
+                  fontSize: 12,
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                {t('buttons.ok')}
+              </button>
+            </div>
+          )}
+        </div>
+      </RibbonGroup>
+    </>,
+  );
+}
+
+export function DocumentReview({ editor }: { editor: any }) {
+  useEditorTick(editor);
+  const [commentText, setCommentText] = useState('');
+  const [commentOpen, setCommentOpen] = useState(false);
+  const storage = editor?.storage?.folioReview || { trackChanges: false, markupView: 'all' };
+
+  return commandRow(
+    <>
+      <RibbonGroup label={t('ribbon.tracking')}>
+        <RibbonButton
+          large
+          title={t('ribbon.trackChanges')}
+          label={t('ribbon.trackChanges')}
+          icon={<FileText size={22} />}
+          pressed={Boolean(storage.trackChanges)}
+          disabled={!editor}
+          onClick={() => (editor?.commands as any)?.toggleTrackChanges?.()}
+        />
+        <select
+          aria-label={t('ribbon.markupView')}
+          title={t('ribbon.markupView')}
+          value={storage.markupView || 'all'}
+          disabled={!editor}
+          onChange={(e) => (editor?.commands as any)?.setMarkupView?.(e.target.value)}
+          style={ribbonFieldStyle}
+        >
+          <option value="all">{t('ribbon.allMarkup')}</option>
+          <option value="simple">{t('ribbon.simpleMarkup')}</option>
+          <option value="none">{t('ribbon.noMarkup')}</option>
+        </select>
+      </RibbonGroup>
+      <RibbonGroup label={t('ribbon.changes')}>
+        <RibbonButton title={t('ribbon.acceptChange')} label={t('ribbon.acceptChange')} icon={<Check size={14} />} disabled={!editor} onClick={() => (editor?.commands as any)?.acceptRevisionAtSelection?.()} />
+        <RibbonButton title={t('ribbon.rejectChange')} label={t('ribbon.rejectChange')} icon={<X size={14} />} disabled={!editor} onClick={() => (editor?.commands as any)?.rejectRevisionAtSelection?.()} />
+        <RibbonButton title={t('ribbon.acceptAll')} label={t('ribbon.acceptAll')} icon={<Check size={14} />} disabled={!editor} onClick={() => (editor?.commands as any)?.acceptAllRevisions?.()} />
+        <RibbonButton title={t('ribbon.rejectAll')} label={t('ribbon.rejectAll')} icon={<X size={14} />} disabled={!editor} onClick={() => (editor?.commands as any)?.rejectAllRevisions?.()} />
+      </RibbonGroup>
+      <RibbonGroup label={t('ribbon.comments')}>
+        <div style={{ position: 'relative' }}>
+          <RibbonButton
+            large
+            title={t('ribbon.newComment')}
+            label={t('ribbon.newComment')}
+            icon={<MessageSquare size={22} />}
+            disabled={!editor}
+            onClick={() => setCommentOpen((v) => !v)}
+          />
+          {commentOpen && (
+            <div
+              data-testid="doc-new-comment-popover"
+              style={{
+                position: 'absolute',
+                top: '100%',
+                left: 0,
+                marginTop: 4,
+                zIndex: 400,
+                background: 'var(--folio-panel)',
+                border: '1px solid var(--folio-border)',
+                borderRadius: 6,
+                boxShadow: 'var(--folio-shadow-popup)',
+                padding: 10,
+                width: 240,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 8,
+              }}
+            >
+              <input
+                type="text"
+                data-testid="doc-new-comment-input"
+                placeholder={t('document.commentPlaceholder')}
+                value={commentText}
+                onChange={(e) => setCommentText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && commentText.trim()) {
+                    (editor?.commands as any)?.addDocumentComment?.(commentText);
+                    setCommentText('');
+                    setCommentOpen(false);
+                  }
+                }}
+                style={{ ...ribbonFieldStyle, width: '100%' }}
+              />
+              <button
+                type="button"
+                data-testid="doc-new-comment-submit"
+                onClick={() => {
+                  (editor?.commands as any)?.addDocumentComment?.(commentText || 'Comment');
+                  setCommentText('');
+                  setCommentOpen(false);
+                }}
+                style={{
+                  padding: '5px 10px',
+                  borderRadius: 4,
+                  border: 'none',
+                  background: 'var(--folio-accent)',
+                  color: 'var(--folio-accent-contrast)',
+                  fontSize: 12,
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                {t('ribbon.newComment')}
+              </button>
+            </div>
+          )}
+        </div>
       </RibbonGroup>
     </>,
   );
@@ -522,41 +870,16 @@ export function TableTab({ editor }: { editor: any }) {
       </RibbonGroup>
       <RibbonGroup label={t('ribbon.shading')}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-          {[
-            { color: '#ffffff', title: t('ribbon.noShading'), border: '1px solid var(--folio-border)' },
-            { color: '#e0f2fe', title: 'Blue' },
-            { color: '#dcfce7', title: 'Green' },
-            { color: '#fef3c7', title: 'Yellow' },
-            { color: '#f1f5f9', title: 'Gray' },
-          ].map((item, idx) => (
-            <button
-              key={idx}
-              type="button"
-              title={item.title}
-              disabled={!editor}
-              onClick={() => {
-                editor?.chain?.().focus?.().setCellAttribute?.('backgroundColor', item.color === '#ffffff' ? null : item.color)?.run?.();
-              }}
-              style={{
-                width: 18,
-                height: 18,
-                borderRadius: 3,
-                backgroundColor: item.color,
-                border: item.border || '1px solid rgba(0,0,0,0.15)',
-                cursor: editor ? 'pointer' : 'default',
-                padding: 0,
-              }}
-            />
-          ))}
-          <input
-            type="color"
+          <OfficeColorPicker
             title={t('ribbon.shading')}
-            aria-label={t('ribbon.shading')}
+            icon={<Palette size={14} />}
+            allowNone
+            noneLabel={t('ribbon.noShading')}
             disabled={!editor}
-            onChange={(e) => {
-              editor?.chain?.().focus?.().setCellAttribute?.('backgroundColor', e.target.value)?.run?.();
+            testId="doc-table-shading-picker"
+            onSelect={(color) => {
+              editor?.chain?.().focus?.().setCellAttribute?.('backgroundColor', color)?.run?.();
             }}
-            style={{ width: 22, height: 22, padding: 0, border: 'none', background: 'transparent', cursor: editor ? 'pointer' : 'default' }}
           />
         </div>
       </RibbonGroup>
@@ -580,12 +903,39 @@ export function TableTab({ editor }: { editor: any }) {
           onClick={() => editor?.chain?.().focus?.().setCellAttribute?.('verticalAlign', 'bottom')?.run?.()}
         />
       </RibbonGroup>
+      <RibbonGroup label={t('ribbon.tablePresets')}>
+        <RibbonButton
+          title={t('ribbon.tablePlain')}
+          label={t('ribbon.tablePlain')}
+          disabled={!editor}
+          onClick={() => {
+            editor?.chain?.().focus?.().setCellAttribute?.('backgroundColor', null)?.setCellAttribute?.('borderColor', '#d0d0d0')?.run?.();
+          }}
+        />
+        <RibbonButton
+          title={t('ribbon.tableAccentHeader')}
+          label={t('ribbon.tableAccentHeader')}
+          disabled={!editor}
+          onClick={() => {
+            editor?.chain?.().focus?.().setCellAttribute?.('backgroundColor', '#deecf9')?.setCellAttribute?.('borderColor', '#0f6cbd')?.run?.();
+          }}
+        />
+        <RibbonButton
+          title={t('ribbon.tableBanded')}
+          label={t('ribbon.tableBanded')}
+          disabled={!editor}
+          onClick={() => {
+            editor?.chain?.().focus?.().setCellAttribute?.('backgroundColor', '#f1f5f9')?.setCellAttribute?.('borderColor', '#94a3b8')?.run?.();
+          }}
+        />
+      </RibbonGroup>
     </>,
   );
 }
 
 export function PictureTab({ editor }: { editor: any }) {
   useEditorTick(editor);
+  const currentWrap = editor?.getAttributes?.('image')?.wrapMode || 'inline';
   return commandRow(
     <>
       <RibbonGroup label={t('ribbon.alignment')}>
@@ -593,7 +943,22 @@ export function PictureTab({ editor }: { editor: any }) {
         <RibbonButton title={t('ribbon.alignPictureCenter')} label={t('ribbon.alignPictureCenter')} icon={<AlignCenter size={16} />} disabled={!editor} onClick={() => editor.chain().focus().setTextAlign('center').run()} />
         <RibbonButton title={t('ribbon.alignPictureRight')} label={t('ribbon.alignPictureRight')} icon={<AlignRight size={16} />} disabled={!editor} onClick={() => editor.chain().focus().setTextAlign('right').run()} />
       </RibbonGroup>
+      <RibbonGroup label={t('ribbon.wrapTextMode')}>
+        <RibbonButton title={t('ribbon.wrapInline')} label={t('ribbon.wrapInline')} pressed={currentWrap === 'inline'} disabled={!editor} onClick={() => editor.chain().focus().updateAttributes('image', { wrapMode: 'inline' }).run()} />
+        <RibbonButton title={t('ribbon.wrapSquare')} label={t('ribbon.wrapSquare')} pressed={currentWrap === 'square'} disabled={!editor} onClick={() => editor.chain().focus().updateAttributes('image', { wrapMode: 'square' }).run()} />
+        <RibbonButton title={t('ribbon.wrapBehind')} label={t('ribbon.wrapBehind')} pressed={currentWrap === 'behind'} disabled={!editor} onClick={() => editor.chain().focus().updateAttributes('image', { wrapMode: 'behind' }).run()} />
+        <RibbonButton title={t('ribbon.wrapInFront')} label={t('ribbon.wrapInFront')} pressed={currentWrap === 'inFront'} disabled={!editor} onClick={() => editor.chain().focus().updateAttributes('image', { wrapMode: 'inFront' }).run()} />
+      </RibbonGroup>
       <RibbonGroup label={t('ribbon.picture')}>
+        {[160, 320, 480].map((px) => (
+          <RibbonButton
+            key={px}
+            title={`${px}px`}
+            label={`${px}px`}
+            disabled={!editor}
+            onClick={() => editor.chain().focus().updateAttributes('image', { width: px }).run()}
+          />
+        ))}
         <RibbonButton title={t('ribbon.deletePicture')} label={t('ribbon.deletePicture')} icon={<Trash2 size={16} />} disabled={!editor} onClick={() => editor.chain().focus().deleteSelection().run()} />
       </RibbonGroup>
     </>,

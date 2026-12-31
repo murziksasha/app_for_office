@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { Slide, SlideElement } from '../types';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Slide, SlideElement, SlideMaster } from '../types';
 import {
   getInitialSlideIndex,
   getNextSlideIndex,
@@ -9,29 +9,39 @@ import {
   isPrevSlideKey,
   isRightHalfClick,
 } from './slideshowNavigation';
-import { X, ChevronLeft, ChevronRight, Target } from 'lucide-react';
+import { X, ChevronLeft, ChevronRight, Target, Monitor } from 'lucide-react';
 import { cssFamily } from '../fonts/names';
+import { emitSyncEvent, onSyncEvent } from '../platform';
+import type { PresenterSyncMessage } from './model';
 
 interface SlideshowProps {
   slides: Slide[];
+  masters?: SlideMaster[];
   initialIndex?: number;
   mode?: 'beginning' | 'current';
   slideSize?: '16:9' | '16:10' | '4:3';
+  presenterChannel?: string;
+  onOpenPresenter?: (channelId: string, slideIndex: number) => void;
   onExit: () => void;
 }
 
 export const Slideshow: React.FC<SlideshowProps> = ({
   slides,
+  masters,
   initialIndex = 0,
   mode = 'current',
   slideSize = '16:9',
+  presenterChannel,
+  onOpenPresenter,
   onExit,
 }) => {
   const [index, setIndex] = useState(() =>
     getInitialSlideIndex(mode, initialIndex, slides.length)
   );
+  const [revealedStep, setRevealedStep] = useState(0);
   const [laserActive, setLaserActive] = useState(false);
   const [mousePos, setMousePos] = useState({ x: -100, y: -100 });
+  const channelId = presenterChannel || 'folio_presenter_default';
 
   const baseWidth = 960;
   const baseHeight = slideSize === '4:3' ? 720 : slideSize === '16:10' ? 600 : 540;
@@ -54,6 +64,60 @@ export const Slideshow: React.FC<SlideshowProps> = ({
     (windowSize.height - 24) / baseHeight
   );
 
+  const currentSlide: Slide | undefined = slides[index] || slides[0];
+  const clickAnimations = (currentSlide?.animations || [])
+    .filter((a) => a.trigger !== 'withPrevious')
+    .sort((a, b) => a.order - b.order);
+
+  const stepForward = useCallback(() => {
+    if (revealedStep < clickAnimations.length) {
+      setRevealedStep((s) => s + 1);
+      return;
+    }
+    const next = getNextSlideIndex(index, slides.length);
+    if (next !== index) {
+      setIndex(next);
+      setRevealedStep(0);
+    }
+  }, [revealedStep, clickAnimations.length, index, slides.length]);
+
+  const stepBackward = useCallback(() => {
+    if (revealedStep > 0) {
+      setRevealedStep((s) => s - 1);
+      return;
+    }
+    const prev = getPrevSlideIndex(index, slides.length);
+    if (prev !== index) {
+      setIndex(prev);
+      setRevealedStep(0);
+    }
+  }, [revealedStep, index, slides.length]);
+
+  useEffect(() => {
+    void emitSyncEvent(channelId, {
+      type: 'state',
+      slideIndex: index,
+      revealedStep,
+    } satisfies PresenterSyncMessage);
+  }, [channelId, index, revealedStep]);
+
+  useEffect(() => {
+    return onSyncEvent(channelId, (raw) => {
+      const msg = raw as PresenterSyncMessage | null;
+      if (!msg) return;
+      if (msg.type === 'goto' && typeof msg.slideIndex === 'number') {
+        setIndex(Math.max(0, Math.min(slides.length - 1, msg.slideIndex)));
+        setRevealedStep(0);
+      } else if (msg.type === 'next') {
+        stepForward();
+      } else if (msg.type === 'prev') {
+        stepBackward();
+      } else if (msg.type === 'exit') {
+        onExit();
+      }
+    });
+  });
+
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (isExitKey(e.key)) {
@@ -64,30 +128,31 @@ export const Slideshow: React.FC<SlideshowProps> = ({
         setLaserActive((v) => !v);
       } else if (isNextSlideKey(e.key)) {
         e.preventDefault();
-        setIndex((i) => getNextSlideIndex(i, slides.length));
+        stepForward();
       } else if (isPrevSlideKey(e.key)) {
         e.preventDefault();
-        setIndex((i) => getPrevSlideIndex(i, slides.length));
+        stepBackward();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [slides.length, onExit]);
-
-  const currentSlide: Slide | undefined = slides[index] || slides[0];
+  }, [stepForward, stepBackward, onExit]);
 
   const handleClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    // Avoid advancing if clicked on video controls or close button
     const target = e.target as HTMLElement;
     if (target.closest('button, video, input, textarea, [data-folio-no-advance]')) {
       return;
     }
     if (isRightHalfClick(e.clientX, windowSize.width)) {
-      setIndex((i) => getNextSlideIndex(i, slides.length));
+      stepForward();
     } else {
-      setIndex((i) => getPrevSlideIndex(i, slides.length));
+      stepBackward();
     }
   };
+
+  const transitionType = currentSlide?.transition?.type || 'none';
+  const transitionDur = currentSlide?.transition?.durationMs || 450;
+  const master = masters?.[0];
 
   return (
     <div
@@ -114,23 +179,75 @@ export const Slideshow: React.FC<SlideshowProps> = ({
         cursor: laserActive ? 'none' : 'default',
       }}
     >
+      <style>{`
+        @keyframes folioTrFade { from { opacity: 0; } to { opacity: 1; } }
+        @keyframes folioTrPush { from { transform: scale(${scale}) translateX(18%); opacity: 0.35; } to { transform: scale(${scale}) translateX(0); opacity: 1; } }
+        @keyframes folioTrWipe { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
+        @keyframes folioTrSplit { from { clip-path: inset(50% 0 50% 0); } to { clip-path: inset(0 0 0 0); } }
+        @keyframes folioAnimFade { from { opacity: 0; } to { opacity: 1; } }
+        @keyframes folioAnimFly { from { opacity: 0; transform: translateY(24px); } to { opacity: 1; transform: translateY(0); } }
+        @keyframes folioAnimZoom { from { opacity: 0; transform: scale(0.75); } to { opacity: 1; transform: scale(1); } }
+      `}</style>
       {/* Slide Canvas */}
       <div
+        key={currentSlide?.id || index}
         data-testid="slideshow-slide"
         style={{
           width: `${baseWidth}px`,
           height: `${baseHeight}px`,
-          backgroundColor: currentSlide?.background || '#ffffff',
+          backgroundColor: master?.background || currentSlide?.background || '#ffffff',
           position: 'relative',
           transform: `scale(${scale})`,
           transformOrigin: 'center center',
           boxShadow: '0 10px 40px rgba(0,0,0,0.8)',
           overflow: 'hidden',
+          animation:
+            transitionType === 'fade'
+              ? `folioTrFade ${transitionDur}ms ease`
+              : transitionType === 'push'
+              ? `folioTrPush ${transitionDur}ms ease`
+              : transitionType === 'wipe'
+              ? `folioTrWipe ${transitionDur}ms ease`
+              : transitionType === 'split'
+              ? `folioTrSplit ${transitionDur}ms ease`
+              : undefined,
         }}
       >
-        {(currentSlide?.elements || []).map((elem) => (
-          <SlideshowElement key={elem.id} element={elem} />
-        ))}
+        {(currentSlide?.elements || []).map((elem) => {
+          const clickIdx = clickAnimations.findIndex((a) => a.elementId === elem.id);
+          const anim = (currentSlide?.animations || []).find((a) => a.elementId === elem.id);
+          const isHiddenYet = clickIdx >= 0 && clickIdx >= revealedStep;
+          const animCss =
+            anim && !isHiddenYet
+              ? anim.effect === 'fadeIn'
+                ? 'folioAnimFade 350ms ease'
+                : anim.effect === 'flyIn'
+                ? 'folioAnimFly 380ms ease'
+                : anim.effect === 'zoom'
+                ? 'folioAnimZoom 350ms ease'
+                : undefined
+              : undefined;
+          if (isHiddenYet) return null;
+          return <SlideshowElement key={elem.id} element={elem} animationCss={animCss} />;
+        })}
+        {(master?.footerText || master?.showSlideNumber) && (
+          <div
+            style={{
+              position: 'absolute',
+              left: 20,
+              right: 20,
+              bottom: 10,
+              display: 'flex',
+              justifyContent: 'space-between',
+              fontSize: 12,
+              color: '#64748b',
+              pointerEvents: 'none',
+            }}
+          >
+            <span>{master?.footerText || ''}</span>
+            <span>{master?.showSlideNumber ? `${index + 1}` : ''}</span>
+          </div>
+        )}
       </div>
 
       {/* Controls Overlay */}
@@ -156,14 +273,14 @@ export const Slideshow: React.FC<SlideshowProps> = ({
           aria-label="Previous slide"
           onClick={(e) => {
             e.stopPropagation();
-            setIndex((i) => getPrevSlideIndex(i, slides.length));
+            stepBackward();
           }}
-          disabled={index === 0}
+          disabled={index === 0 && revealedStep === 0}
           style={{
             background: 'none',
             border: 'none',
-            color: index === 0 ? '#6b7280' : '#ffffff',
-            cursor: index === 0 ? 'default' : 'pointer',
+            color: index === 0 && revealedStep === 0 ? '#6b7280' : '#ffffff',
+            cursor: index === 0 && revealedStep === 0 ? 'default' : 'pointer',
             padding: 2,
           }}
         >
@@ -177,19 +294,42 @@ export const Slideshow: React.FC<SlideshowProps> = ({
           aria-label="Next slide"
           onClick={(e) => {
             e.stopPropagation();
-            setIndex((i) => getNextSlideIndex(i, slides.length));
+            stepForward();
           }}
-          disabled={index >= slides.length - 1}
+          disabled={index >= slides.length - 1 && revealedStep >= clickAnimations.length}
           style={{
             background: 'none',
             border: 'none',
-            color: index >= slides.length - 1 ? '#6b7280' : '#ffffff',
-            cursor: index >= slides.length - 1 ? 'default' : 'pointer',
+            color: index >= slides.length - 1 && revealedStep >= clickAnimations.length ? '#6b7280' : '#ffffff',
+            cursor: index >= slides.length - 1 && revealedStep >= clickAnimations.length ? 'default' : 'pointer',
             padding: 2,
           }}
         >
           <ChevronRight size={16} />
         </button>
+        {onOpenPresenter && (
+          <button
+            type="button"
+            aria-label="Presenter View"
+            title="Presenter View"
+            data-testid="slideshow-presenter-btn"
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenPresenter(channelId, index);
+            }}
+            style={{
+              background: 'none',
+              border: 'none',
+              color: '#ffffff',
+              cursor: 'pointer',
+              padding: '2px 4px',
+              display: 'flex',
+              alignItems: 'center',
+            }}
+          >
+            <Monitor size={14} />
+          </button>
+        )}
         <button
           type="button"
           aria-label="Laser pointer"
@@ -259,7 +399,13 @@ export const Slideshow: React.FC<SlideshowProps> = ({
   );
 };
 
-function SlideshowElement({ element: elem }: { element: SlideElement }) {
+export function SlideshowElement({
+  element: elem,
+  animationCss,
+}: {
+  element: SlideElement;
+  animationCss?: string;
+}) {
   const isLine = elem.shape === 'line';
 
   return (
@@ -272,6 +418,10 @@ function SlideshowElement({ element: elem }: { element: SlideElement }) {
         height: `${elem.height}%`,
         boxSizing: 'border-box',
         overflow: 'hidden',
+        transform: elem.rotation ? `rotate(${elem.rotation}deg)` : undefined,
+        opacity: elem.opacity ?? 1,
+        boxShadow: elem.shadow ? '0 8px 20px rgba(0,0,0,0.22)' : undefined,
+        animation: animationCss,
       }}
     >
       {elem.type === 'text' && (
@@ -336,6 +486,22 @@ function SlideshowElement({ element: elem }: { element: SlideElement }) {
                 stroke={elem.borderColor || 'none'}
                 strokeWidth={elem.borderColor ? elem.borderWidth || 1 : 0}
               />
+            </svg>
+          ) : elem.shape === 'diamond' ? (
+            <svg viewBox="0 0 100 100" preserveAspectRatio="none" style={{ position: 'absolute', width: '100%', height: '100%', top: 0, left: 0 }}>
+              <polygon points="50,0 100,50 50,100 0,50" fill={elem.fill || '#d6f3ef'} stroke={elem.borderColor || 'none'} strokeWidth={elem.borderColor ? elem.borderWidth || 1 : 0} />
+            </svg>
+          ) : elem.shape === 'arrow' ? (
+            <svg viewBox="0 0 100 100" preserveAspectRatio="none" style={{ position: 'absolute', width: '100%', height: '100%', top: 0, left: 0 }}>
+              <polygon points="0,30 62,30 62,10 100,50 62,90 62,70 0,70" fill={elem.fill || '#d6f3ef'} stroke={elem.borderColor || 'none'} strokeWidth={elem.borderColor ? elem.borderWidth || 1 : 0} />
+            </svg>
+          ) : elem.shape === 'star' ? (
+            <svg viewBox="0 0 100 100" preserveAspectRatio="none" style={{ position: 'absolute', width: '100%', height: '100%', top: 0, left: 0 }}>
+              <polygon points="50,2 63,36 98,38 70,60 80,96 50,75 20,96 30,60 2,38 37,36" fill={elem.fill || '#fef08a'} stroke={elem.borderColor || 'none'} strokeWidth={elem.borderColor ? elem.borderWidth || 1 : 0} />
+            </svg>
+          ) : elem.shape === 'callout' ? (
+            <svg viewBox="0 0 100 100" preserveAspectRatio="none" style={{ position: 'absolute', width: '100%', height: '100%', top: 0, left: 0 }}>
+              <polygon points="2,2 98,2 98,74 42,74 22,96 26,74 2,74" fill={elem.fill || '#e0f2fe'} stroke={elem.borderColor || 'none'} strokeWidth={elem.borderColor ? elem.borderWidth || 1 : 0} />
             </svg>
           ) : elem.shape === 'ellipse' ? (
             <div
@@ -410,21 +576,26 @@ function SlideshowElement({ element: elem }: { element: SlideElement }) {
           <tbody>
             {elem.rows.map((row, rIdx) => (
               <tr key={rIdx}>
-                {row.map((cellText, cIdx) => (
+                {row.map((cellText, cIdx) => {
+                  const styled = elem.tableCells?.[rIdx]?.[cIdx];
+                  return (
                   <td
                     key={cIdx}
                     style={{
                       border: '1px solid #1e2022',
                       padding: '4px',
                       fontSize: '13px',
-                      color: elem.color || '#1e2022',
+                      fontWeight: styled?.bold ? 700 : 400,
+                      backgroundColor: styled?.fill || undefined,
+                      color: styled?.color || elem.color || '#1e2022',
                       fontFamily: cssFamily(elem.fontFamily, 'Noto Sans'),
                       verticalAlign: 'top',
                     }}
                   >
                     {cellText}
                   </td>
-                ))}
+                  );
+                })}
               </tr>
             ))}
           </tbody>

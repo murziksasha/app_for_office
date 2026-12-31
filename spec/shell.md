@@ -1,9 +1,9 @@
 # Shell Specification
 
-## 1. One Window, Many Tabs
+## 1. Hybrid Windows, Tabs, and Split View
 
 ### The Rule
-Folio has one top-level window. Each open file is a tab. With no files open, the window shows the full start screen and the tab strip is hidden. While at least one file is open, the file-chip row keeps a **+** pinned to its right edge.
+Each Folio window hosts file tabs, and when no files are open, displays the full start screen with the tab strip hidden. While at least one file is open, the file-chip row keeps a **+** pinned to its right edge. On desktop (Tauri), any file tab may also be detached into an independent window (e.g. for side-by-side multi-monitor workflows), coordinated by Rust `AppState` so one file path is never edited concurrently in two tabs or windows; opening an already-open path focuses its owning tab and window. In addition, an in-window Split View can render two open tabs side-by-side.
 
 - Clicking **+** opens one Home chip and shows the start screen under that row: New Document, New Spreadsheet, New Presentation, Open, recents, drafts, and drop. Home sits after the file chips, and **+** does not scroll away with the chips.
 - A drop anywhere on the visible Home surface opens those files. The dashed box is the hint and highlights while a drag is over Home. A drop while a file tab is active does not open a file. Folders are ignored. In the browser, Home reads the DOM file list. On desktop, that list stays empty for an external drop; the page opens paths from `folio://file-drop` only while Home is shown.

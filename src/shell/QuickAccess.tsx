@@ -122,12 +122,14 @@ export const QuickAccess: React.FC<QuickAccessProps> = ({
         const sheet = sheetApi?.current as { handleRedo?: () => void; redo?: () => void } | null;
         sheet?.handleRedo?.();
         if (!sheet?.handleRedo) sheet?.redo?.();
+      } else if (editorState.kind === 'presentation') {
+        slideCommands?.current?.redo?.();
       }
     },
   };
 
   const redoCommand = getCommandById('redo');
-  const redoEnabled = editorState.kind !== 'presentation' && (redoCommand ? commandIsEnabled(redoCommand, commandContext) : false);
+  const redoEnabled = redoCommand ? commandIsEnabled(redoCommand, commandContext) : false;
 
   const runCommand = (id: 'save' | 'undo' | 'print' | 'redo') => {
     const command = getCommandById(id);
