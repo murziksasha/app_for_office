@@ -135,6 +135,14 @@ To add a format: sniff it in `detect.ts`, import into the in-app model, export f
 
 Vitest lives in `tests/`. Playwright lives in `e2e/`. A private compatibility corpus is `tests/compatibility_corpus.test.ts` with `FOLIO_COMPAT_DIR` set outside the repository. That test reads files in memory and does not upload or rewrite them.
 
+## Tooling, CI, and updates (2027)
+
+- Node 24 is pinned in `.nvmrc` and `engines`. The Vitest setup (`tests/fixtures_setup.ts`) installs a fresh in-memory `localStorage`/`sessionStorage` per test file, so `npm test` passes on Node 24 and 25 and storage does not leak between parallel workers.
+- `react-hooks/exhaustive-deps` is an oxlint error. Use `src/drive/useLatest.ts` to read the latest callback inside an effect without re-running it.
+- Portable mode lives in `src-tauri/src/portable.rs`: portable = `--features portable` or `portable.txt` beside the executable. See `spec/desktop-windows.md` section 6.
+- CI runs on Windows, Ubuntu, and macOS. `.github/workflows/release.yml` builds installers on `v*` tags and publishes updater signatures when `TAURI_SIGNING_PRIVATE_KEY` is set.
+- Auto-update uses `tauri-plugin-updater` and `tauri-plugin-process`. The UI is in Settings -> About (`src/shell/SettingsDialog.tsx`) and calls `src/platform/updater.ts`, which loads the plugins lazily and only in the desktop app. Checks happen only when the user clicks. The endpoint is the latest GitHub release `latest.json`. The updater private key is not in the repository.
+
 ## Out of scope
 
 Collaboration and cloud sync. Office 97–2003 binary parsers. Macro runtimes. Total Commander binary plugins (WCX/WFX). Opening a file with another program is supported only as an explicit desktop File drive action (`Shift+Enter`, "Open with"). Desktop File drive supports explicit user-initiated UNC/mapped network shares and FTP/FTPS/SFTP sessions with OS Credential Manager storage; browser builds hide all network/FTP UI.

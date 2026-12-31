@@ -938,6 +938,12 @@ pub fn run() {
         });
 
     // Portable copies use the per-folder mutex and message window above instead.
+    // Auto-update (checked only from Settings -> About) and relaunch after installing.
+    #[cfg(desktop)]
+    let builder = builder
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init());
+
     let builder = if portable_runtime {
         builder
     } else {

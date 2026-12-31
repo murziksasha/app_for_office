@@ -687,7 +687,17 @@
     "applyAssociations": "Apply",
     "removeAllAssociations": "Remove All",
     "associationsApplied": "File associations updated.",
-    "associationsRemoved": "Portable file associations removed."
+    "associationsRemoved": "Portable file associations removed.",
+    "checkForUpdates": "Check for updates",
+    "updatesHint": "Updates are checked only when you ask.",
+    "updateChecking": "Checking for updates…",
+    "updateUpToDate": "Folio is up to date.",
+    "updateAvailable": "Version {{version}} is available.",
+    "updateInstall": "Download and install",
+    "updateDownloading": "Downloading update… {{percent}}%",
+    "updateInstalling": "Installing update…",
+    "updateError": "Could not check for updates: {{message}}",
+    "updatesDesktopOnly": "Updates are available in the desktop app only."
   },
   "theme": {
     "switchToLight": "Switch to light theme",
