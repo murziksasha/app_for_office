@@ -70,6 +70,7 @@ import { uniquePdfName, type PdfToolMode } from './pdf/pdfTools';
 import { extractTextFromPdf } from './pdf/extractText';
 import { StartScreen } from './shell/StartScreen';
 import { SettingsDialog } from './shell/SettingsDialog';
+import { ExtensionsHost } from './extensions/ExtensionsHost';
 import { ShortcutPanel } from './shell/ShortcutPanel';
 import { Ribbon } from './shell/Ribbon';
 import { StatusBar } from './shell/StatusBar';
@@ -1580,6 +1581,25 @@ export const App: React.FC = () => {
               void launchPresenterView(ch, slideIndex);
             }}
             docPageInfo={docPageInfo}
+          />
+          <ExtensionsHost
+            tabsRef={tabsRef}
+            activeRef={activeRef}
+            activeTab={activeTab}
+            documentEditor={documentEditorInstance}
+            sheetApi={sheetApi}
+            slideCommands={slideCommands}
+            slideIndex={slideIndex}
+            commitContent={(tabId, partial) => {
+              const current = tabsRef.current.find((tab) => tab.id === tabId);
+              if (!current) return;
+              commit(
+                tabsRef.current.map((tab) =>
+                  tab.id === tabId ? applyEdit(tab, { ...partial, historyEpoch: (current.historyEpoch || 0) + 1 }) : tab
+                )
+              );
+            }}
+            onOpenSettings={() => setSettingsOpen(true)}
           />
           <main className="folio-workspace" style={{ flex: 1, display: 'flex', overflow: 'hidden', position: 'relative' }}>
             <React.Suspense fallback={<div role="status" style={{ padding: 24 }}>{t('loading')}</div>}>
