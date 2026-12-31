@@ -7,6 +7,7 @@ use std::sync::Mutex;
 
 mod archive;
 mod drive;
+mod app_store;
 mod network;
 mod win_shell;
 use tauri::{Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
@@ -94,7 +95,7 @@ pub struct PathStatus {
     pub len: Option<u64>,
 }
 
-fn resolve_app_data_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+pub(crate) fn resolve_app_data_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     #[cfg(feature = "portable")]
     {
         let _ = app;
@@ -1090,6 +1091,8 @@ pub fn run() {
             drive::folio_drive_checksum,
             drive::folio_drive_batch_rename,
             drive::folio_drive_content_search,
+            app_store::folio_app_state_read,
+            app_store::folio_app_state_write,
             drive::folio_drive_run_command,
             drive::folio_drive_write_file,
             drive::folio_drive_branch_list,
