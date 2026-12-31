@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { DocumentKind, RecentItem, DraftItem } from '../types';
-import { getRecentFiles, clearRecentFiles, togglePinRecentFile } from '../files/recent';
+import { getRecentFiles, clearRecentFiles, onRecentFilesChanged } from '../files/recent';
 import { getAllDrafts } from '../files/drafts';
 import { t } from '../i18n/instance';
-import { getLocalizedTemplates } from '../templates';
+import { TemplateGallery } from '../templates/TemplateGallery';
+import { RecentFilesList } from '../files/RecentFilesList';
 import { LanguageButton } from './LanguageButton';
 import { FileDriveButton } from '../drive/FileDriveButton';
 import { ThemeToggle } from './ThemeToggle';
@@ -18,8 +19,6 @@ import {
   Upload,
   Shield,
   Settings,
-  Pin,
-  PinOff,
   Search,
 } from 'lucide-react';
 
@@ -33,6 +32,7 @@ interface StartScreenProps {
   onOpenSettings?: () => void;
   onOpenDrive?: () => void;
   listsRevision?: number;
+  onShowInDrive?: (item: RecentItem) => void;
 }
 
 export const StartScreen: React.FC<StartScreenProps> = ({
@@ -45,16 +45,17 @@ export const StartScreen: React.FC<StartScreenProps> = ({
   onOpenSettings,
   onOpenDrive,
   listsRevision = 0,
+  onShowInDrive,
 }) => {
   const [recentFiles, setRecentFiles] = useState<RecentItem[]>([]);
   const [drafts, setDrafts] = useState<DraftItem[]>([]);
   const [isDragging, setIsDragging] = useState(false);
   const [recentQuery, setRecentQuery] = useState('');
-  const templates = getLocalizedTemplates();
 
   useEffect(() => {
     getRecentFiles().then(setRecentFiles);
     getAllDrafts().then(setDrafts);
+    return onRecentFilesChanged(() => void getRecentFiles().then(setRecentFiles));
   }, [listsRevision]);
 
   useEffect(() => {
@@ -92,38 +93,6 @@ export const StartScreen: React.FC<StartScreenProps> = ({
     setIsDragging(false);
     if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
       onFileDrop(Array.from(e.dataTransfer.files));
-    }
-  };
-
-  const getFormatBadgeColor = (format: string) => {
-    switch (format) {
-      case 'docx':
-      case 'tmdx':
-      case 'odt':
-      case 'rtf':
-      case 'md':
-      case 'html':
-      case 'txt':
-        return { bg: 'var(--folio-badge-doc-bg, #e0f2fe)', color: 'var(--folio-badge-doc-color, #0369a1)' };
-      case 'xlsx':
-      case 'pmdx':
-      case 'csv':
-      case 'tsv':
-        return { bg: 'var(--folio-badge-sheet-bg, #dcfce7)', color: 'var(--folio-badge-sheet-color, #15803d)' };
-      case 'pptx':
-      case 'prdx':
-        return { bg: 'var(--folio-badge-slides-bg, #ffedd5)', color: 'var(--folio-badge-slides-color, #c2410c)' };
-      case 'pdf':
-        return { bg: 'var(--folio-badge-pdf-bg, #fee2e2)', color: 'var(--folio-badge-pdf-color, #b91c1c)' };
-      case 'png':
-      case 'jpg':
-      case 'gif':
-      case 'webp':
-      case 'svg':
-      case 'bmp':
-        return { bg: 'rgba(15, 118, 110, 0.12)', color: 'var(--folio-teal)' };
-      default:
-        return { bg: 'var(--folio-bg-alt)', color: 'var(--folio-ink)' };
     }
   };
 
@@ -432,41 +401,12 @@ export const StartScreen: React.FC<StartScreenProps> = ({
 
         {/* Templates Section */}
         <div>
-          <h2 style={{ fontSize: '15px', fontWeight: 600, color: 'var(--folio-ink)', marginBottom: '12px' }}>
-            {t('start.templates')}
-          </h2>
-          <div
-            data-testid="start-templates-grid"
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))',
-              gap: '12px',
-            }}
-          >
-            {templates.map((tpl) => (
-              <button
-                key={tpl.id}
-                type="button"
-                data-testid={`start-template-${tpl.id}`}
-                onClick={() => onNew(tpl.kind, tpl.id)}
-                style={{
-                  textAlign: 'left',
-                  backgroundColor: 'var(--folio-panel)',
-                  border: '1px solid var(--folio-border)',
-                  borderRadius: 'var(--folio-radius-md)',
-                  padding: '14px 16px',
-                  cursor: 'pointer',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '4px',
-                  boxShadow: 'var(--folio-shadow-sm)',
-                }}
-              >
-                <span style={{ fontSize: '13px', fontWeight: 600, color: 'var(--folio-ink)' }}>{tpl.title}</span>
-                <span style={{ fontSize: '11px', color: 'var(--folio-ink-muted)', lineHeight: 1.35 }}>{tpl.description}</span>
-              </button>
-            ))}
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+            <h2 style={{ fontSize: '15px', fontWeight: 600, color: 'var(--folio-ink)' }}>
+              {t('start.templates')}
+            </h2>
           </div>
+          <TemplateGallery testIdPrefix="start-template" onUse={(sel) => onNew(sel.kind, sel.id)} />
         </div>
 
         {/* Drag and Drop Zone */}
@@ -551,120 +491,16 @@ export const StartScreen: React.FC<StartScreenProps> = ({
             </div>
           </div>
 
-          {recentFiles.length === 0 ? (
-            <div
-              className="folio-start-surface"
-              style={{
-                border: '1px solid var(--folio-border)',
-                borderRadius: 'var(--folio-radius-md)',
-                padding: '32px',
-                textAlign: 'center',
-                color: 'var(--folio-ink-muted)',
-                fontSize: '13px',
-              }}
-            >
-              {t('start.emptyRecent')}
-            </div>
-          ) : (
-            <div
-              className="folio-start-surface"
-              style={{
-                border: '1px solid var(--folio-border)',
-                borderRadius: 'var(--folio-radius-md)',
-                overflow: 'hidden',
-              }}
-            >
-              {recentFiles
-                .filter((item) => {
-                  const q = recentQuery.trim().toLowerCase();
-                  if (!q) return true;
-                  return item.name.toLowerCase().includes(q) || (item.path || '').toLowerCase().includes(q);
-                })
-                .map((item, idx, arr) => {
-                const badge = getFormatBadgeColor(item.format);
-                const dateStr = new Date(item.lastOpened).toLocaleString(undefined, {
-                  month: 'short',
-                  day: 'numeric',
-                  hour: '2-digit',
-                  minute: '2-digit',
-                });
-
-                return (
-                  <div
-                    key={item.id || idx}
-                    onClick={() => onOpenRecent(item)}
-                    style={{
-                      padding: '12px 20px',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      borderBottom: idx === arr.length - 1 ? 'none' : '1px solid var(--folio-border-light)',
-                      cursor: 'pointer',
-                      transition: 'background-color 0.1s ease',
-                    }}
-                    onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--folio-bg)')}
-                    onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
-                      <span
-                        style={{
-                          fontSize: '11px',
-                          fontWeight: 700,
-                          textTransform: 'uppercase',
-                          padding: '3px 7px',
-                          borderRadius: '4px',
-                          backgroundColor: badge.bg,
-                          color: badge.color,
-                        }}
-                      >
-                        {item.format}
-                      </span>
-                      <span style={{ fontSize: '13px', fontWeight: 500, color: 'var(--folio-ink)' }}>
-                        {item.name}
-                      </span>
-                    </div>
-
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                      <button
-                        type="button"
-                        title={item.pinned ? t('start.unpinFile') : t('start.pinFile')}
-                        aria-label={item.pinned ? t('start.unpinFile') : t('start.pinFile')}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void togglePinRecentFile(item.id).then(setRecentFiles);
-                        }}
-                        style={{
-                          padding: '4px',
-                          background: 'transparent',
-                          border: 'none',
-                          color: item.pinned ? 'var(--folio-teal)' : 'var(--folio-ink-faint)',
-                          cursor: 'pointer',
-                          display: 'flex',
-                          alignItems: 'center',
-                        }}
-                      >
-                        {item.pinned ? <PinOff size={14} /> : <Pin size={14} />}
-                      </button>
-                      <span style={{ fontSize: '12px', color: 'var(--folio-ink-muted)' }}>{dateStr}</span>
-                      <button
-                        style={{
-                          padding: '4px 10px',
-                          borderRadius: '4px',
-                          backgroundColor: 'var(--folio-bg)',
-                          border: '1px solid var(--folio-border)',
-                          fontSize: '12px',
-                          fontWeight: 500,
-                          color: 'var(--folio-teal)',
-                        }}
-                      >
-                        {t('start.open')}
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
+          <div
+            className="folio-start-surface"
+            style={{
+              border: '1px solid var(--folio-border)',
+              borderRadius: 'var(--folio-radius-md)',
+              padding: '8px',
+            }}
+          >
+            <RecentFilesList query={recentQuery} onOpen={onOpenRecent} onReveal={onShowInDrive} testId="start-recent-list" />
+          </div>
         </div>
       </div>
     </div>

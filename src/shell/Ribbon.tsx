@@ -74,6 +74,9 @@ interface RibbonProps {
   showOutline?: boolean;
   onToggleOutline?: () => void;
   onOpenDrive?: () => void;
+  onSaveAsTemplate?: () => void;
+  onShowInDrive?: () => void;
+  onRevealRecent?: (item: any) => void;
 }
 
 export function getContextualTabs(isTable?: boolean, isPicture?: boolean): string[] {
@@ -281,6 +284,9 @@ export const Ribbon: React.FC<RibbonProps> = (props) => {
           onRestoreDraft={props.onRestoreDraft as any}
           onDismissDraft={props.onDismissDraft as any}
           templates={props.templates}
+          onSaveAsTemplate={props.onSaveAsTemplate}
+          onShowInDrive={props.onShowInDrive}
+          onRevealRecent={props.onRevealRecent}
         />
       )}
       {!collapsed && (
