@@ -14,6 +14,8 @@ import {
 import { readThemePreference, setThemePreference, THEME_CHANGE_EVENT, type ThemePreference } from './theme';
 import { getLocalAuthorName, setLocalAuthorName } from './author';
 import { FontSettings } from '../fonts/FontSettings';
+import { AiSettingsSection } from '../ai/AiSettingsSection';
+import { PluginManagerSection } from '../plugins/PluginManager';
 import { isCollabEnabled, setCollabEnabled, COLLAB_FLAG_EVENT } from '../collab';
 import {
   MAX_INTERVAL_SEC,
@@ -890,6 +892,10 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({ onClose, onOpenS
           </section>
 
           <FontSettings />
+
+          <AiSettingsSection />
+
+          <PluginManagerSection />
         </div>
 
         {/* Footer */}

@@ -97,6 +97,11 @@ In Chromium-based browsers (Chrome, Edge), Folio uses the **File System Access A
 
 ---
 
+## AI assistant and plugins
+
+- **AI assistant** (optional, off by default): enable it in Settings and choose a provider. Any OpenAI-compatible endpoint works, including local Ollama (`http://localhost:11434/v1`) and LM Studio, plus Anthropic and xAI presets. On desktop the API key is kept in the OS credential store and requests are sent by the Rust side. In the browser the key lasts for the session only. The side panel chats with the open file as context. Documents can be summarized, and the selection can be rewritten, shortened, or translated (EN/UK/RU), or the text continued. Spreadsheets can turn a description into a formula for the selected cell and explain a formula. Presentations can be drafted from a prompt. Every change is previewed and applied as one undo step.
+- **Plugins and macros**: Settings has a plugin manager (install from a folder or zip, enable, disable, remove). Plugins run sandboxed and can add buttons through the versioned Plugin API v1. The **Macros** button opens a small editor for JavaScript macros that use the same API. See [docs/plugins.md](docs/plugins.md) and [examples/plugins](examples/plugins).
+
 ## File Pipelines
 
 | Format | Read Engine | Write Engine |

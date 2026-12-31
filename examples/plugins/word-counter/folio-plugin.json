@@ -1,0 +1,10 @@
+{
+  "id": "word-counter",
+  "name": "Word counter",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "main": "plugin.js",
+  "description": "Counts words and characters in the active document, selection, or presentation.",
+  "author": "Folio",
+  "permissions": ["document:read", "slides:read", "ui:ribbon", "ui:notify"]
+}

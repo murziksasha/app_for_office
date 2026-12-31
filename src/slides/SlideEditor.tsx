@@ -80,6 +80,10 @@ export interface SlideEditorHandle {
   setViewMode?: (mode: 'normal' | 'sorter') => void;
   toggleViewMode?: () => void;
   applyPalette?: (paletteName: 'paper' | 'ink' | 'teal') => void;
+  /** Current presentation model (used by the AI assistant and plugins). */
+  getPresentation?: () => PresentationModel;
+  /** Replaces the presentation as one undo step (used by the AI assistant and plugins). */
+  replacePresentation?: (next: PresentationModel) => void;
 }
 
 export interface SlideCommandState {
@@ -1103,6 +1107,10 @@ export const SlideEditor = React.forwardRef<SlideEditorHandle, SlideEditorProps>
       setViewMode,
       toggleViewMode: () => setViewMode((prev) => (prev === 'normal' ? 'sorter' : 'normal')),
       applyPalette: handleApplyPalette,
+      getPresentation: () => presentationRef.current,
+      replacePresentation: (next: PresentationModel) => {
+        commitModel(next);
+      },
       patchSelected: (updates) => {
         const id = selectedElementId;
         if (!id) return;

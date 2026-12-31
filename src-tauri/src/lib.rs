@@ -10,6 +10,8 @@ mod archive;
 mod drive;
 mod app_store;
 mod network;
+mod ai;
+mod plugins;
 mod sync;
 mod win_shell;
 use tauri::{Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
@@ -1095,6 +1097,13 @@ pub fn run() {
             network::folio_drive_net_list_shares,
             network::folio_drive_net_map_drive,
             network::folio_drive_net_unmap_drive,
+            ai::folio_ai_request,
+            ai::folio_ai_cancel,
+            ai::folio_ai_secret_set,
+            ai::folio_ai_secret_clear,
+            ai::folio_ai_secret_status,
+            plugins::folio_plugins_pick_folder,
+            plugins::folio_plugins_pick_zip,
             sync::folio_sync_run,
             sync::folio_sync_resolve_conflict,
             sync::folio_sync_save_secret,
