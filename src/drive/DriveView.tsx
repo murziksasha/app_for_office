@@ -13,6 +13,9 @@ import { FileDiffDialog } from './FileDiffDialog';
 import { AttributesDialog } from './AttributesDialog';
 import { SplitCombineDialog } from './SplitCombineDialog';
 import { AdvancedSearchDialog } from './AdvancedSearchDialog';
+import { ContentSearchDialog } from './ContentSearchDialog';
+import { DriveRecentDialog } from './DriveRecentDialog';
+import type { RecentItem } from '../types';
 import { DuplicateFinderDialog } from './DuplicateFinderDialog';
 import { ArchivePackDialog, type PackSubmitPayload } from './ArchivePackDialog';
 import { ArchiveUnpackDialog } from './ArchiveUnpackDialog';
@@ -183,6 +186,8 @@ type Dialog =
   | { kind: 'shortcut'; targetPath: string; value: string; destDir: string }
   | { kind: 'checksumFile'; mode: 'create' | 'verify'; basePath: string; fileNames: string[]; format: ChecksumFormat; verifyFileName?: string }
   | { kind: 'exportList'; basePath: string; entries: DriveEntry[] }
+  | { kind: 'contentSearch'; rootPath: string }
+  | { kind: 'recentFiles' }
   | null;
 
 export interface DriveViewProps {
@@ -192,6 +197,10 @@ export interface DriveViewProps {
   onClose: () => void;
   archivePath?: string | null;
   archiveNonce?: number;
+  /** Reveal this file in the active pane ("Show in file manager"). */
+  revealPath?: string | null;
+  revealNonce?: number;
+  onOpenRecent?: (item: RecentItem) => void;
   initial?: {
     leftPath: string;
     rightPath: string;
@@ -284,7 +293,7 @@ function sameDirectory(left: string, right: string): boolean {
   return left.replace(/[\\/]+$/, '').toLowerCase() === right.replace(/[\\/]+$/, '').toLowerCase();
 }
 
-export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, onOpenFile, onClose, initial, archivePath, archiveNonce = 0 }) => {
+export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, onOpenFile, onClose, initial, archivePath, archiveNonce = 0, revealPath, revealNonce = 0, onOpenRecent }) => {
   const persistedInit = useRef(initial ? null : loadDriveState());
   const [tabState, setTabState] = useState<{ left: PaneTabs; right: PaneTabs }>(() => {
     const p = persistedInit.current;
@@ -1449,6 +1458,37 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
       cancelled = true;
     };
   }, [archivePath, archiveNonce, latestArchiveActions]);
+
+  const revealFile = async (filePath: string) => {
+    const parent = parentPath(filePath);
+    if (!parent) return;
+    const name = baseName(filePath);
+    const side = activeRef.current;
+    setActiveSide(side);
+    const opened = await loadDirectory(side, parent, 'push', true);
+    if (!opened) return;
+    // Entries arrive through state; select on the next tick once the pane holds them.
+    window.setTimeout(() => {
+      update(side, (pane) => {
+        const names = rowNames(pane, showHiddenRef.current);
+        const index = names.findIndex((n) => n.toLowerCase() === name.toLowerCase());
+        if (index < 0) return pane;
+        return { ...pane, cursor: index, anchor: index, selected: [] };
+      });
+      setQuickView(true);
+    }, 0);
+  };
+
+  useEffect(() => {
+    if (!revealPath) return;
+    void revealFile(revealPath);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [revealPath, revealNonce]);
+
+  const openPathInFolio = async (filePath: string) => {
+    const name = filePath.split(/[\\/]/).pop() || filePath;
+    await openBytes(null, filePath, name);
+  };
 
   const goUp = (side: Side) => {
     const pane = panesRef.current[side];
@@ -2783,6 +2823,25 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
         )}
         <button
           type="button"
+          data-testid="drive-content-search-btn"
+          onClick={() => {
+            const p = panesRef.current[activeRef.current];
+            if (p.path) setDialog({ kind: 'contentSearch', rootPath: p.path });
+          }}
+          style={quietButton}
+        >
+          {t('drive.contentSearchTitle')}
+        </button>
+        <button
+          type="button"
+          data-testid="drive-recent-btn"
+          onClick={() => setDialog({ kind: 'recentFiles' })}
+          style={quietButton}
+        >
+          {t('start.recent')}
+        </button>
+        <button
+          type="button"
           data-testid="drive-export-list-btn"
           onClick={() => {
             const p = panesRef.current[activeRef.current];
@@ -2867,6 +2926,9 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
                 zipPath={srcPane.zipPath}
                 zipPrefix={srcPane.zipPrefix}
                 onClose={() => setQuickView(false)}
+                onOpenInFolio={() => {
+                  if (srcName) void activate(activeSide, srcName);
+                }}
               />
             );
           }
@@ -3118,6 +3180,33 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
       {dialog?.kind === 'overwrite' && (
         <OverwriteDialog name={dialog.name} onChoose={finishOverwrite} />
       )}
+        {dialog?.kind === 'contentSearch' && (
+          <ContentSearchDialog
+            controller={controller}
+            rootPath={dialog.rootPath}
+            onOpen={(p) => {
+              setDialog(null);
+              void openPathInFolio(p);
+            }}
+            onReveal={(p) => {
+              setDialog(null);
+              void revealFile(p);
+            }}
+            onClose={() => setDialog(null)}
+          />
+        )}
+        {dialog?.kind === 'recentFiles' && (
+          <DriveRecentDialog
+            onOpen={(item: RecentItem) => {
+              if (onOpenRecent) onOpenRecent(item);
+              else if (item.path) void openPathInFolio(item.path);
+            }}
+            onReveal={(item: RecentItem) => {
+              if (item.path) void revealFile(item.path);
+            }}
+            onClose={() => setDialog(null)}
+          />
+        )}
       {dialog?.kind === 'search' && (
         <AdvancedSearchDialog
           controller={controller}
@@ -3714,6 +3803,7 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
         >
           {[
             { id: 'open', label: t('drive.open'), run: () => void activate(contextMenu.side, contextMenu.name) },
+            { id: 'openInFolio', label: t('drive.openInFolio'), run: () => void activate(contextMenu.side, contextMenu.name) },
             ...(controller.driveOpenExternal ? [{ id: 'openExternal', label: `Shift+Enter · ${t('drive.openExternal')}`, run: () => void openExternal(contextMenu.side, contextMenu.name) }] : []),
             ...(controller.driveOpenWith ? [{ id: 'openWith', label: t('drive.openWith'), run: () => void openWithExternal(contextMenu.side, contextMenu.name) }] : []),
             ...(controller.driveClipboardCopy ? [

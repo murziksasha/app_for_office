@@ -19,6 +19,18 @@ import {
 } from 'lucide-react';
 import { t } from '../i18n/instance';
 import { getLocalizedTemplates } from '../templates';
+import { TemplateGallery } from '../templates/TemplateGallery';
+import { RecentFilesList } from '../files/RecentFilesList';
+
+const backstageActionStyle: React.CSSProperties = {
+  padding: '6px 12px',
+  borderRadius: 6,
+  border: '1px solid var(--folio-border)',
+  background: 'var(--folio-panel)',
+  color: 'var(--folio-ink)',
+  fontSize: 13,
+  cursor: 'pointer',
+};
 import { getLocalAuthorName } from './author';
 import {
   deleteVersionSnapshot,
@@ -48,6 +60,9 @@ export interface BackstageProps {
   onOpenRecent?: (item: RecentFileRecord) => void;
   onRestoreDraft?: (draft: RecoveredDraft) => void;
   onDismissDraft?: (draft: RecoveredDraft) => void;
+  onSaveAsTemplate?: () => void;
+  onShowInDrive?: () => void;
+  onRevealRecent?: (item: RecentFileRecord) => void;
   templates?: Array<{
     id: string;
     kind: SupportedDocumentKind;
@@ -72,12 +87,15 @@ export const Backstage: React.FC<BackstageProps> = ({
   onOpenSettings,
   onUpdateMetadata,
   onRestoreSnapshot,
-  recentFiles = [],
+  recentFiles: _recentFiles = [],
   drafts = [],
   onOpenRecent,
   onRestoreDraft,
   onDismissDraft,
-  templates = getLocalizedTemplates(),
+  onSaveAsTemplate,
+  onShowInDrive,
+  onRevealRecent,
+  templates: _templates = getLocalizedTemplates(),
 }) => {
   const [activeSection, setActiveSection] = useState<'info' | 'new' | 'open' | 'print' | 'history'>('info');
   const [historyList, setHistoryList] = useState<VersionSnapshot[]>([]);
@@ -540,6 +558,28 @@ export const Backstage: React.FC<BackstageProps> = ({
             <h1 style={{ fontSize: 28, fontWeight: 600, margin: '0 0 24px', color: 'var(--folio-ink)' }}>
               {t('backstage.info')}
             </h1>
+            {(onSaveAsTemplate || (onShowInDrive && (editorState.filePath || editorState.path))) && (
+              <div style={{ display: 'flex', gap: 8, marginBottom: 16, flexWrap: 'wrap' }}>
+                {onSaveAsTemplate && ['document', 'spreadsheet', 'presentation'].includes(editorState.kind) && (
+                  <button type="button" data-testid="backstage-save-as-template" onClick={onSaveAsTemplate} style={backstageActionStyle}>
+                    {t('templates.saveAsTemplate')}
+                  </button>
+                )}
+                {onShowInDrive && (editorState.filePath || editorState.path) && (
+                  <button
+                    type="button"
+                    data-testid="backstage-show-in-drive"
+                    onClick={() => {
+                      onClose();
+                      onShowInDrive();
+                    }}
+                    style={backstageActionStyle}
+                  >
+                    {t('recent.showInDrive')}
+                  </button>
+                )}
+              </div>
+            )}
 
             <div
               style={{
@@ -846,49 +886,20 @@ export const Backstage: React.FC<BackstageProps> = ({
               </div>
             </div>
 
-            {/* Templates grid (for Step 26) */}
-            {templates.length > 0 && (
-              <div style={{ marginTop: 32 }}>
-                <h2 style={{ fontSize: 16, fontWeight: 650, margin: '0 0 16px', color: 'var(--folio-ink-muted)' }}>
-                  Templates
-                </h2>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 20 }}>
-                  {templates.map((tpl) => (
-                    <div
-                      key={tpl.id}
-                      data-testid={`backstage-template-${tpl.id}`}
-                      onClick={() => {
-                        onNew(tpl.kind, tpl.id);
-                        onClose();
-                      }}
-                      style={{
-                        backgroundColor: 'var(--folio-panel)',
-                        border: '1px solid var(--folio-border)',
-                        borderRadius: 8,
-                        padding: 16,
-                        cursor: 'pointer',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: 8,
-                        boxShadow: 'var(--folio-shadow-paper)',
-                        transition: 'all 0.15s ease',
-                      }}
-                      onMouseEnter={(e) => {
-                        e.currentTarget.style.borderColor = 'var(--folio-teal)';
-                        e.currentTarget.style.transform = 'translateY(-2px)';
-                      }}
-                      onMouseLeave={(e) => {
-                        e.currentTarget.style.borderColor = 'var(--folio-border)';
-                        e.currentTarget.style.transform = 'translateY(0)';
-                      }}
-                    >
-                      <div style={{ fontSize: 14, fontWeight: 650, color: 'var(--folio-ink)' }}>{tpl.title}</div>
-                      <div style={{ fontSize: 12, color: 'var(--folio-ink-muted)' }}>{tpl.description}</div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
+            {/* Template gallery */}
+            <div style={{ marginTop: 32 }}>
+              <h2 style={{ fontSize: 16, fontWeight: 650, margin: '0 0 16px', color: 'var(--folio-ink-muted)' }}>
+                {t('start.templates')}
+              </h2>
+              <TemplateGallery
+                compact
+                testIdPrefix="backstage-template"
+                onUse={(sel) => {
+                  onNew(sel.kind, sel.id);
+                  onClose();
+                }}
+              />
+            </div>
           </div>
         )}
 
@@ -989,40 +1000,21 @@ export const Backstage: React.FC<BackstageProps> = ({
               <h2 style={{ fontSize: 16, fontWeight: 650, margin: '0 0 12px', color: 'var(--folio-ink-muted)' }}>
                 {t('backstage.recentFiles')}
               </h2>
-              {recentFiles.length === 0 ? (
-                <div style={{ fontSize: 13, color: 'var(--folio-ink-muted)' }}>No recent files</div>
-              ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  {recentFiles.map((item, idx) => (
-                    <div
-                      key={`${item.path || item.name}-${idx}`}
-                      onClick={() => {
+              <RecentFilesList
+                testId="backstage-recent-list"
+                onOpen={(item) => {
+                  onClose();
+                  onOpenRecent?.(item);
+                }}
+                onReveal={
+                  onRevealRecent
+                    ? (item) => {
                         onClose();
-                        onOpenRecent?.(item);
-                      }}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 12,
-                        padding: '10px 14px',
-                        backgroundColor: 'var(--folio-panel)',
-                        borderRadius: 6,
-                        border: '1px solid var(--folio-border)',
-                        cursor: 'pointer',
-                        transition: 'background-color 0.15s ease',
-                      }}
-                      onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--folio-border)')}
-                      onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'var(--folio-panel)')}
-                    >
-                      <File size={18} color="var(--folio-teal)" />
-                      <div>
-                        <div style={{ fontSize: 14, fontWeight: 600 }}>{item.name}</div>
-                        {item.path && <div style={{ fontSize: 11, color: 'var(--folio-ink-muted)' }}>{item.path}</div>}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
+                        onRevealRecent(item);
+                      }
+                    : undefined
+                }
+              />
             </div>
           </div>
         )}

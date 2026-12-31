@@ -8,6 +8,7 @@ use std::sync::Mutex;
 
 mod archive;
 mod drive;
+mod app_store;
 mod network;
 mod win_shell;
 use tauri::{Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
@@ -69,7 +70,7 @@ pub struct PathStatus {
 /// Single data-directory resolution for installed and portable copies.
 /// Portable mode (Cargo feature `portable` or a `portable.txt` marker beside the
 /// executable) is decided in `portable.rs`.
-fn resolve_app_data_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+pub(crate) fn resolve_app_data_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     let installed = app.path().app_data_dir().map_err(|err| err.to_string())?;
     Ok(portable::app_data_dir(installed))
 }
@@ -1072,6 +1073,8 @@ pub fn run() {
             drive::folio_drive_checksum,
             drive::folio_drive_batch_rename,
             drive::folio_drive_content_search,
+            app_store::folio_app_state_read,
+            app_store::folio_app_state_write,
             drive::folio_drive_run_command,
             drive::folio_drive_write_file,
             drive::folio_drive_branch_list,
