@@ -99,3 +99,17 @@ Guarantees continuous integration portability so web deployments and automated t
 ### The Check
 `npm run build` succeeds cleanly, producing production bundles in `dist/`.
 
+
+## 4. Round-Trip Corpus
+
+### The Rule
+
+`tests/roundtrip_corpus.test.ts` opens each file in `tests/fixtures/roundtrip/`, saves it through `saveEditorContent`, opens the result again, and checks that the content matches: document text, headings, lists, tables, images, bold/italic/underline/color, headers and footers, comments, tracked changes; sheet values, formulas, styles, number formats, merged cells, cell comments, conditional formatting, charts, and pivot fields; slide count, slide text, tables, shapes, pictures, and notes.
+
+### The Reason
+
+Format compatibility is the main risk of an office suite. A regression in an importer or exporter should fail a test instead of silently dropping content.
+
+### The Check
+
+Run `npx vitest run tests/roundtrip_corpus.test.ts`. To regenerate the fixtures, run `python3 scripts/generate-roundtrip-fixtures.py` with python-docx, openpyxl, and python-pptx installed. Gaps that are known and not fixed yet stay in the file as `it.todo`.

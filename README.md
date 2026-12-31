@@ -79,6 +79,7 @@ In Chromium-based browsers (Chrome, Edge), Folio uses the **File System Access A
   - Start screen with New cards, Open button, drag-and-drop zone, and Recent files list with IndexedDB handle persistence
   - Unsaved edits guard (`beforeunload`) to prevent accidental tab closing
   - Local IndexedDB autosave drafts so work is never lost on refresh
+  - Autosave and crash recovery: recovery copies of unsaved documents, spreadsheets, presentations, PDFs, and pictures; after an unclean shutdown a Recovery dialog offers Restore or Discard. Interval, on/off, and optional saving to the original file are in Settings.
   - Security default: DOMPurify sanitizes every HTML fragment before rendering; macro files (`.docm`, `.xlsm`, `.pptm`) never run code; legacy binary files (`.doc`, `.xls`, `.ppt`) are recognized and rejected with guidance to convert to modern Open XML formats.
   - **File drive (Total Commander-lite)**: two local folders side by side. Stages 1–11 (PRs #13–#24, merged into `likeTotalCommander`) add:
   - Navigation and UI: Back/Forward history buttons, history dropdown, root and parent buttons, bottom function-key bar, command line, drive list with free space, Brief / Full / Thumbnails views, tree, Quick View, swap panes, tabs and favorites, pinned tabs, Properties.

@@ -17,6 +17,8 @@ import {
 
 const xmlParser = new XMLParser({
   ignoreAttributes: false,
+  // Keep leading and trailing spaces of runs ("grew by " + bold "twelve").
+  trimValues: false,
   attributeNamePrefix: '@_',
   removeNSPrefix: true,
   isArray: (name) => {
@@ -86,6 +88,47 @@ async function loadRelationships(zip: JSZip, relsPath = 'word/_rels/document.xml
     return map;
   } catch (err) {
     console.warn(`Could not parse ${relsPath}:`, err);
+    return {};
+  }
+}
+
+/**
+ * Paragraph styles can carry the list numbering themselves (python-docx and some editors write
+ * `<w:pStyle w:val="ListBullet"/>` without a `w:numPr` on the paragraph). Maps styleId -> numId,
+ * following basedOn.
+ */
+async function loadStyleNumbering(zip: JSZip): Promise<Record<string, string>> {
+  const stylesFile = zip.file('word/styles.xml');
+  if (!stylesFile) return {};
+  try {
+    const parsed = xmlParser.parse(await stylesFile.async('text'));
+    const raw = parsed?.styles?.style;
+    const list = Array.isArray(raw) ? raw : raw ? [raw] : [];
+    const own: Record<string, string> = {};
+    const basedOn: Record<string, string> = {};
+    for (const s of list) {
+      const id = s?.['@_styleId'];
+      if (id === undefined) continue;
+      const numId = s?.pPr?.numPr?.numId?.['@_val'];
+      if (numId !== undefined) own[String(id)] = String(numId);
+      const base = s?.basedOn?.['@_val'];
+      if (base !== undefined) basedOn[String(id)] = String(base);
+    }
+    const out: Record<string, string> = {};
+    for (const id of Object.keys(basedOn).concat(Object.keys(own))) {
+      let cur: string | undefined = id;
+      const seen = new Set<string>();
+      while (cur && !seen.has(cur)) {
+        seen.add(cur);
+        if (own[cur] !== undefined) {
+          if (own[cur] !== '0') out[id] = own[cur];
+          break;
+        }
+        cur = basedOn[cur];
+      }
+    }
+    return out;
+  } catch {
     return {};
   }
 }
@@ -741,6 +784,7 @@ export async function importDocx(
     const relMap = await loadRelationships(zip, 'word/_rels/document.xml.rels');
     const numMap = await loadNumbering(zip);
     const stylesDict = await loadStyles(zip);
+    const styleNumbering = await loadStyleNumbering(zip);
 
     // Parse comments.xml if present (supports comments & threaded replies)
     const importedComments: DocumentComment[] = [];
@@ -1129,7 +1173,9 @@ export async function importDocx(
     // Helper to render paragraph
     const renderParagraph = async (p: any): Promise<string> => {
       const pPr = p.pPr || {};
-      const pStyle = pPr.pStyle?.['@_val'] || '';
+      // The docx writer emits <w:pStyle> twice for headings (once for `heading`, once for `style`).
+      const rawPStyle = Array.isArray(pPr.pStyle) ? pPr.pStyle[0] : pPr.pStyle;
+      const pStyle = rawPStyle?.['@_val'] || '';
 
       const styleDeclarations: string[] = [];
       if (pPr.jc) {
@@ -1272,8 +1318,9 @@ export async function importDocx(
       }
 
       // Check list item
-      if (pPr.numPr) {
-        const numId = pPr.numPr.numId?.['@_val'];
+      const styleNumId = !pPr.numPr && pStyle ? styleNumbering[String(pStyle)] : undefined;
+      if (pPr.numPr || styleNumId !== undefined) {
+        const numId = pPr.numPr ? pPr.numPr.numId?.['@_val'] : styleNumId;
         const listType = numMap[String(numId)] || 'bullet';
         return `<li data-list-type="${listType}">${innerContent}</li>`;
       }
