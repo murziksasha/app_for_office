@@ -235,16 +235,12 @@ export function sortEntries(entries: DriveEntry[], key: SortKey, ascending: bool
   if (len <= 1) return [...entries];
   const dir = ascending ? 1 : -1;
   // Schwartzian transform: precompute lowercased name / ext once in O(N) instead of O(N log N) localeCompare calls
-  const decorated = new Array<{ entry: DriveEntry; lower: string; ext: string; num: number }>(len);
-  for (let i = 0; i < len; i++) {
-    const entry = entries[i];
-    decorated[i] = {
-      entry,
-      lower: entry.name.toLowerCase(),
-      ext: key === 'ext' ? extensionOf(entry.name) : '',
-      num: key === 'size' ? (entry.size || 0) : key === 'date' ? (entry.modifiedMs || 0) : 0,
-    };
-  }
+  const decorated = Array.from(entries, (entry): { entry: DriveEntry; lower: string; ext: string; num: number } => ({
+    entry,
+    lower: entry.name.toLowerCase(),
+    ext: key === 'ext' ? extensionOf(entry.name) : '',
+    num: key === 'size' ? (entry.size || 0) : key === 'date' ? (entry.modifiedMs || 0) : 0,
+  }));
   decorated.sort((a, b) => {
     if (a.entry.directory !== b.entry.directory) return a.entry.directory ? -1 : 1;
     let diff = 0;
@@ -260,8 +256,7 @@ export function sortEntries(entries: DriveEntry[], key: SortKey, ascending: bool
     }
     return diff * dir;
   });
-  const out = new Array<DriveEntry>(len);
-  for (let i = 0; i < len; i++) out[i] = decorated[i].entry;
+  const out: DriveEntry[] = decorated.map((item) => item.entry);
   return out;
 }
 
