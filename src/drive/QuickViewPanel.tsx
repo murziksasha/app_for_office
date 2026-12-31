@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useLatest } from './useLatest';
 import type { DriveEntry, PlatformAdapter } from '../platform/types';
 import { t } from '../i18n';
 import {
@@ -34,8 +35,10 @@ export const QuickViewPanel: React.FC<QuickViewPanelProps> = ({
     imageUrl?: string;
     error?: string;
   }>({ loading: false });
+  const latestEntry = useLatest(entry);
 
   useEffect(() => {
+    const entry = latestEntry.current;
     let active = true;
     let createdUrl: string | undefined;
 
@@ -76,7 +79,7 @@ export const QuickViewPanel: React.FC<QuickViewPanelProps> = ({
       active = false;
       if (createdUrl) URL.revokeObjectURL(createdUrl);
     };
-  }, [controller, path, entry?.name, entry?.directory, zipPath, zipPrefix]);
+  }, [controller, path, entry?.name, entry?.directory, zipPath, zipPrefix, latestEntry]);
 
   return (
     <section
