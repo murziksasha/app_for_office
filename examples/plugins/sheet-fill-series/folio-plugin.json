@@ -1,0 +1,10 @@
+{
+  "id": "sheet-fill-series",
+  "name": "Fill series",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "main": "plugin.js",
+  "description": "Fills the selected range downwards by continuing the numeric step of its first cells.",
+  "author": "Folio",
+  "permissions": ["sheet:read", "sheet:write", "ui:ribbon", "ui:notify"]
+}
