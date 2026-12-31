@@ -48,9 +48,9 @@ Supporting modern open standards (Open XML, ODF, plain text, RFC 4180) ensures i
 
 ### The Rule
 The following capabilities remain outside the scope of Folio:
-1. Real-time multiplayer collaborative editing.
-2. Macro scripting engines (VBA, VBScript, Python macros).
-3. Cloud storage synchronization servers or proprietary account management.
+1. Folio-hosted collaboration services. Experimental collaborative document editing exists, but it is off by default and runs over a relay or peer connection chosen by the user (see [`../docs/collaboration.md`](../docs/collaboration.md)).
+2. Office macro engines (VBA, VBScript). Folio's own JavaScript plugins and macros are sandboxed and are not VBA (see [`../docs/plugins.md`](../docs/plugins.md)).
+3. Folio-operated cloud storage or account management. Optional sync uses a folder, a WebDAV server, or the user's own OneDrive or Google Drive OAuth client (see [`../docs/sync.md`](../docs/sync.md)).
 4. Legacy Office 97–2003 binary parsers (`.doc`, `.xls`, `.ppt`).
 5. Total Commander binary plugins (WCX/WFX). File drive rules are in [`file-drive.md`](./file-drive.md).
 
@@ -60,5 +60,5 @@ Note: Local offline document reviewing (comments and Track Changes), spreadsheet
 Folio prioritizes local-first privacy, reliability, and offline execution without external cloud services, remote accounts, or macro security risks.
 
 ### The Check
-Codebase review verifies no WebRTC, WebSocket collaboration servers, VBA interpreters, FTP client, or drive plugin host exist in the dependencies or source tree.
+Codebase review verifies no VBA interpreters or drive plugin host exist in the dependencies or source tree. Collaboration code (`src/collab/`) stays inactive unless the experimental flag is on, and nothing connects without an explicit user action. The desktop File drive may open user-initiated FTP/FTPS/SFTP sessions.
 

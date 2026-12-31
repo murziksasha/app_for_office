@@ -95,15 +95,15 @@ A folder that contains `portable.txt` beside the executable is a portable copy.
 
 - Fonts and trusted paths are stored in `data` next to the executable. Drafts, recents, language, and theme stay in `data/webview`.
 - That copy uses the instance id `app.folio.portable`, so it does not focus an installed Folio window.
-- The portable folder does not register file associations. Associations stay on the NSIS installer.
+- A portable copy does not register file associations by itself. Associations are optional and are applied per user from Settings -> About. The NSIS installer registers them as usual.
 - The installed app, with no `portable.txt`, keeps using the per-user app data folder and `app.folio.local`.
-- WebView2 stays the system runtime. The portable folder does not download it.
+- WebView2 stays the system runtime. When it is missing, a portable copy offers to download it.
 
 ### The Reason
 The same editors should travel with the folder. An installed copy and a USB copy must not share one window or one profile.
 
 ### The Check
-`resolve_data_dir` in `src-tauri/src/lib.rs` is covered by `portable_tests`. `npm run desktop:portable` writes `portable.txt` and `Folio.exe` into `src-tauri/target/release/bundle/portable/`.
+`portable::resolve_data_dir` in `src-tauri/src/portable.rs` is covered by the portable tests. `npm run desktop:portable` writes `portable.txt` and `Folio.exe` into `src-tauri/target/release/bundle/portable/`.
 
 ### Unified portable mode (2027)
 

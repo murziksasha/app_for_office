@@ -1,6 +1,6 @@
 # Folio — Local-First Office App
 
-**Folio** is a local-first office application for Windows desktop and the browser. It opens, edits, and saves everyday documents, spreadsheets, and presentations directly on your computer with no account, tracking, or cloud uploads. The Windows app uses Tauri 2; the browser build uses the File System Access API where available.
+**Folio** is a local-first office application for the desktop (Windows, macOS, and Linux) and the browser. It opens, edits, and saves everyday documents, spreadsheets, and presentations directly on your computer with no account, tracking, or cloud uploads. The Windows app uses Tauri 2; the browser build uses the File System Access API where available.
 
 In Chromium-based browsers (Chrome, Edge), Folio uses the **File System Access API** to save changes back to the original file in place. Other browsers download a copy. If import notices identify features that cannot survive a save, Folio requires Save a Copy so the original stays intact.
 
@@ -95,12 +95,16 @@ In Chromium-based browsers (Chrome, Edge), Folio uses the **File System Access A
   - Reliability: large listings stay responsive; Playwright e2e and GitHub Actions CI.
   - User guide: [English](docs/file-drive-guide.md) and [Ukrainian](docs/file-drive-guide.uk.md). Full shortcut table: `spec/file-drive.md`.
 
+
+## Features added in 2027
+
+- **Templates**: the Start screen and Backstage → New share one gallery with 18 built-in templates (documents, spreadsheets, presentations) and previews. File → Info → **Save as template** stores your own templates.
+- **File manager and editors**: quick view (`Ctrl+Q`) previews DOCX, ODT, XLSX, PPTX, PDF, images, and text. **Open in Folio** opens a file in its editor, and **Show in file manager** (File → Info) jumps from an open file to its folder. **Search in files** searches text inside documents in a folder, with progress and cancel. Recent files are one shared list (pin, remove, "Missing" marker) for the Start screen, Backstage, and the file manager.
+- **Autosave and crash recovery**: recovery copies of unsaved documents, spreadsheets, presentations, PDFs, and pictures. After an unclean shutdown the Recovery dialog offers Restore or Discard. See Settings → Autosave and recovery.
+- **Print and PDF**: one Print / Export to PDF dialog with a live preview for documents, spreadsheets, and presentations. The PDF matches the on-screen layout, and Print uses the same pages.
+- **AI assistant** (optional, off by default), **plugins and macros**, **sync**, and **experimental collaboration**: see the sections below.
+
 ---
-
-## AI assistant and plugins
-
-- **AI assistant** (optional, off by default): enable it in Settings and choose a provider. Any OpenAI-compatible endpoint works, including local Ollama (`http://localhost:11434/v1`) and LM Studio, plus Anthropic and xAI presets. On desktop the API key is kept in the OS credential store and requests are sent by the Rust side. In the browser the key lasts for the session only. The side panel chats with the open file as context. Documents can be summarized, and the selection can be rewritten, shortened, or translated (EN/UK/RU), or the text continued. Spreadsheets can turn a description into a formula for the selected cell and explain a formula. Presentations can be drafted from a prompt. Every change is previewed and applied as one undo step.
-- **Plugins and macros**: Settings has a plugin manager (install from a folder or zip, enable, disable, remove). Plugins run sandboxed and can add buttons through the versioned Plugin API v1. The **Macros** button opens a small editor for JavaScript macros that use the same API. See [docs/plugins.md](docs/plugins.md) and [examples/plugins](examples/plugins).
 
 ## File Pipelines
 
@@ -144,7 +148,7 @@ In Chromium-based browsers (Chrome, Edge), Folio uses the **File System Access A
    ```
    File drive browser flows are in `e2e/drive.spec.ts`. Desktop WebDriver tests are described in `wdio.tauri.conf.mjs`.
 
-   **CI**: `.github/workflows/ci.yml` runs on pull requests and on pushes to `dev` and `likeTotalCommander`. Ubuntu runs typecheck, lint, unit tests, and the web build on Node 24. Windows runs the frontend build, `cargo check`, `cargo test`, and `cargo build`.
+   **CI**: `.github/workflows/ci.yml` runs on pull requests and on pushes to `dev`. It runs typecheck, lint, unit tests, and the web build on Node 24 and Node 25, and the Rust check, tests, and build on Windows, Ubuntu, and macOS. See [Development, CI, and releases](#development-ci-and-releases).
 
    **Desktop development**:
    ```bash
@@ -171,10 +175,6 @@ In Chromium-based browsers (Chrome, Edge), Folio uses the **File System Access A
 
    Signing uses your own Authenticode certificate. Set `FOLIO_SIGN_THUMBPRINT` and run `scripts/sign-desktop.ps1` after the build. The script timestamps the signature. Folio itself makes no network request.
 
-## Sync & Experimental Collaboration
-- **File Sync (`docs/sync.md`):** Two-way Folder sync (local disks, SMB shares, or OneDrive/Google Drive/Dropbox desktop folders) and WebDAV sync with OS keychain password storage. Native OneDrive & Google Drive OAuth PKCE clients are supported when configured with your own OAuth Client ID.
-- **Experimental Collaborative Editing (`docs/collaboration.md`):** Opt-in Yjs CRDT real-time document editing (off by default in Settings) with shared presence, offline IndexedDB persistence, optional WebRTC, and a bundled LAN relay server (`npm run collab:server`).
-
 ## Development, CI, and releases
 
 - Use Node 24 (`.nvmrc`; `nvm use`). Node 25 also works: the Vitest setup installs an in-memory `localStorage` for every test file.
@@ -183,3 +183,22 @@ In Chromium-based browsers (Chrome, Edge), Folio uses the **File System Access A
 - Releases (`.github/workflows/release.yml`) start on a `v*` tag. They build Windows NSIS/MSI, Linux AppImage/deb, and macOS DMG for Apple Silicon and Intel, and upload them to a draft GitHub release together with the signed `latest.json` used by auto-update.
 - Auto-update: Settings -> About -> **Check for updates** (desktop only). Updates are verified with the public key in `src-tauri/tauri.conf.json` `plugins.updater.pubkey`. The release workflow needs the repository secrets `TAURI_SIGNING_PRIVATE_KEY` (contents of the updater private key) and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` (empty if the key has no password). Without them installers are still built, but unsigned for updates.
 - Windows Authenticode signing is optional. Add `WINDOWS_CERTIFICATE` (base64 `.pfx`) and `WINDOWS_CERTIFICATE_PASSWORD` secrets, which requires a purchased code-signing certificate. Without them Windows installers are unsigned.
+
+## AI assistant and plugins
+
+- **AI assistant** (optional, off by default): enable it in Settings and choose a provider. Any OpenAI-compatible endpoint works, including local Ollama (`http://localhost:11434/v1`) and LM Studio, plus Anthropic and xAI presets. On desktop the API key is kept in the OS credential store and requests are sent by the Rust side. In the browser the key lasts for the session only. The side panel chats with the open file as context. Documents can be summarized, and the selection can be rewritten, shortened, or translated (EN/UK/RU), or the text continued. Spreadsheets can turn a description into a formula for the selected cell and explain a formula. Presentations can be drafted from a prompt. Every change is previewed and applied as one undo step.
+- **Plugins and macros**: Settings has a plugin manager (install from a folder or zip, enable, disable, remove). Plugins run sandboxed and can add buttons through the versioned Plugin API v1. The **Macros** button opens a small editor for JavaScript macros that use the same API. See [docs/plugins.md](docs/plugins.md) and [examples/plugins](examples/plugins).
+
+## Sync
+
+- **File sync** ([docs/sync.md](docs/sync.md)): two-way sync between a local folder and another folder (another disk, an SMB share, or the local folder of a OneDrive, Google Drive, or Dropbox desktop client) or a WebDAV server. WebDAV passwords are stored in the OS keychain. Native OneDrive and Google Drive API sync works once you add your own OAuth Client ID. When both sides changed a file, Folio keeps a conflict copy (`name (conflict date).ext`) and the Sync Manager lets you keep local, keep remote, or keep both.
+- Open it from Settings → Sync & Experimental Collaboration → **Open Sync Manager**.
+
+## Collaboration (experimental)
+
+- **Collaborative document editing** ([docs/collaboration.md](docs/collaboration.md)) is off by default. Turn it on in Settings → Sync & Experimental Collaboration. It uses Yjs for documents, shows other people's cursors, keeps offline edits in IndexedDB, and connects over WebSocket (a small LAN relay is bundled: `npm run collab:server`) or optionally WebRTC. Spreadsheets and presentations are not collaborative yet.
+- Start or join a session from the status bar on a document tab (**Share**).
+
+## Changelog
+
+See [CHANGELOG.md](CHANGELOG.md).
