@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useLatest } from './useLatest';
 import { t } from '../i18n';
 import type { RecycleBinItem } from '../platform/types';
 function formatSize(bytes: number): string {
@@ -53,9 +54,11 @@ export const RecycleBinDialog: React.FC<RecycleBinDialogProps> = ({
     }
   };
 
+  const latestLoad = useLatest(load);
+
   useEffect(() => {
-    void load();
-  }, []);
+    void latestLoad.current();
+  }, [latestLoad]);
 
   const toggle = (id: string) => {
     setSelected((prev) => {

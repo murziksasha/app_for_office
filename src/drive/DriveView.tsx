@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useLatest } from './useLatest';
 import { t } from '../i18n/instance';
 import type { ArchiveInfo, ArchiveTestResult, DriveCollision, DriveCommandOutput, DriveEntry, DriveProgress, DriveVolume, PlatformAdapter, PlatformFileResult, ZipEntryInfo } from '../platform';
 import { FileDriveButton } from './FileDriveButton';
@@ -379,8 +380,9 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
   };
 
   // Stage 10: load settings from disk on desktop, migrating localStorage on first run
+  const openedWithInitialPanes = useRef(Boolean(initial)).current;
   useEffect(() => {
-    if (!controller.isDesktop || !controller.driveSettingsRead || initial) return undefined;
+    if (!controller.isDesktop || !controller.driveSettingsRead || openedWithInitialPanes) return undefined;
     let alive = true;
     void (async () => {
       try {
@@ -401,7 +403,7 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
     return () => {
       alive = false;
     };
-  }, [controller]);
+  }, [controller, openedWithInitialPanes]);
 
   const handleResizeColumn = (colId: DriveColumnId, nextWidth: number) => {
     const clamped = Number(Math.max(0.2, Math.min(4, nextWidth)).toFixed(2));
@@ -573,6 +575,8 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
     }
   };
 
+  const latestPaneActions = useLatest({ refreshLocalPanes });
+
   useEffect(() => {
     if (!controller.isDesktop) return undefined;
     void controller.driveSetDropActive?.(true);
@@ -584,7 +588,7 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
         try {
           const count = await controller.driveCopyDropped!(paths, pane.path, 'rename');
           setDialog({ kind: 'message', text: t('drive.externalDropCopied', { count }) });
-          await refreshLocalPanes();
+          await latestPaneActions.current.refreshLocalPanes();
         } catch (err) {
           showError(err);
         }
@@ -594,7 +598,7 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
       unsub?.();
       void controller.driveSetDropActive?.(false);
     };
-  }, [controller]);
+  }, [controller, latestPaneActions]);
 
   const clipboardCopyOrCut = async (side: Side, cut: boolean, explicitName?: string) => {
     if (!controller.driveClipboardCopy) return;
@@ -1030,6 +1034,8 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
     }
   };
 
+  const latestQueueActions = useLatest({ executeTransferWithOptions });
+
   useEffect(() => {
     if (queuePaused || queueRunningRef.current) return;
     const next = queueItems.find((item) => item.status === 'queued');
@@ -1037,7 +1043,7 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
     queueRunningRef.current = true;
     const startedAt = Date.now();
     setQueueItems((prev) => prev.map((it) => (it.id === next.id ? { ...it, status: 'running', startedAt } : it)));
-    void executeTransferWithOptions(next.kind, next.side, next.names, {
+    void latestQueueActions.current.executeTransferWithOptions(next.kind, next.side, next.names, {
       targetDir: next.targetDir,
       mask: next.mask,
       verify: next.verify,
@@ -1061,7 +1067,7 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
       .finally(() => {
         queueRunningRef.current = false;
       });
-  }, [queueItems, queuePaused]);
+  }, [queueItems, queuePaused, latestQueueActions]);
 
   const compareFileContents = async () => {
     const side = activeRef.current;
@@ -1432,6 +1438,8 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
     await loadDirectory(side, trimmed, 'push', true);
   };
 
+  const latestArchiveActions = useLatest({ loadDirectory, openZip });
+
   useEffect(() => {
     if (!archivePath) return;
     let cancelled = false;
@@ -1439,17 +1447,17 @@ export const DriveView: React.FC<DriveViewProps> = ({ controller, keysEnabled, o
     const parent = parentPath(archivePath);
     if (!parent) return;
     void (async () => {
-      const opened = await loadDirectory('left', parent, 'push', true);
+      const opened = await latestArchiveActions.current.loadDirectory('left', parent, 'push', true);
       if (cancelled) return;
       if (opened) {
         pendingArchive.current = null;
-        await openZip('left', archivePath);
+        await latestArchiveActions.current.openZip('left', archivePath);
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [archivePath, archiveNonce]);
+  }, [archivePath, archiveNonce, latestArchiveActions]);
 
   const revealFile = async (filePath: string) => {
     const parent = parentPath(filePath);
@@ -3957,7 +3965,7 @@ function PaneView({
 }) {
   const entries = useMemo(
     () => visibleEntries(pane, showHidden),
-    [pane.entries, pane.zipPath, pane.zipEntries, pane.zipPrefix, pane.filter, pane.sortKey, pane.sortAsc, showHidden],
+    [pane, showHidden],
   );
   const names = useMemo(() => {
     const list = entries.map((entry) => entry.name);
@@ -3974,17 +3982,18 @@ function PaneView({
     setDraftPath(pane.zipPath ? `${pane.zipPath}${pane.zipPrefix ? `/${pane.zipPrefix}` : ''}` : pane.path);
   }, [pane.path, pane.zipPath, pane.zipPrefix]);
   const rowHeight = rowHeightOf(fontSize);
+  const latestHeightChange = useLatest(onHeightChange);
   useEffect(() => {
     const node = scroller.current;
     if (!node || typeof ResizeObserver === 'undefined') return undefined;
     const observer = new ResizeObserver(() => {
       const nextH = node.clientHeight || 280;
       setHeight(nextH);
-      onHeightChange(nextH);
+      latestHeightChange.current(nextH);
     });
     observer.observe(node);
     return () => observer.disconnect();
-  }, []);
+  }, [latestHeightChange]);
   useEffect(() => {
     const node = scroller.current;
     if (!node) return;
@@ -3999,7 +4008,7 @@ function PaneView({
       node.scrollTop = next;
       setScroll(next);
     }
-  }, [pane.cursor, height]);
+  }, [pane.cursor, height, rowHeight]);
   const start = Math.max(0, Math.floor(scroll / rowHeight) - 4);
   const end = Math.min(names.length, start + Math.ceil(height / rowHeight) + 8);
   const selectedBytes = useMemo(
@@ -4038,7 +4047,7 @@ function PaneView({
     return () => {
       alive = false;
     };
-  }, [isCustomColMode, activeColSet?.id, pane.path, pane.zipPath, pane.remoteSessionId, entries.length]);
+  }, [isCustomColMode, activeColSet, pane.path, pane.zipPath, pane.remoteSessionId, entries, controller]);
   useEffect(() => {
     if (pane.viewMode !== 'thumbnails' || !pane.path || pane.zipPath) return undefined;
     let alive = true;
@@ -4064,7 +4073,7 @@ function PaneView({
       alive = false;
       for (const u of urls) URL.revokeObjectURL(u);
     };
-  }, [pane.viewMode, pane.path, pane.zipPath, entries.length]);
+  }, [pane.viewMode, pane.path, pane.zipPath, entries, controller]);
   const volume = volumes?.find((item) => pane.path.toLowerCase().startsWith(item.path.toLowerCase()));
   return (
     <section

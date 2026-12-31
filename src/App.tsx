@@ -23,6 +23,8 @@ import { isArchiveName } from './drive/model';
 import { i18n, t } from './i18n/instance';
 import { saveEditorContent } from './files/save';
 import { clearDraft, getAllDrafts, saveDraft } from './files/drafts';
+import { useAutosave } from './recovery/useAutosave';
+import { RecoveryDialog } from './shell/RecoveryDialog';
 import { saveVersionSnapshot } from './files/history';
 import { addRecentFile, getRecentFiles, removeRecentFile } from './files/recent';
 import {
@@ -261,6 +263,23 @@ export const App: React.FC = () => {
     }
   };
 
+  const autosave = useAutosave({
+    tabs,
+    tabsRef,
+    snapshotTabs: () => snapshotTabs(),
+    restoreTab: (tab) => {
+      if (tabsRef.current.some((item) => item.id === tab.id)) return;
+      commit([...tabsRef.current, tab]);
+    },
+    replaceTab: (saved) => {
+      commit(tabsRef.current.map((item) => (item.id === saved.id ? saved : item)));
+    },
+    onAutosaved: () => {
+      void refreshLists();
+      setLastSavedTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+    },
+  });
+
   const refreshLists = useCallback(async () => {
     setRecentFiles(await getRecentFiles());
     setDrafts(await getAllDrafts());
@@ -336,7 +355,7 @@ export const App: React.FC = () => {
     const dirtyTabs = tabs.filter(
       (tab) => tab.isDirty && tab.id && (tab.kind === 'document' || tab.kind === 'spreadsheet' || tab.kind === 'presentation')
     );
-    if (dirtyTabs.length === 0) return;
+    if (dirtyTabs.length === 0 || !autosave.autosaveSettings.enabled) return;
     const timers = dirtyTabs.map((tab) =>
       window.setTimeout(() => {
         saveDraft({
@@ -358,7 +377,7 @@ export const App: React.FC = () => {
       }, 1500)
     );
     return () => timers.forEach((timer) => window.clearTimeout(timer));
-  }, [tabs, refreshLists]);
+  }, [tabs, refreshLists, autosave.autosaveSettings.enabled]);
 
   const snapshotTabs = (): TabRef[] =>
     tabsRef.current
@@ -951,6 +970,7 @@ export const App: React.FC = () => {
       for (const tab of tabsRef.current) {
         if (tab.id) await clearDraft(tab.id);
       }
+      await autosave.markCleanShutdown();
       return true;
     } finally {
       busyRef.current = false;
@@ -1966,6 +1986,16 @@ export const App: React.FC = () => {
       {settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} />}
       {templateNameDraft !== null && (
         <SaveTemplateDialog initialName={templateNameDraft} onSave={(name) => void confirmSaveAsTemplate(name)} onCancel={() => setTemplateNameDraft(null)} />
+      )}
+      {autosave.recoveryOpen && autosave.recoveryItems.length > 0 && (
+        <RecoveryDialog
+          items={autosave.recoveryItems}
+          onRestore={(item) => void autosave.restoreRecovery(item)}
+          onDiscard={(item) => void autosave.discardRecovery(item)}
+          onRestoreAll={() => void autosave.restoreAllRecovery()}
+          onDiscardAll={() => void autosave.discardAllRecovery()}
+          onClose={() => autosave.setRecoveryOpen(false)}
+        />
       )}
       <ShortcutPanel
         open={showShortcuts}

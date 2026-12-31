@@ -687,7 +687,22 @@
     "applyAssociations": "Apply",
     "removeAllAssociations": "Remove All",
     "associationsApplied": "File associations updated.",
-    "associationsRemoved": "Portable file associations removed."
+    "associationsRemoved": "Portable file associations removed.",
+    "autosave": "Autosave and recovery",
+    "autosaveEnabled": "Keep recovery copies of unsaved changes",
+    "autosaveInterval": "Autosave interval (seconds)",
+    "autosaveOriginal": "Also save to the original file",
+    "autosaveOriginalHint": "Only for files that were already saved. Skipped if the file changed on disk or needs Save a Copy.",
+    "checkForUpdates": "Check for updates",
+    "updatesHint": "Updates are checked only when you ask.",
+    "updateChecking": "Checking for updates…",
+    "updateUpToDate": "Folio is up to date.",
+    "updateAvailable": "Version {{version}} is available.",
+    "updateInstall": "Download and install",
+    "updateDownloading": "Downloading update… {{percent}}%",
+    "updateInstalling": "Installing update…",
+    "updateError": "Could not check for updates: {{message}}",
+    "updatesDesktopOnly": "Updates are available in the desktop app only."
   },
   "theme": {
     "switchToLight": "Switch to light theme",
@@ -1264,5 +1279,15 @@
     "missing": "Missing",
     "remove": "Remove from list",
     "showInDrive": "Show in file manager"
+  },
+  "recovery": {
+    "title": "Recover unsaved files",
+    "body": "Folio did not close normally last time. These files have recovery copies that were not saved.",
+    "savedAt": "Autosaved {{time}}",
+    "restore": "Restore",
+    "discard": "Discard",
+    "restoreAll": "Restore all",
+    "discardAll": "Discard all",
+    "later": "Later"
   }
 }

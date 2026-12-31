@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useLatest } from './useLatest';
 import { t } from '../i18n/instance';
 import type { NetworkShareInfo, PlatformAdapter } from '../platform/types';
 
@@ -23,9 +24,11 @@ export const NetworkDialog: React.FC<NetworkDialogProps> = ({
     void controller.driveNetListShares().then(setShares).catch((e) => setStatus(String(e)));
   };
 
+  const latestRefresh = useLatest(refresh);
+
   useEffect(() => {
-    refresh();
-  }, [controller]);
+    latestRefresh.current();
+  }, [controller, latestRefresh]);
 
   return (
     <div

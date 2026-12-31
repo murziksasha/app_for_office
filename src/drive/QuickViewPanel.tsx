@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useLatest } from './useLatest';
 import type { DriveEntry, PlatformAdapter } from '../platform/types';
 import { t } from '../i18n';
 import {
@@ -46,8 +47,10 @@ export const QuickViewPanel: React.FC<QuickViewPanelProps> = ({
 }) => {
   const [state, setState] = useState<PreviewState>({ loading: false });
   const [sheetIndex, setSheetIndex] = useState(0);
+  const latestEntry = useLatest(entry);
 
   useEffect(() => {
+    const entry = latestEntry.current;
     let active = true;
     let createdUrl: string | undefined;
     setSheetIndex(0);
@@ -104,7 +107,7 @@ export const QuickViewPanel: React.FC<QuickViewPanelProps> = ({
       active = false;
       if (createdUrl) URL.revokeObjectURL(createdUrl);
     };
-  }, [controller, path, entry, zipPath, zipPrefix]);
+  }, [controller, path, entry?.name, entry?.directory, zipPath, zipPrefix, latestEntry]);
 
   const canOpen = Boolean(onOpenInFolio && entry && !entry.directory && entry.name !== '..' && canOpenInFolio(entry.name));
   const preStyle: React.CSSProperties = { flex: 1, minHeight: 0, overflow: 'auto', margin: 0, fontSize: 11, fontFamily: 'monospace', whiteSpace: 'pre-wrap', wordBreak: 'break-word' };

@@ -23,6 +23,7 @@ import {
   ZipEntryInfo,
   ClipboardFilesInfo,
   RecycleBinItem,
+  RecoveryKind,
 } from './types';
 import { FORMAT_MIME_TYPES } from './browser';
 import { emitHomeDrag, homeSurfaceAcceptsDrop, measureHomeDropTarget } from '../shell/dropTarget';
@@ -772,6 +773,22 @@ export class DesktopPlatformAdapter implements PlatformAdapter {
       active = false;
       unlisten?.();
     };
+  }
+
+  async recoveryWrite(kind: RecoveryKind, id: string, json: string): Promise<void> {
+    await tauriInvoke('folio_recovery_write', { kind, id, json });
+  }
+
+  async recoveryRead(kind: RecoveryKind, id: string): Promise<string | null> {
+    return tauriInvoke<string | null>('folio_recovery_read', { kind, id });
+  }
+
+  async recoveryList(kind: RecoveryKind): Promise<string[]> {
+    return tauriInvoke<string[]>('folio_recovery_list', { kind });
+  }
+
+  async recoveryDelete(kind: RecoveryKind, id: string): Promise<void> {
+    await tauriInvoke('folio_recovery_delete', { kind, id });
   }
 
   async driveSettingsRead(): Promise<string | null> {
