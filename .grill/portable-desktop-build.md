@@ -30,3 +30,14 @@ Add `npm run portable` so it first runs `desktop:build` (NSIS installer build) a
 - Bundling the Fixed Version WebView2 runtime inside the portable archive.
 - Remapping absolute drive letters in Recent Files when moving a USB drive between PCs.
 - Automatic Windows Registry modifications on portable startup.
+
+## Update 2026-12-31: one portable design
+
+The two portable mechanisms that coexisted after merging `real_improvements` into `dev` are unified:
+
+- `src-tauri/src/portable.rs` owns detection, data-directory resolution, WebView data folder, single instance, and associations.
+- Portable = compiled with the Cargo feature `portable`, or `portable.txt` beside the executable (backwards compatible with folders made by the old `desktop:portable`).
+- One data-directory rule: portable copies use `<exe_dir>/data`, installed copies use the per-user app data folder.
+- Marker-based copies now get the same runtime behavior as feature builds: per-folder single instance, writable-data check with a native error, WebView2 download prompt, portable WebView profile for all windows, and optional HKCU associations from Settings.
+- One build script: `npm run portable` and `npm run desktop:portable` both run `scripts/build-portable.mjs`, which also writes `portable.txt` and `README.txt` into the portable folder.
+- Tests: `portable::tests` in `src-tauri/src/portable.rs` cover installed, marker, feature, and directory-marker cases.

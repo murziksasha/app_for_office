@@ -104,3 +104,13 @@ The same editors should travel with the folder. An installed copy and a USB copy
 
 ### The Check
 `resolve_data_dir` in `src-tauri/src/lib.rs` is covered by `portable_tests`. `npm run desktop:portable` writes `portable.txt` and `Folio.exe` into `src-tauri/target/release/bundle/portable/`.
+
+### Unified portable mode (2027)
+
+`src-tauri/src/portable.rs` is the single implementation of portable mode.
+
+- A copy is portable when it was compiled with `--features portable` **or** when `portable.txt` is a file beside the executable (`portable::is_portable_runtime`). Existing `portable.txt` folders keep working.
+- `portable::resolve_data_dir` / `portable::app_data_dir` decide the data folder for every copy. `lib.rs` no longer has its own marker logic.
+- Every portable copy stores fonts, trusted paths, drive settings, and the WebView profile (`data/webview`, for the main, detached, and aux windows) in `data` beside the executable, uses the identifier `app.folio.portable`, and on Windows uses the per-folder mutex and message window for single instance, checks that `data` is writable, and offers to download WebView2 when it is missing.
+- Settings -> About shows the Portable badge, the data folder, and the optional per-user file association controls for every portable copy. Nothing is registered unless the user presses Apply.
+- `npm run portable` and `npm run desktop:portable` both run `scripts/build-portable.mjs`. It builds the NSIS installer, compiles the `--features portable` binary, and writes `bundle/portable/Folio/` (`Folio.exe`, DLLs, `portable.txt`, `README.txt`) and `Folio_<version>_x64-portable.zip`. `scripts/package-portable.mjs` was removed.

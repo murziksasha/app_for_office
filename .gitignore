@@ -75,3 +75,4 @@ $RECYCLE.BIN/
 .stylelintcache
 *.tmp
 *.temp
+src-tauri/tauri.windows.conf.json

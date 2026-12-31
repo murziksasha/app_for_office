@@ -113,3 +113,8 @@ Format compatibility is the main risk of an office suite. A regression in an imp
 ### The Check
 
 Run `npx vitest run tests/roundtrip_corpus.test.ts`. To regenerate the fixtures, run `python3 scripts/generate-roundtrip-fixtures.py` with python-docx, openpyxl, and python-pptx installed. Gaps that are known and not fixed yet stay in the file as `it.todo`.
+---
+
+## Node versions and storage isolation
+
+`npm test` must pass on Node 24 and Node 25. Node 25 defines a global `localStorage` that shadows jsdom and lacks methods unless `--localstorage-file` is given, and a shared file would be shared by parallel workers. `tests/fixtures_setup.ts` therefore installs an in-memory `MemoryStorage` for `localStorage` and `sessionStorage` in every test file. Tests that wait for asynchronously registered Tauri listeners use `vi.waitFor` instead of a single timer tick.

@@ -11,10 +11,17 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   web:
-    name: Web (typecheck, lint, test, build)
+    name: Web (Node ${{ matrix.node }}, typecheck, lint, test, build)
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [24, 25]
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -22,7 +29,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 24
+          node-version: ${{ matrix.node }}
           cache: npm
 
       - name: Install dependencies
@@ -40,9 +47,19 @@ jobs:
       - name: Build web bundle
         run: npm run build
 
-  desktop-windows:
-    name: Desktop Windows (Rust check, test, build)
-    runs-on: windows-latest
+  desktop:
+    name: Desktop ${{ matrix.platform }} (Rust check, test, build)
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: Windows
+            os: windows-latest
+          - platform: Linux
+            os: ubuntu-22.04
+          - platform: macOS
+            os: macos-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -50,7 +67,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 24
+          node-version-file: .nvmrc
           cache: npm
 
       - name: Setup Rust stable
@@ -61,6 +78,12 @@ jobs:
         with:
           workspaces: src-tauri
 
+      - name: Install Linux system dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev libxdo-dev libssl-dev patchelf
+
       - name: Install dependencies
         run: npm ci
 
@@ -70,6 +93,10 @@ jobs:
       - name: Cargo check
         working-directory: src-tauri
         run: cargo check
+
+      - name: Cargo check (portable feature)
+        working-directory: src-tauri
+        run: cargo check --features portable
 
       - name: Cargo test
         working-directory: src-tauri

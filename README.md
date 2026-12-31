@@ -160,7 +160,15 @@ In Chromium-based browsers (Chrome, Edge), Folio uses the **File System Access A
    ```bash
    npm run desktop:portable
    ```
-   This builds the same app, then writes a zip at `src-tauri/target/release/bundle/portable/`. Unzip it and run `Folio.exe`. Keep `portable.txt` beside that file. Fonts, drafts, and recent files stay in the `data` folder next to it, so the folder can move to another PC. It does not register file associations and does not focus an installed Folio window. Windows 11 already includes the WebView2 runtime. A PC without that runtime needs it installed first. Folio does not download it.
+   `npm run portable` does the same thing. Both build the installer and a portable `Folio.exe`, then write a zip at `src-tauri/target/release/bundle/portable/`. Unzip it and run `Folio.exe`. Keep `portable.txt` beside that file. Fonts, drafts, and recent files stay in the `data` folder next to it, so the folder can move to another PC. It does not focus an installed Folio window. File associations are optional and can be applied from Settings. Windows 11 already includes the WebView2 runtime. If it is missing, Folio offers to download it.
 
    Signing uses your own Authenticode certificate. Set `FOLIO_SIGN_THUMBPRINT` and run `scripts/sign-desktop.ps1` after the build. The script timestamps the signature. Folio itself makes no network request.
 
+## Development, CI, and releases
+
+- Use Node 24 (`.nvmrc`; `nvm use`). Node 25 also works: the Vitest setup installs an in-memory `localStorage` for every test file.
+- `npm run lint` runs oxlint; `react-hooks/exhaustive-deps` is an error.
+- CI (`.github/workflows/ci.yml`) runs typecheck, lint, tests, and the web build on Node 24 and 25, and Rust check, test, and build on Windows, Ubuntu, and macOS.
+- Releases (`.github/workflows/release.yml`) start on a `v*` tag. They build Windows NSIS/MSI, Linux AppImage/deb, and macOS DMG for Apple Silicon and Intel, and upload them to a draft GitHub release together with the signed `latest.json` used by auto-update.
+- Auto-update: Settings -> About -> **Check for updates** (desktop only). Updates are verified with the public key in `src-tauri/tauri.conf.json` `plugins.updater.pubkey`. The release workflow needs the repository secrets `TAURI_SIGNING_PRIVATE_KEY` (contents of the updater private key) and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` (empty if the key has no password). Without them installers are still built, but unsigned for updates.
+- Windows Authenticode signing is optional. Add `WINDOWS_CERTIFICATE` (base64 `.pfx`) and `WINDOWS_CERTIFICATE_PASSWORD` secrets, which requires a purchased code-signing certificate. Without them Windows installers are unsigned.
