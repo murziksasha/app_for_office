@@ -69,7 +69,8 @@ In Chromium-based browsers (Chrome, Edge), Folio uses the **File System Access A
   - Quick Access Toolbar: Persistent Save, Undo, Redo, and Print buttons above the ribbon
   - Centralized command registry: Unified command model backing ribbon, context menus, quick access, and shortcuts
   - Backstage File Pane: Full-window view for document properties, live statistics (word/page/sheet/slide counts), template selection, and file lifecycle
-  - Local offline templates: 6 built-in starter templates (Project Report, Professional Resume, Monthly Budget, Commercial Invoice, Pitch Deck, Business Review)
+  - Template gallery on the Start screen and in Backstage: 18 built-in templates with previews (documents, spreadsheets, presentations), plus your own templates saved with File → Info → Save as template
+  - File manager integration: quick preview of DOCX, XLSX, PPTX, PDF, images, and text, "Open in Folio", "Show in file manager" from editors, a shared recent files list (pin, remove, missing-file marker), and "Search in files" across document text with progress and cancel
   - Command Search: "Tell me what you want to do" search bar (`Alt+Q` / `Ctrl+Q`) in the ribbon title bar with keyboard navigation and execution
   - Key Tips: Comprehensive keyboard ribbon navigation via `Alt` key badges (F, H, I, L, V), command triggers, and multi-level Escape dismissal
   - Keyboard Shortcut Reference Palette: Global shortcut reference modal (`?`) searchable by action and category

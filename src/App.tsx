@@ -59,8 +59,12 @@ import { htmlToDocument } from './document/model';
 import { applyPageSetup, clampPageSetup } from './document/pageSetup';
 import { markdownToHtml, plainTextToHtml } from './document/textMdHtml';
 import { importCsvTsv } from './spreadsheet/adapters';
-import { applyEdit, blankTab, dirtyImageTab, dirtyPdfTab, draftContent, newTabId, stampClean, tabFromDraft } from './files/tabs';
+import { applyEdit, blankTab, dirtyImageTab, dirtyPdfTab, draftContent, newTabId, stampClean, tabFromDraft, editorPayload, sheetsFromDraft } from './files/tabs';
 import { getTemplateById } from './templates';
+import { getGalleryTemplateById } from './templates/gallery';
+import { getUserTemplates, isUserTemplateId, saveUserTemplate } from './templates/userTemplates';
+import { SaveTemplateDialog } from './templates/SaveTemplateDialog';
+
 import { exportPdf } from './pdf/exportPdf';
 import { PdfToolsDialog } from './pdf/PdfToolsDialog';
 import { DiffModal } from './document/DiffModal';
@@ -120,6 +124,9 @@ export const App: React.FC = () => {
   const [homeOpen, setHomeOpen] = useState(false);
   const [driveOpen, setDriveOpen] = useState(false);
   const [archiveRequest, setArchiveRequest] = useState<string | null>(null);
+  const [revealRequest, setRevealRequest] = useState<string | null>(null);
+  const [revealNonce, setRevealNonce] = useState(0);
+  const [templateNameDraft, setTemplateNameDraft] = useState<string | null>(null);
   const [archiveNonce, setArchiveNonce] = useState(0);
   const [documentEditorInstance, setDocumentEditorInstance] = useState<any>(null);
   const [zoom, setZoom] = useState<number>(100);
@@ -1079,10 +1086,67 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('keydown', onKey);
   }, [choice, showSaveAs, showImportReport, tabSearchOpen]);
 
+  const createFromUserTemplate = async (templateId: string, kind: DocumentKind) => {
+    const template = (await getUserTemplates()).find((item) => item.id === templateId);
+    if (!template) {
+      createNew(kind);
+      return;
+    }
+    const fileName = nextFileName(
+      template.kind,
+      tabsRef.current.map((item) => item.fileName),
+    );
+    const format = template.kind === 'spreadsheet' ? 'xlsx' : template.kind === 'presentation' ? 'pptx' : 'docx';
+    const book = template.kind === 'spreadsheet' ? sheetsFromDraft(template.content) : {};
+    const tab: EditorState = {
+      id: newTabId(),
+      kind: template.kind,
+      fileName,
+      format,
+      isDirty: true,
+      documentContent: template.kind === 'document' ? (structuredClone(template.content) as any) : undefined,
+      spreadsheetData: template.kind === 'spreadsheet' ? (structuredClone(book.sheets ?? []) as any) : undefined,
+      spreadsheetNames: template.kind === 'spreadsheet' && book.names ? structuredClone(book.names) : undefined,
+      presentationData: template.kind === 'presentation' ? (structuredClone(template.content) as any) : undefined,
+    };
+    commit([...tabsRef.current, tab], tab.id || null);
+  };
+
+  const saveActiveAsTemplate = async () => {
+    const tab = tabsRef.current.find((item) => item.id === activeRef.current);
+    if (!tab || (tab.kind !== 'document' && tab.kind !== 'spreadsheet' && tab.kind !== 'presentation')) return;
+    setTemplateNameDraft(tab.fileName.replace(/\.[^.]+$/, ''));
+  };
+
+  const confirmSaveAsTemplate = async (name: string) => {
+    setTemplateNameDraft(null);
+    const tab = tabsRef.current.find((item) => item.id === activeRef.current);
+    if (!tab || (tab.kind !== 'document' && tab.kind !== 'spreadsheet' && tab.kind !== 'presentation')) return;
+    let content: unknown = editorPayload(tab);
+    if (tab.kind === 'spreadsheet' && Array.isArray(content)) content = structuredClone(content);
+    try {
+      await saveUserTemplate({ kind: tab.kind, name, content });
+      await ask(t('templates.saveAsTemplate'), t('templates.savedAsTemplate', { name: name.trim() }), ['OK']);
+    } catch (err: any) {
+      await ask(t('templates.saveAsTemplate'), err?.message || String(err), ['OK']);
+    }
+  };
+
+  const showInDrive = (path: string | undefined) => {
+    if (!path) return;
+    setRevealRequest(path);
+    setRevealNonce((value) => value + 1);
+    openDrive();
+  };
+
   const createNew = (kind: DocumentKind, templateId?: string) => {
+    if (templateId && isUserTemplateId(templateId)) {
+      void createFromUserTemplate(templateId, kind);
+      return;
+    }
     let tab: EditorState;
     if (templateId) {
-      const template = getTemplateById(templateId);
+      const template = getGalleryTemplateById(templateId) ?? getTemplateById(templateId);
       if (template) {
         const fileName = nextFileName(
           template.kind,
@@ -1521,6 +1585,9 @@ export const App: React.FC = () => {
             onClose={closeDrive}
             archivePath={archiveRequest}
             archiveNonce={archiveNonce}
+            revealPath={revealRequest}
+            revealNonce={revealNonce}
+            onOpenRecent={(item) => void openRecent(item)}
           />
         </div>
       )}
@@ -1535,6 +1602,7 @@ export const App: React.FC = () => {
           onOpenSettings={() => setSettingsOpen(true)}
           onOpenDrive={openDrive}
           listsRevision={listsRevision}
+          onShowInDrive={(item) => showInDrive(item.path)}
         />
       ) : activeTab && !(driveOpen && !activeId) ? (
         <>
@@ -1567,6 +1635,12 @@ export const App: React.FC = () => {
             onUpdateMetadata={updateActiveMetadata}
             onRestoreSnapshot={restoreSnapshotToActive}
             onOpenDrive={openDrive}
+            onSaveAsTemplate={() => void saveActiveAsTemplate()}
+            onShowInDrive={() => {
+              const tab = tabsRef.current.find((item) => item.id === activeRef.current);
+              showInDrive(tab?.filePath || tab?.path);
+            }}
+            onRevealRecent={(item) => showInDrive(item.path)}
             slideCommands={slideCommands}
             imageCommands={imageCommands}
             slideState={slideState}
@@ -1890,6 +1964,9 @@ export const App: React.FC = () => {
       )}
       {choice && <ChoiceDialog title={choice.title} message={choice.message} buttons={choice.buttons} onChoose={resolveChoice} />}
       {settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} />}
+      {templateNameDraft !== null && (
+        <SaveTemplateDialog initialName={templateNameDraft} onSave={(name) => void confirmSaveAsTemplate(name)} onCancel={() => setTemplateNameDraft(null)} />
+      )}
       <ShortcutPanel
         open={showShortcuts}
         onClose={() => setShowShortcuts(false)}
