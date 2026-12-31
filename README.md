@@ -163,3 +163,6 @@ In Chromium-based browsers (Chrome, Edge), Folio uses the **File System Access A
 
    Signing uses your own Authenticode certificate. Set `FOLIO_SIGN_THUMBPRINT` and run `scripts/sign-desktop.ps1` after the build. The script timestamps the signature. Folio itself makes no network request.
 
+## Sync & Experimental Collaboration
+- **File Sync (`docs/sync.md`):** Two-way Folder sync (local disks, SMB shares, or OneDrive/Google Drive/Dropbox desktop folders) and WebDAV sync with OS keychain password storage. Native OneDrive & Google Drive OAuth PKCE clients are supported when configured with your own OAuth Client ID.
+- **Experimental Collaborative Editing (`docs/collaboration.md`):** Opt-in Yjs CRDT real-time document editing (off by default in Settings) with shared presence, offline IndexedDB persistence, optional WebRTC, and a bundled LAN relay server (`npm run collab:server`).
