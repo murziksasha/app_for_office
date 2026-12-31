@@ -1,5 +1,11 @@
 use std::path::{Path, PathBuf};
 
+/// Marker file beside the executable that turns a regular build into a portable copy.
+pub const PORTABLE_MARKER: &str = "portable.txt";
+/// Single-instance identifier used by marker-based portable copies, so they never
+/// focus (or get focused by) an installed Folio.
+pub const PORTABLE_IDENTIFIER: &str = "app.folio.portable";
+
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct PortableAssocCategoryStatus {
@@ -71,11 +77,49 @@ pub const ASSOCIATION_CATEGORIES: &[AssociationCategorySpec] = &[
     },
 ];
 
+/// Compiled with the Cargo feature `portable` (`npm run portable`).
 pub const fn is_portable_build() -> bool {
     cfg!(feature = "portable")
 }
 
-#[cfg(any(feature = "portable", test))]
+pub fn marker_present(dir: &Path) -> bool {
+    dir.join(PORTABLE_MARKER).is_file()
+}
+
+/// Pure detection rule: a copy is portable when it was compiled with the
+/// `portable` feature or when `portable.txt` sits beside the executable.
+pub fn detect_portable(feature_portable: bool, exe_dir: Option<&Path>) -> bool {
+    feature_portable || exe_dir.map(marker_present).unwrap_or(false)
+}
+
+/// True when this running copy is portable (feature build or `portable.txt` marker).
+pub fn is_portable_runtime() -> bool {
+    detect_portable(is_portable_build(), current_exe_dir().ok().as_deref())
+}
+
+/// The single data-directory rule for every Folio copy.
+/// Installed Folio uses the per-user app data folder. A portable copy (feature build
+/// or `portable.txt` beside the executable) uses `data` next to the executable, so the
+/// folder can move to another machine.
+pub fn resolve_data_dir(
+    exe_directory: Option<&Path>,
+    installed: PathBuf,
+    feature_portable: bool,
+) -> PathBuf {
+    if let Some(dir) = exe_directory {
+        if detect_portable(feature_portable, Some(dir)) {
+            return dir.join("data");
+        }
+    }
+    installed
+}
+
+/// Data directory of the running copy.
+pub fn app_data_dir(installed: PathBuf) -> PathBuf {
+    resolve_data_dir(current_exe_dir().ok().as_deref(), installed, is_portable_build())
+}
+
+#[cfg(any(windows, test))]
 pub fn normalize_dir_key(path: &Path) -> String {
     let raw = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     let s = raw.to_string_lossy().replace('\\', "/");
@@ -90,7 +134,7 @@ pub fn normalize_dir_key(path: &Path) -> String {
     }
 }
 
-#[cfg(any(feature = "portable", test))]
+#[cfg(any(windows, test))]
 pub fn portable_instance_id_for_dir(dir: &Path) -> String {
     let key = normalize_dir_key(dir);
     let mut hash: u64 = 0xcbf29ce484222325;
@@ -116,12 +160,11 @@ pub fn portable_data_dir() -> Result<PathBuf, String> {
     Ok(current_exe_dir()?.join("data"))
 }
 
-#[cfg(feature = "portable")]
+/// WebView2 user data folder of a portable copy (`<exe_dir>/data/webview`).
 pub fn portable_webview_dir() -> Result<PathBuf, String> {
     Ok(portable_data_dir()?.join("webview"))
 }
 
-#[cfg(any(feature = "portable", test))]
 pub fn probe_writable_data_dir(data_dir: &Path) -> Result<(), String> {
     std::fs::create_dir_all(data_dir)
         .map_err(|e| format!("Cannot create portable data directory '{}': {e}", data_dir.display()))?;
@@ -152,35 +195,27 @@ mod win_impl {
     use super::*;
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
-    #[cfg(feature = "portable")]
     use tauri::{AppHandle, Emitter, Manager};
     use windows::core::PCWSTR;
-    #[cfg(feature = "portable")]
     use windows::Win32::Foundation::{
         CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, HWND, LPARAM, LRESULT, WPARAM,
     };
-    #[cfg(feature = "portable")]
     use windows::Win32::Networking::WinHttp::{
         WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryHeaders,
         WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest,
         WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_FLAG_SECURE, WINHTTP_QUERY_FLAG_NUMBER,
         WINHTTP_QUERY_STATUS_CODE,
     };
-    #[cfg(feature = "portable")]
     use windows::Win32::System::DataExchange::COPYDATASTRUCT;
-    #[cfg(feature = "portable")]
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::System::Registry::{
         RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegDeleteValueW, RegOpenKeyExW,
         RegQueryValueExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, REG_NONE,
         REG_OPTION_NON_VOLATILE, REG_SZ, REG_VALUE_TYPE,
     };
-    #[cfg(feature = "portable")]
     use windows::Win32::System::Registry::HKEY_LOCAL_MACHINE;
-    #[cfg(feature = "portable")]
     use windows::Win32::System::Threading::{CreateMutexW, ReleaseMutex};
     use windows::Win32::UI::Shell::{SHChangeNotify, SHCNE_ASSOCCHANGED, SHCNF_FLUSH};
-    #[cfg(feature = "portable")]
     use windows::Win32::UI::WindowsAndMessaging::{
         AllowSetForegroundWindow, CreateWindowExW, DefWindowProcW, DestroyWindow, FindWindowW,
         GetWindowLongPtrW, GetWindowThreadProcessId, MessageBoxW, RegisterClassExW,
@@ -190,30 +225,23 @@ mod win_impl {
         WS_EX_TRANSPARENT, WS_OVERLAPPED, WS_POPUP, WS_VISIBLE,
     };
 
-    #[cfg(feature = "portable")]
     const WEBVIEW2_CLIENT_GUID: &str = "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
-    #[cfg(feature = "portable")]
     const WEBVIEW2_BOOTSTRAPPER_HOST: &str = "go.microsoft.com";
-    #[cfg(feature = "portable")]
     const WEBVIEW2_BOOTSTRAPPER_PATH: &str = "/fwlink/p/?LinkId=2124703";
     const PROGID_PREFIX: &str = "Folio.Portable";
     const BACKUP_VALUE_NAME: &str = "Folio.Portable_backup";
     const CLASSES_SUBKEY: &str = "Software\\Classes";
-    #[cfg(feature = "portable")]
     const WMCOPYDATA_SINGLE_INSTANCE_DATA_NUL: usize = 1543;
-    #[cfg(feature = "portable")]
     const FORWARD_TIMEOUT_MS: u32 = 10_000;
 
     fn encode_wide(s: impl AsRef<OsStr>) -> Vec<u16> {
         s.as_ref().encode_wide().chain(std::iter::once(0)).collect()
     }
 
-    #[cfg(feature = "portable")]
     fn is_ukrainian_region() -> bool {
         crate::read_user_region().eq_ignore_ascii_case("UA")
     }
 
-    #[cfg(feature = "portable")]
     fn show_message_box(title: &str, body: &str, style: MESSAGEBOX_STYLE) -> i32 {
         let title_w = encode_wide(title);
         let body_w = encode_wide(body);
@@ -409,7 +437,6 @@ mod win_impl {
         }
     }
 
-    #[cfg(feature = "portable")]
     pub fn is_webview2_installed() -> bool {
         let candidates = [
             (
@@ -436,7 +463,6 @@ mod win_impl {
         false
     }
 
-    #[cfg(feature = "portable")]
     fn download_webview2_bootstrapper(target_path: &Path) -> Result<(), String> {
         let agent = encode_wide("Folio-Portable-Setup/1.0");
         let host = encode_wide(WEBVIEW2_BOOTSTRAPPER_HOST);
@@ -536,7 +562,6 @@ mod win_impl {
         result
     }
 
-    #[cfg(feature = "portable")]
     pub fn ensure_webview2_or_prompt() -> Result<(), String> {
         if is_webview2_installed() {
             return Ok(());
@@ -606,7 +631,6 @@ mod win_impl {
         }
     }
 
-    #[cfg(feature = "portable")]
     pub fn show_readonly_error(data_dir: &Path, err: &str) {
         let uk = is_ukrainian_region();
         let (title, body) = if uk {
@@ -809,17 +833,13 @@ mod win_impl {
         Ok(())
     }
 
-    #[cfg(feature = "portable")]
     pub struct PortableMutexGuard {
         handle: HANDLE,
     }
 
-    #[cfg(feature = "portable")]
     unsafe impl Send for PortableMutexGuard {}
-    #[cfg(feature = "portable")]
     unsafe impl Sync for PortableMutexGuard {}
 
-    #[cfg(feature = "portable")]
     impl Drop for PortableMutexGuard {
         fn drop(&mut self) {
             if !self.handle.is_invalid() {
@@ -831,17 +851,13 @@ mod win_impl {
         }
     }
 
-    #[cfg(feature = "portable")]
     pub struct SingleInstanceWindowGuard {
         hwnd: isize,
     }
 
-    #[cfg(feature = "portable")]
     unsafe impl Send for SingleInstanceWindowGuard {}
-    #[cfg(feature = "portable")]
     unsafe impl Sync for SingleInstanceWindowGuard {}
 
-    #[cfg(feature = "portable")]
     impl Drop for SingleInstanceWindowGuard {
         fn drop(&mut self) {
             if self.hwnd != 0 {
@@ -852,13 +868,11 @@ mod win_impl {
         }
     }
 
-    #[cfg(feature = "portable")]
     pub enum MutexAcquireResult {
         Primary(PortableMutexGuard),
         ForwardedToExisting,
     }
 
-    #[cfg(feature = "portable")]
     pub fn acquire_or_forward_single_instance(exe_dir: &Path) -> MutexAcquireResult {
         let id = portable_instance_id_for_dir(exe_dir);
         let class_name = encode_wide(format!("{id}-sic"));
@@ -928,12 +942,10 @@ mod win_impl {
         }
     }
 
-    #[cfg(feature = "portable")]
     struct InstanceWindowUserData {
         app: AppHandle,
     }
 
-    #[cfg(feature = "portable")]
     unsafe extern "system" fn instance_window_proc(
         hwnd: HWND,
         msg: u32,
@@ -979,7 +991,6 @@ mod win_impl {
         }
     }
 
-    #[cfg(feature = "portable")]
     fn handle_forwarded_launch(app: &AppHandle, argv: Vec<String>, cwd: &str) {
         let mut paths = Vec::new();
         let state = app.state::<crate::AppState>();
@@ -1007,7 +1018,6 @@ mod win_impl {
         }
     }
 
-    #[cfg(feature = "portable")]
     pub fn create_single_instance_window(
         app: &AppHandle,
         exe_dir: &Path,
@@ -1164,7 +1174,7 @@ mod non_win_impl {
 
     pub fn portable_info() -> Result<PortableInfo, String> {
         Ok(PortableInfo {
-            is_portable: is_portable_build(),
+            is_portable: is_portable_runtime(),
             data_dir: None,
             exe_path: None,
             categories: Vec::new(),
@@ -1192,11 +1202,70 @@ mod tests {
     use super::*;
     use std::collections::HashSet;
 
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("folio-portable-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn installed_copy_keeps_the_user_data_folder() {
+        let root = temp_dir("installed");
+        let installed = PathBuf::from("installed-app-data");
+        assert_eq!(resolve_data_dir(Some(&root), installed.clone(), false), installed);
+        assert_eq!(resolve_data_dir(None, installed.clone(), false), installed);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn portable_marker_keeps_data_beside_the_executable() {
+        let root = temp_dir("marker");
+        std::fs::write(root.join(PORTABLE_MARKER), b"Folio portable
+").unwrap();
+        let installed = PathBuf::from("installed-app-data");
+        assert!(detect_portable(false, Some(&root)));
+        assert_eq!(resolve_data_dir(Some(&root), installed, false), root.join("data"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn feature_build_is_portable_without_a_marker() {
+        let root = temp_dir("feature");
+        let installed = PathBuf::from("installed-app-data");
+        assert!(!root.join(PORTABLE_MARKER).exists());
+        assert!(detect_portable(true, Some(&root)));
+        assert_eq!(resolve_data_dir(Some(&root), installed.clone(), true), root.join("data"));
+        // Without an executable directory there is nowhere beside it to store data.
+        assert_eq!(resolve_data_dir(None, installed.clone(), true), installed);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn marker_must_be_a_file_beside_the_executable() {
+        let root = temp_dir("marker-dir");
+        std::fs::create_dir_all(root.join(PORTABLE_MARKER)).unwrap();
+        assert!(!detect_portable(false, Some(&root)));
+        assert!(!detect_portable(false, None));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn portable_webview_dir_lives_inside_portable_data() {
+        let dir = portable_webview_dir().unwrap();
+        assert!(dir.ends_with(Path::new("data").join("webview")));
+    }
+
     #[test]
     fn portable_instance_ids_differ_by_directory() {
-        let a = portable_instance_id_for_dir(Path::new(r"C:\FolioPortableA"));
-        let b = portable_instance_id_for_dir(Path::new(r"C:\FolioPortableB"));
-        let a_upper = portable_instance_id_for_dir(Path::new(r"c:/folioportablea/"));
+        let (dir_a, dir_b, dir_a_upper) = if cfg!(windows) {
+            (r"C:\FolioPortableA", r"C:\FolioPortableB", r"c:/folioportablea/")
+        } else {
+            ("/opt/FolioPortableA", "/opt/FolioPortableB", "/opt/FolioPortableA/")
+        };
+        let a = portable_instance_id_for_dir(Path::new(dir_a));
+        let b = portable_instance_id_for_dir(Path::new(dir_b));
+        let a_upper = portable_instance_id_for_dir(Path::new(dir_a_upper));
         assert_ne!(a, b);
         assert_eq!(a, a_upper);
         assert!(a.starts_with("app.folio.local.portable."));
@@ -1232,9 +1301,13 @@ mod tests {
 
     #[test]
     fn resolve_arg_path_handles_relative_and_absolute() {
-        let rel = resolve_arg_path(r"C:\Docs", "test.docx");
-        assert_eq!(rel, PathBuf::from(r"C:\Docs\test.docx"));
-        let abs = resolve_arg_path(r"C:\Docs", r"D:\Other\file.xlsx");
-        assert_eq!(abs, PathBuf::from(r"D:\Other\file.xlsx"));
+        let cwd = if cfg!(windows) { r"C:\Docs" } else { "/docs" };
+        let rel = resolve_arg_path(cwd, "test.docx");
+        assert_eq!(rel, PathBuf::from(cwd).join("test.docx"));
+        let abs_str = if cfg!(windows) { r"D:\Other\file.xlsx" } else { "/other/file.xlsx" };
+        let abs = resolve_arg_path(cwd, abs_str);
+        assert_eq!(abs, PathBuf::from(abs_str));
+        // An empty working directory leaves a relative argument untouched.
+        assert_eq!(resolve_arg_path("", "test.docx"), PathBuf::from("test.docx"));
     }
 }

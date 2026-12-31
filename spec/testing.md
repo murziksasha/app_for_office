@@ -99,3 +99,8 @@ Guarantees continuous integration portability so web deployments and automated t
 ### The Check
 `npm run build` succeeds cleanly, producing production bundles in `dist/`.
 
+---
+
+## Node versions and storage isolation
+
+`npm test` must pass on Node 24 and Node 25. Node 25 defines a global `localStorage` that shadows jsdom and lacks methods unless `--localstorage-file` is given, and a shared file would be shared by parallel workers. `tests/fixtures_setup.ts` therefore installs an in-memory `MemoryStorage` for `localStorage` and `sessionStorage` in every test file. Tests that wait for asynchronously registered Tauri listeners use `vi.waitFor` instead of a single timer tick.

@@ -687,7 +687,17 @@
     "applyAssociations": "Застосувати",
     "removeAllAssociations": "Видалити всі",
     "associationsApplied": "Асоціації файлів оновлено.",
-    "associationsRemoved": "Портативні асоціації файлів видалено."
+    "associationsRemoved": "Портативні асоціації файлів видалено.",
+    "checkForUpdates": "Перевірити оновлення",
+    "updatesHint": "Оновлення перевіряються лише на ваш запит.",
+    "updateChecking": "Перевірка оновлень…",
+    "updateUpToDate": "У вас найновіша версія Folio.",
+    "updateAvailable": "Доступна версія {{version}}.",
+    "updateInstall": "Завантажити й встановити",
+    "updateDownloading": "Завантаження оновлення… {{percent}}%",
+    "updateInstalling": "Встановлення оновлення…",
+    "updateError": "Не вдалося перевірити оновлення: {{message}}",
+    "updatesDesktopOnly": "Оновлення доступні лише в desktop-застосунку."
   },
   "theme": {
     "switchToLight": "Перемкнути на світлу тему",
