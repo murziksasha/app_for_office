@@ -23,6 +23,8 @@ import { isArchiveName } from './drive/model';
 import { i18n, t } from './i18n/instance';
 import { saveEditorContent } from './files/save';
 import { clearDraft, getAllDrafts, saveDraft } from './files/drafts';
+import { useAutosave } from './recovery/useAutosave';
+import { RecoveryDialog } from './shell/RecoveryDialog';
 import { saveVersionSnapshot } from './files/history';
 import { addRecentFile, getRecentFiles, removeRecentFile } from './files/recent';
 import {
@@ -59,9 +61,11 @@ import { htmlToDocument } from './document/model';
 import { applyPageSetup, clampPageSetup } from './document/pageSetup';
 import { markdownToHtml, plainTextToHtml } from './document/textMdHtml';
 import { importCsvTsv } from './spreadsheet/adapters';
-import { applyEdit, blankTab, dirtyImageTab, dirtyPdfTab, draftContent, newTabId, stampClean, tabFromDraft } from './files/tabs';
+import { applyEdit, blankTab, dirtyImageTab, dirtyPdfTab, draftContent, newTabId, stampClean, tabFromDraft, editorPayload, sheetsFromDraft } from './files/tabs';
 import { getTemplateById } from './templates';
-import { exportPdf } from './pdf/exportPdf';
+import { getGalleryTemplateById } from './templates/gallery';
+import { getUserTemplates, isUserTemplateId, saveUserTemplate } from './templates/userTemplates';
+import { SaveTemplateDialog } from './templates/SaveTemplateDialog';
 import { PdfToolsDialog } from './pdf/PdfToolsDialog';
 import { DiffModal } from './document/DiffModal';
 import { MailMergeDialog } from './document/MailMergeDialog';
@@ -89,6 +93,8 @@ import type { EditorFindRequest, TabSearchHit } from './shell/tabSearch';
 import { TabStrip } from './shell/TabStrip';
 import { DriveView } from './drive/DriveView';
 import { PrintView } from './shell/PrintView';
+import { PrintExportDialog, type PrintDialogMode, type PrintExportRequest } from './shell/PrintExportDialog';
+import { printRenderedPages, renderPdfForPrint } from './pdf/printPages';
 import type { SlideCommandState, SlideEditorHandle } from './slides/SlideEditor';
 import type { ImageEditorHandle } from './image/ImageViewer';
 import type { WorkbookInstance } from '@fortune-sheet/react';
@@ -127,6 +133,9 @@ export const App: React.FC = () => {
   const [homeOpen, setHomeOpen] = useState(false);
   const [driveOpen, setDriveOpen] = useState(false);
   const [archiveRequest, setArchiveRequest] = useState<string | null>(null);
+  const [revealRequest, setRevealRequest] = useState<string | null>(null);
+  const [revealNonce, setRevealNonce] = useState(0);
+  const [templateNameDraft, setTemplateNameDraft] = useState<string | null>(null);
   const [archiveNonce, setArchiveNonce] = useState(0);
   const [documentEditorInstance, setDocumentEditorInstance] = useState<any>(null);
   const [zoom, setZoom] = useState<number>(100);
@@ -190,6 +199,7 @@ export const App: React.FC = () => {
   const [mailMergeOpen, setMailMergeOpen] = useState(false);
   const [handoutOpen, setHandoutOpen] = useState(false);
   const [printJob, setPrintJob] = useState<{ tab: EditorState; scope: 'current' | 'all' } | null>(null);
+  const [printDialog, setPrintDialog] = useState<{ tab: EditorState; mode: PrintDialogMode } | null>(null);
   const [findSignal, setFindSignal] = useState(0);
   const [tabSearchOpen, setTabSearchOpen] = useState(false);
   const [pendingFind, setPendingFind] = useState<(EditorFindRequest & { tabId: string }) | null>(null);
@@ -306,6 +316,23 @@ export const App: React.FC = () => {
     }
   };
 
+  const autosave = useAutosave({
+    tabs,
+    tabsRef,
+    snapshotTabs: () => snapshotTabs(),
+    restoreTab: (tab) => {
+      if (tabsRef.current.some((item) => item.id === tab.id)) return;
+      commit([...tabsRef.current, tab]);
+    },
+    replaceTab: (saved) => {
+      commit(tabsRef.current.map((item) => (item.id === saved.id ? saved : item)));
+    },
+    onAutosaved: () => {
+      void refreshLists();
+      setLastSavedTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+    },
+  });
+
   const refreshLists = useCallback(async () => {
     setRecentFiles(await getRecentFiles());
     setDrafts(await getAllDrafts());
@@ -381,7 +408,7 @@ export const App: React.FC = () => {
     const dirtyTabs = tabs.filter(
       (tab) => tab.isDirty && tab.id && (tab.kind === 'document' || tab.kind === 'spreadsheet' || tab.kind === 'presentation')
     );
-    if (dirtyTabs.length === 0) return;
+    if (dirtyTabs.length === 0 || !autosave.autosaveSettings.enabled) return;
     const timers = dirtyTabs.map((tab) =>
       window.setTimeout(() => {
         saveDraft({
@@ -403,7 +430,7 @@ export const App: React.FC = () => {
       }, 1500)
     );
     return () => timers.forEach((timer) => window.clearTimeout(timer));
-  }, [tabs, refreshLists]);
+  }, [tabs, refreshLists, autosave.autosaveSettings.enabled]);
 
   const snapshotTabs = (): TabRef[] =>
     tabsRef.current
@@ -996,6 +1023,7 @@ export const App: React.FC = () => {
       for (const tab of tabsRef.current) {
         if (tab.id) await clearDraft(tab.id);
       }
+      await autosave.markCleanShutdown();
       return true;
     } finally {
       busyRef.current = false;
@@ -1131,10 +1159,67 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('keydown', onKey);
   }, [choice, showSaveAs, showImportReport, tabSearchOpen]);
 
+  const createFromUserTemplate = async (templateId: string, kind: DocumentKind) => {
+    const template = (await getUserTemplates()).find((item) => item.id === templateId);
+    if (!template) {
+      createNew(kind);
+      return;
+    }
+    const fileName = nextFileName(
+      template.kind,
+      tabsRef.current.map((item) => item.fileName),
+    );
+    const format = template.kind === 'spreadsheet' ? 'xlsx' : template.kind === 'presentation' ? 'pptx' : 'docx';
+    const book = template.kind === 'spreadsheet' ? sheetsFromDraft(template.content) : {};
+    const tab: EditorState = {
+      id: newTabId(),
+      kind: template.kind,
+      fileName,
+      format,
+      isDirty: true,
+      documentContent: template.kind === 'document' ? (structuredClone(template.content) as any) : undefined,
+      spreadsheetData: template.kind === 'spreadsheet' ? (structuredClone(book.sheets ?? []) as any) : undefined,
+      spreadsheetNames: template.kind === 'spreadsheet' && book.names ? structuredClone(book.names) : undefined,
+      presentationData: template.kind === 'presentation' ? (structuredClone(template.content) as any) : undefined,
+    };
+    commit([...tabsRef.current, tab], tab.id || null);
+  };
+
+  const saveActiveAsTemplate = async () => {
+    const tab = tabsRef.current.find((item) => item.id === activeRef.current);
+    if (!tab || (tab.kind !== 'document' && tab.kind !== 'spreadsheet' && tab.kind !== 'presentation')) return;
+    setTemplateNameDraft(tab.fileName.replace(/\.[^.]+$/, ''));
+  };
+
+  const confirmSaveAsTemplate = async (name: string) => {
+    setTemplateNameDraft(null);
+    const tab = tabsRef.current.find((item) => item.id === activeRef.current);
+    if (!tab || (tab.kind !== 'document' && tab.kind !== 'spreadsheet' && tab.kind !== 'presentation')) return;
+    let content: unknown = editorPayload(tab);
+    if (tab.kind === 'spreadsheet' && Array.isArray(content)) content = structuredClone(content);
+    try {
+      await saveUserTemplate({ kind: tab.kind, name, content });
+      await ask(t('templates.saveAsTemplate'), t('templates.savedAsTemplate', { name: name.trim() }), ['OK']);
+    } catch (err: any) {
+      await ask(t('templates.saveAsTemplate'), err?.message || String(err), ['OK']);
+    }
+  };
+
+  const showInDrive = (path: string | undefined) => {
+    if (!path) return;
+    setRevealRequest(path);
+    setRevealNonce((value) => value + 1);
+    openDrive();
+  };
+
   const createNew = (kind: DocumentKind, templateId?: string) => {
+    if (templateId && isUserTemplateId(templateId)) {
+      void createFromUserTemplate(templateId, kind);
+      return;
+    }
     let tab: EditorState;
     if (templateId) {
-      const template = getTemplateById(templateId);
+      const template = getGalleryTemplateById(templateId) ?? getTemplateById(templateId);
       if (template) {
         const fileName = nextFileName(
           template.kind,
@@ -1238,13 +1323,13 @@ export const App: React.FC = () => {
       if (!tab) return;
       const count = tab.kind === 'spreadsheet' ? tab.spreadsheetData?.length || 1 : tab.kind === 'presentation' ? tab.presentationData?.slides.length || 1 : tab.kind === 'pdf' ? pdfCount : 1;
       let scope: 'current' | 'all' = tab.kind === 'spreadsheet' ? 'current' : 'all';
-      if (tab.kind !== 'document' && tab.kind !== 'image' && printScopeNeeded(tab.kind, count)) {
+      if (tab.kind === 'pdf' && printScopeNeeded(tab.kind, count)) {
         const selected = printScopeFromChoice(await ask(t('dialog.print'), t('dialog.printBody', { name: tab.fileName }), printButtons(tab.kind)));
         if (selected === 'cancel') return;
         scope = selected;
       }
-      if (tab.kind === 'document') {
-        setPrintJob({ tab, scope: 'all' });
+      if (tab.kind === 'document' || tab.kind === 'spreadsheet' || tab.kind === 'presentation') {
+        setPrintDialog({ tab, mode: 'print' });
         return;
       }
       setPrintJob({ tab, scope });
@@ -1254,76 +1339,53 @@ export const App: React.FC = () => {
   };
 
   const savePdfActive = async () => {
-    if (busyRef.current) return;
-    busyRef.current = true;
+    const tab = tabsRef.current.find((item) => item.id === activeRef.current);
+    if (!tab || tab.kind === 'pdf' || tab.kind === 'image') return;
+    setPrintDialog({ tab, mode: 'export' });
+  };
+
+  const savePdfBytes = async (tab: EditorState, bytes: Uint8Array, omissions: string[]) => {
+    const baseName = tab.fileName.replace(/\.[^/.]+$/, '');
+    const suggested = `${baseName}.pdf`;
+    let saveName = suggested;
+    let saveHandle: FileSystemFileHandle | undefined;
+    let savePath: string | undefined;
+    if (isDesktopPlatform() || hasSaveFilePicker()) {
+      const picked = await getPlatformAdapter().pickSaveTarget(suggested, [
+        { format: 'pdf', label: 'PDF Document', extensions: ['pdf'] },
+      ]);
+      if (!picked || (!picked.path && !picked.handle)) return;
+      saveName = picked.name || suggested;
+      saveHandle = picked.handle;
+      savePath = picked.path;
+    }
     try {
-      const tab = tabsRef.current.find((item) => item.id === activeRef.current);
-      if (!tab || tab.kind === 'pdf' || tab.kind === 'image') return;
-
-      const count =
-        tab.kind === 'spreadsheet'
-          ? tab.spreadsheetData?.length || 1
-          : tab.kind === 'presentation'
-          ? tab.presentationData?.slides.length || 1
-          : 1;
-
-      let scope: 'current' | 'all' = tab.kind === 'spreadsheet' ? 'current' : 'all';
-      if (tab.kind !== 'document' && printScopeNeeded(tab.kind, count)) {
-        const choice = await ask(
-          t('dialog.exportPdf'),
-          t('dialog.exportBody', { name: tab.fileName }),
-          printButtons(tab.kind)
-        );
-        const selected = printScopeFromChoice(choice);
-        if (selected === 'cancel') return;
-        scope = selected;
+      const saveRes = await getPlatformAdapter().saveFile(bytes, saveName, 'pdf', { handle: saveHandle, path: savePath });
+      if (!saveRes.success) {
+        await ask(t('dialog.exportFailed'), t('dialog.exportDisk'), ['OK']);
+        return;
       }
-
-      const baseName = tab.fileName.replace(/\.[^/.]+$/, '');
-      const suggested = `${baseName}.pdf`;
-
-      let saveName = suggested;
-      let saveHandle: FileSystemFileHandle | undefined;
-      let savePath: string | undefined;
-
-      if (isDesktopPlatform() || hasSaveFilePicker()) {
-        const picked = await getPlatformAdapter().pickSaveTarget(suggested, [
-          { format: 'pdf', label: 'PDF Document', extensions: ['pdf'] },
-        ]);
-        if (!picked || (!picked.path && !picked.handle)) {
-          return;
-        }
-        saveName = picked.name || suggested;
-        saveHandle = picked.handle;
-        savePath = picked.path;
+      if (omissions.length > 0) {
+        await ask(t('dialog.exportNotices'), t('dialog.exportNoticesBody', { items: Array.from(new Set(omissions)).join('\n') }), ['OK']);
       }
+    } catch (err: any) {
+      await ask(t('dialog.exportFailed'), err?.message || t('dialog.exportError'), ['OK']);
+    }
+  };
 
-      try {
-        const { bytes, omissions } = await exportPdf(tab, { scope, slideIndex });
-
-        const saveRes = await getPlatformAdapter().saveFile(
-          bytes,
-          saveName,
-          'pdf',
-          { handle: saveHandle, path: savePath }
-        );
-        if (!saveRes.success) {
-          await ask(t('dialog.exportFailed'), t('dialog.exportDisk'), ['OK']);
-          return;
-        }
-
-        if (omissions.length > 0) {
-          await ask(
-            t('dialog.exportNotices'),
-            t('dialog.exportNoticesBody', { items: Array.from(new Set(omissions)).join('\n') }),
-            ['OK']
-          );
-        }
-      } catch (err: any) {
-        await ask(t('dialog.exportFailed'), err?.message || t('dialog.exportError'), ['OK']);
-      }
-    } finally {
-      busyRef.current = false;
+  const confirmPrintDialog = async (request: PrintExportRequest, mode: PrintDialogMode) => {
+    const job = printDialog;
+    setPrintDialog(null);
+    if (!job) return;
+    if (mode === 'export') {
+      await savePdfBytes(job.tab, request.bytes, request.omissions);
+      return;
+    }
+    try {
+      const pages = await renderPdfForPrint(request.bytes);
+      printRenderedPages(pages, () => {});
+    } catch (err: any) {
+      await ask(t('dialog.exportFailed'), err?.message || t('dialog.exportError'), ['OK']);
     }
   };
 
@@ -1573,6 +1635,9 @@ export const App: React.FC = () => {
             onClose={closeDrive}
             archivePath={archiveRequest}
             archiveNonce={archiveNonce}
+            revealPath={revealRequest}
+            revealNonce={revealNonce}
+            onOpenRecent={(item) => void openRecent(item)}
           />
         </div>
       )}
@@ -1587,6 +1652,7 @@ export const App: React.FC = () => {
           onOpenSettings={() => setSettingsOpen(true)}
           onOpenDrive={openDrive}
           listsRevision={listsRevision}
+          onShowInDrive={(item) => showInDrive(item.path)}
         />
       ) : activeTab && !(driveOpen && !activeId) ? (
         <>
@@ -1619,6 +1685,12 @@ export const App: React.FC = () => {
             onUpdateMetadata={updateActiveMetadata}
             onRestoreSnapshot={restoreSnapshotToActive}
             onOpenDrive={openDrive}
+            onSaveAsTemplate={() => void saveActiveAsTemplate()}
+            onShowInDrive={() => {
+              const tab = tabsRef.current.find((item) => item.id === activeRef.current);
+              showInDrive(tab?.filePath || tab?.path);
+            }}
+            onRevealRecent={(item) => showInDrive(item.path)}
             slideCommands={slideCommands}
             imageCommands={imageCommands}
             slideState={slideState}
@@ -1969,6 +2041,19 @@ export const App: React.FC = () => {
           onClose={() => setShareSessionOpen(false)}
         />
       )}
+      {templateNameDraft !== null && (
+        <SaveTemplateDialog initialName={templateNameDraft} onSave={(name) => void confirmSaveAsTemplate(name)} onCancel={() => setTemplateNameDraft(null)} />
+      )}
+      {autosave.recoveryOpen && autosave.recoveryItems.length > 0 && (
+        <RecoveryDialog
+          items={autosave.recoveryItems}
+          onRestore={(item) => void autosave.restoreRecovery(item)}
+          onDiscard={(item) => void autosave.discardRecovery(item)}
+          onRestoreAll={() => void autosave.restoreAllRecovery()}
+          onDiscardAll={() => void autosave.discardAllRecovery()}
+          onClose={() => autosave.setRecoveryOpen(false)}
+        />
+      )}
       <ShortcutPanel
         open={showShortcuts}
         onClose={() => setShowShortcuts(false)}
@@ -1998,6 +2083,15 @@ export const App: React.FC = () => {
           });
         }}
       />
+      {printDialog && (
+        <PrintExportDialog
+          tab={printDialog.tab}
+          mode={printDialog.mode}
+          slideIndex={slideIndex}
+          onCancel={() => setPrintDialog(null)}
+          onConfirm={confirmPrintDialog}
+        />
+      )}
       {printJob && (
         <PrintView
           tab={printJob.tab}

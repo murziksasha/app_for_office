@@ -1,4 +1,5 @@
 mod portable;
+mod recovery;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -7,11 +8,11 @@ use std::sync::Mutex;
 
 mod archive;
 mod drive;
+mod app_store;
 mod network;
 mod sync;
 mod win_shell;
 use tauri::{Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
-#[cfg(not(feature = "portable"))]
 use tauri_plugin_single_instance::init as single_instance_init;
 
 #[cfg(windows)]
@@ -19,8 +20,6 @@ mod win_drop;
 
 static WINDOW_SEQ: AtomicU64 = AtomicU64::new(1);
 
-const PORTABLE_MARKER: &str = "portable.txt";
-const PORTABLE_IDENTIFIER: &str = "app.folio.portable";
 
 #[derive(Debug)]
 struct FolioSetupError(String);
@@ -32,32 +31,6 @@ impl std::fmt::Display for FolioSetupError {
 }
 
 impl std::error::Error for FolioSetupError {}
-
-fn exe_directory() -> Option<PathBuf> {
-    std::env::current_exe()
-        .ok()
-        .and_then(|path| path.parent().map(|dir| dir.to_path_buf()))
-}
-
-fn portable_marker_present(dir: &Path) -> bool {
-    dir.join(PORTABLE_MARKER).is_file()
-}
-
-/// Installed Folio uses the per-user app data folder. A folder with `portable.txt` beside the
-/// executable uses `data` in that same folder, so the copy can move to another machine.
-fn resolve_data_dir(exe_directory: Option<&Path>, installed: PathBuf) -> PathBuf {
-    if let Some(dir) = exe_directory {
-        if portable_marker_present(dir) {
-            return dir.join("data");
-        }
-    }
-    installed
-}
-
-fn folio_data_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-    let installed = app.path().app_data_dir().map_err(|err| err.to_string())?;
-    Ok(resolve_data_dir(exe_directory().as_deref(), installed))
-}
 
 fn normalize_path_key(path: &str) -> String {
     let normalized = path.replace('\\', "/");
@@ -95,15 +68,20 @@ pub struct PathStatus {
     pub len: Option<u64>,
 }
 
-fn resolve_app_data_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-    #[cfg(feature = "portable")]
-    {
-        let _ = app;
-        portable::portable_data_dir()
-    }
-    #[cfg(not(feature = "portable"))]
-    {
-        folio_data_dir(app)
+/// Single data-directory resolution for installed and portable copies.
+/// Portable mode (Cargo feature `portable` or a `portable.txt` marker beside the
+/// executable) is decided in `portable.rs`.
+pub(crate) fn resolve_app_data_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    let installed = app.path().app_data_dir().map_err(|err| err.to_string())?;
+    Ok(portable::app_data_dir(installed))
+}
+
+/// WebView2 user data folder for windows of a portable copy, or `None` for an installed copy.
+fn portable_webview_dir_if_portable() -> Result<Option<PathBuf>, String> {
+    if portable::is_portable_runtime() {
+        portable::portable_webview_dir().map(Some)
+    } else {
+        Ok(None)
     }
 }
 
@@ -196,8 +174,11 @@ mod path_grant_tests {
         let state = AppState::default();
         state.set_window_paths("main", vec![r"C:\Docs\Alpha.docx".to_string()]);
         state.set_window_paths("folio-win-1", vec![r"C:\Docs\Beta.xlsx".to_string()]);
+        // Windows paths compare case-insensitively; other platforms keep the case.
+        let owner = if cfg!(windows) { Some("main".to_string()) } else { None };
+        assert_eq!(state.find_path_owner("c:/docs/alpha.docx"), owner);
         assert_eq!(
-            state.find_path_owner("c:/docs/alpha.docx"),
+            state.find_path_owner("C:/Docs/Alpha.docx"),
             Some("main".to_string())
         );
         assert_eq!(
@@ -543,15 +524,13 @@ fn folio_detach_tab(
         .unwrap()
         .insert(label.clone(), payload_json);
     let url = WebviewUrl::App(format!("index.html?window={}", label).into());
-    #[cfg_attr(not(feature = "portable"), allow(unused_mut))]
     let mut builder = WebviewWindowBuilder::new(&app, &label, url)
         .title(if title.trim().is_empty() { "Folio".to_string() } else { title })
         .inner_size(1200.0, 800.0)
         .min_inner_size(960.0, 640.0)
         .resizable(true);
-    #[cfg(feature = "portable")]
-    {
-        builder = builder.data_directory(portable::portable_webview_dir()?);
+    if let Some(webview_dir) = portable_webview_dir_if_portable()? {
+        builder = builder.data_directory(webview_dir);
     }
     builder
         .build()
@@ -599,9 +578,8 @@ fn folio_create_aux_window(
     if fullscreen.unwrap_or(false) {
         builder = builder.fullscreen(true);
     }
-    #[cfg(feature = "portable")]
-    {
-        builder = builder.data_directory(portable::portable_webview_dir()?);
+    if let Some(webview_dir) = portable_webview_dir_if_portable()? {
+        builder = builder.data_directory(webview_dir);
     }
     builder.build().map_err(|err| {
         state.pending_windows.lock().unwrap().remove(&label);
@@ -810,7 +788,7 @@ fn ocr_bytes_impl(_bytes: &[u8]) -> Result<String, String> {
 
 #[tauri::command]
 fn folio_portable_info() -> Result<portable::PortableInfo, String> {
-    if portable::is_portable_build() {
+    if portable::is_portable_runtime() {
         portable::portable_info()
     } else {
         Ok(portable::PortableInfo {
@@ -824,7 +802,7 @@ fn folio_portable_info() -> Result<portable::PortableInfo, String> {
 
 #[tauri::command]
 fn folio_portable_apply_associations(categories: Vec<String>) -> Result<portable::PortableInfo, String> {
-    if !portable::is_portable_build() {
+    if !portable::is_portable_runtime() {
         return Err("File association management is only available in portable builds.".to_string());
     }
     portable::apply_associations(categories)
@@ -832,7 +810,7 @@ fn folio_portable_apply_associations(categories: Vec<String>) -> Result<portable
 
 #[tauri::command]
 fn folio_portable_remove_associations() -> Result<portable::PortableInfo, String> {
-    if !portable::is_portable_build() {
+    if !portable::is_portable_runtime() {
         return Err("File association management is only available in portable builds.".to_string());
     }
     portable::remove_all_associations()
@@ -875,8 +853,12 @@ fn folio_drive_settings_write(app: tauri::AppHandle, json: String) -> Result<(),
 }
 
 pub fn run() {
-    #[cfg(all(feature = "portable", windows))]
-    let _portable_mutex_guard = {
+    // Every portable copy (feature build or `portable.txt` marker) uses the same startup:
+    // writable `data` folder beside the executable, WebView2 check, and a single instance
+    // per portable folder that is separate from an installed Folio.
+    let portable_runtime = portable::is_portable_runtime();
+    #[cfg(windows)]
+    let _portable_mutex_guard = if portable_runtime {
         let exe_dir = match portable::current_exe_dir() {
             Ok(dir) => dir,
             Err(_) => return,
@@ -890,9 +872,11 @@ pub fn run() {
             return;
         }
         match portable::acquire_or_forward_single_instance(&exe_dir) {
-            portable::MutexAcquireResult::Primary(guard) => guard,
+            portable::MutexAcquireResult::Primary(guard) => Some(guard),
             portable::MutexAcquireResult::ForwardedToExisting => return,
         }
+    } else {
+        None
     };
 
     let app_state = AppState::default();
@@ -912,27 +896,21 @@ pub fn run() {
     *app_state.launch_paths.lock().unwrap() = launch_paths;
 
     let mut context = tauri::generate_context!();
-    #[cfg(not(feature = "portable"))]
-    {
-        let portable = exe_directory()
-            .as_deref()
-            .map(portable_marker_present)
-            .unwrap_or(false);
-        if portable {
-            context.config_mut().identifier = PORTABLE_IDENTIFIER.to_string();
-            for window in &mut context.config_mut().app.windows {
-                window.create = false;
-            }
-        }
+    if portable_runtime {
+        // Kept for compatibility with existing portable.txt copies and their WebView profile name.
+        context.config_mut().identifier = portable::PORTABLE_IDENTIFIER.to_string();
     }
+
 
     let builder = tauri::Builder::default()
         .manage(app_state)
         .setup(|app| {
-            #[cfg(all(feature = "portable", windows))]
-            if let Ok(exe_dir) = portable::current_exe_dir() {
-                let guard = portable::create_single_instance_window(app.handle(), &exe_dir);
-                app.manage(guard);
+            #[cfg(windows)]
+            if portable::is_portable_runtime() {
+                if let Ok(exe_dir) = portable::current_exe_dir() {
+                    let guard = portable::create_single_instance_window(app.handle(), &exe_dir);
+                    app.manage(guard);
+                }
             }
             if let Ok(root) = resolve_app_data_dir(app.handle()) {
                 if let Ok(bytes) = std::fs::read(root.join("trusted_paths.json")) {
@@ -950,17 +928,8 @@ pub fn run() {
             }
             if let Some(window_config) = app.config().app.windows.first() {
                 let mut win_builder = WebviewWindowBuilder::from_config(app.handle(), window_config)?;
-                #[cfg(feature = "portable")]
-                {
-                    let wv_dir = portable::portable_webview_dir()
-                        .map_err(std::io::Error::other)?;
-                    win_builder = win_builder.data_directory(wv_dir);
-                }
-                #[cfg(not(feature = "portable"))]
-                if app.config().identifier == PORTABLE_IDENTIFIER {
-                    let webview_data = folio_data_dir(app.handle())
-                        .map_err(FolioSetupError)?
-                        .join("webview");
+                if portable::is_portable_runtime() {
+                    let webview_data = portable::portable_webview_dir().map_err(FolioSetupError)?;
                     std::fs::create_dir_all(&webview_data)?;
                     win_builder = win_builder.data_directory(webview_data);
                 }
@@ -971,8 +940,17 @@ pub fn run() {
             Ok(())
         });
 
-    #[cfg(not(feature = "portable"))]
-    let builder = builder.plugin(single_instance_init(|app, argv, cwd| {
+    // Portable copies use the per-folder mutex and message window above instead.
+    // Auto-update (checked only from Settings -> About) and relaunch after installing.
+    #[cfg(desktop)]
+    let builder = builder
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init());
+
+    let builder = if portable_runtime {
+        builder
+    } else {
+        builder.plugin(single_instance_init(|app, argv, cwd| {
         let mut paths = Vec::new();
         for arg in argv.iter().skip(1) {
             let p = portable::resolve_arg_path(&cwd, arg);
@@ -998,7 +976,8 @@ pub fn run() {
                 let _ = window.emit("folio://open-files", serde_json::json!({ "paths": paths }));
             }
         }
-    }));
+    }))
+    };
 
     builder
         .on_window_event(|window, event| {
@@ -1044,6 +1023,10 @@ pub fn run() {
             folio_portable_apply_associations,
             folio_portable_remove_associations,
             folio_open_data_dir,
+            recovery::folio_recovery_write,
+            recovery::folio_recovery_read,
+            recovery::folio_recovery_list,
+            recovery::folio_recovery_delete,
             win_shell::folio_drive_clipboard_copy,
             win_shell::folio_drive_clipboard_read,
             win_shell::folio_drive_clipboard_paste,
@@ -1091,6 +1074,8 @@ pub fn run() {
             drive::folio_drive_checksum,
             drive::folio_drive_batch_rename,
             drive::folio_drive_content_search,
+            app_store::folio_app_state_read,
+            app_store::folio_app_state_write,
             drive::folio_drive_run_command,
             drive::folio_drive_write_file,
             drive::folio_drive_branch_list,
@@ -1120,29 +1105,5 @@ pub fn run() {
         ])
         .run(context)
         .expect("error while running folio tauri application");
-}
-
-#[cfg(test)]
-mod portable_tests {
-    use super::*;
-
-    #[test]
-    fn installed_copy_keeps_the_user_data_folder() {
-        let installed = PathBuf::from("C:/Users/installed/AppData/folio");
-        let exe = PathBuf::from("C:/Program Files/Folio");
-        assert_eq!(resolve_data_dir(Some(&exe), installed.clone()), installed);
-        assert_eq!(resolve_data_dir(None, installed.clone()), installed);
-    }
-
-    #[test]
-    fn portable_marker_keeps_data_beside_the_executable() {
-        let root = std::env::temp_dir().join(format!("folio-portable-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
-        std::fs::write(root.join(PORTABLE_MARKER), b"Folio portable\n").unwrap();
-        let installed = PathBuf::from("C:/Users/installed/AppData/folio");
-        assert_eq!(resolve_data_dir(Some(&root), installed), root.join("data"));
-        let _ = std::fs::remove_dir_all(&root);
-    }
 }
 

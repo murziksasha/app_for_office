@@ -227,8 +227,8 @@ export async function importPptx(
                 if (pIndex > 0) text += '\n';
                 const runs = p.r ? (Array.isArray(p.r) ? p.r : [p.r]) : [];
                 runs.forEach((r: any) => {
-                  if (r.t) {
-                    const runTxt = typeof r.t === 'string' ? r.t : r.t['#text'] ? String(r.t['#text']) : '';
+                  if (r.t !== undefined && r.t !== null) {
+                    const runTxt = typeof r.t === 'string' || typeof r.t === 'number' ? String(r.t) : r.t['#text'] !== undefined ? String(r.t['#text']) : '';
                     text += runTxt;
                   }
                 });
@@ -346,8 +346,8 @@ export async function importPptx(
 
           const runs = p.r ? (Array.isArray(p.r) ? p.r : [p.r]) : [];
           runs.forEach((r: any) => {
-            if (r.t) {
-              const runTxt = typeof r.t === 'string' ? r.t : r.t['#text'] ? String(r.t['#text']) : '';
+            if (r.t !== undefined && r.t !== null) {
+              const runTxt = typeof r.t === 'string' || typeof r.t === 'number' ? String(r.t) : r.t['#text'] !== undefined ? String(r.t['#text']) : '';
               fullText += runTxt;
             }
             if (r.rPr) {
@@ -455,8 +455,8 @@ export async function importPptx(
               if (pIndex > 0) cellText += '\n';
               const rList = p.r ? (Array.isArray(p.r) ? p.r : [p.r]) : [];
               rList.forEach((r: any) => {
-                if (r.t) {
-                  const txt = typeof r.t === 'string' ? r.t : r.t['#text'] ? String(r.t['#text']) : '';
+                if (r.t !== undefined && r.t !== null) {
+                  const txt = typeof r.t === 'string' || typeof r.t === 'number' ? String(r.t) : r.t['#text'] !== undefined ? String(r.t['#text']) : '';
                   cellText += txt;
                 }
               });

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useLatest } from './useLatest';
 import { t } from '../i18n/instance';
 import { decodeText, detectEncoding, encodeText, TEXT_ENCODINGS, type TextEncoding } from './encoding';
 
@@ -40,21 +41,23 @@ export const TextEditorModal: React.FC<TextEditorModalProps> = ({
     }
   };
 
+  const latest = useLatest({ handleSave, onClose });
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
-        void handleSave();
+        void latest.current.handleSave();
       } else if (e.key === 'Escape') {
         e.preventDefault();
         if (!dirty || window.confirm(t('drive.unsavedCloseConfirm'))) {
-          onClose();
+          latest.current.onClose();
         }
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [text, encoding, dirty]);
+  }, [text, encoding, dirty, latest]);
 
   return (
     <div

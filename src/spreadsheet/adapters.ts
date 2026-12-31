@@ -1,5 +1,6 @@
 import ExcelJS from 'exceljs';
 import JSZip from 'jszip';
+import { normalizeXlsxForExcelJs } from './xlsxCompat';
 import { ImportReport, ImportWarning } from '../types';
 import { applyConditionalFormatting, type ConditionalFormatRule } from './conditionalFormat';
 import type { DataValidationRule, ValidationErrorStyle } from './dataValidation';
@@ -377,7 +378,7 @@ export async function importXlsx(
   const unknownFns = new Set<string>();
 
   const workbook = new ExcelJS.Workbook();
-  await workbook.xlsx.load(buffer);
+  await workbook.xlsx.load(await normalizeXlsxForExcelJs(buffer));
   const palette = themePalette(workbook);
   const activeTab = workbook.views?.[0]?.activeTab ?? 0;
 
@@ -558,9 +559,12 @@ export async function importXlsx(
         fitPagesWide: page.fitToPage ? Number(page.fitToWidth ?? 0) : 0,
         fitPagesTall: page.fitToPage ? Number(page.fitToHeight ?? 0) : 0,
         paperSize: page.paperSize,
+        printArea: typeof page.printArea === 'string' ? page.printArea : undefined,
+        scale: page.fitToPage ? undefined : page.scale,
+        rowBreaks: ((worksheet as any).rowBreaks || []).map((b: any) => Number(b?.id)).filter((n: number) => Number.isInteger(n) && n > 0),
       })
       : undefined;
-    const printSetup = draftPrint && (page.orientation === 'landscape' || page.fitToPage || draftPrint.paperSize != null)
+    const printSetup = draftPrint && (page.orientation === 'landscape' || page.fitToPage || draftPrint.paperSize != null || Boolean(draftPrint.printArea) || Boolean(draftPrint.rowBreaks) || draftPrint.scale != null)
       ? draftPrint
       : undefined;
 
@@ -1054,7 +1058,12 @@ export async function exportXlsx(sheets: FortuneSheetData[], names?: DefinedName
         fitToWidth: setup.fitPagesWide || (setup.fitWidth ? 1 : 0),
         fitToHeight: setup.fitPagesTall,
         ...(setup.paperSize != null ? { paperSize: setup.paperSize } : {}),
+        ...(setup.printArea ? { printArea: setup.printArea } : {}),
+        ...(!fit && setup.scale ? { scale: setup.scale } : {}),
       };
+      if (setup.rowBreaks?.length) {
+        (ws as any).rowBreaks = setup.rowBreaks.map((id) => ({ id, min: 0, max: 16383, man: 1 }));
+      }
     }
   });
 

@@ -1,6 +1,9 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+// Registering the Tauri drop listeners goes through dynamic imports, which can take
+// longer than one timer tick when the machine is busy. Wait for the condition instead.
 import { DROP_TARGET_ATTR, HOME_DRAG_EVENT } from '../src/shell/dropTarget';
 
 type DragDropPayload =
@@ -90,9 +93,7 @@ describe('desktop file drop handler & Tauri capabilities', () => {
 
     const onFiles = vi.fn();
     const stop = desktopAdapter.setupFileDropHandler(onFiles);
-    await vi.waitFor(() => {
-      expect(capturedHandler).not.toBeNull();
-    });
+    await vi.waitFor(() => expect(capturedHandler).not.toBeNull());
 
     await capturedHandler!({
       payload: { type: 'enter', paths: ['C:\\Users\\test\\Presentation1.pptx'], position: { x: 200, y: 200 } },
@@ -120,12 +121,8 @@ describe('desktop file drop handler & Tauri capabilities', () => {
 
     const stop = desktopAdapter.setupFileDropHandler(vi.fn());
     stop();
-    await vi.waitFor(() => {
-      expect(deferredResolve).not.toBeNull();
-    });
+    await vi.waitFor(() => expect(deferredResolve).not.toBeNull());
     deferredResolve!(lateUnlisten);
-    await vi.waitFor(() => {
-      expect(lateUnlisten).toHaveBeenCalledTimes(1);
-    });
+    await vi.waitFor(() => expect(lateUnlisten).toHaveBeenCalledTimes(1));
   });
 });

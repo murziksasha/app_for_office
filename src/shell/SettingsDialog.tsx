@@ -16,6 +16,13 @@ import { getLocalAuthorName, setLocalAuthorName } from './author';
 import { FontSettings } from '../fonts/FontSettings';
 import { isCollabEnabled, setCollabEnabled, COLLAB_FLAG_EVENT } from '../collab';
 import {
+  MAX_INTERVAL_SEC,
+  MIN_INTERVAL_SEC,
+  readAutosaveSettings,
+  writeAutosaveSettings,
+  type AutosaveSettings,
+} from '../recovery/settings';
+import {
   applyPortableAssociations,
   getPortableInfo,
   isDesktopPlatform,
@@ -24,6 +31,20 @@ import {
   type PortableAssocCategoryStatus,
   type PortableInfo,
 } from '../platform';
+import {
+  checkForUpdates,
+  installPendingUpdate,
+  isUpdaterSupported,
+  type UpdateInfo,
+} from '../platform/updater';
+
+type UpdateState =
+  | { kind: 'idle' }
+  | { kind: 'checking' }
+  | { kind: 'upToDate' }
+  | { kind: 'available'; update: UpdateInfo }
+  | { kind: 'installing'; percent: number | null }
+  | { kind: 'error'; message: string };
 
 const CATEGORY_LABEL_KEYS: Record<PortableAssocCategoryStatus['id'], string> = {
   documents: 'settings.assocDocuments',
@@ -56,8 +77,34 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({ onClose, onOpenS
   const [portableInfo, setPortableInfo] = useState<PortableInfo | null>(null);
   const [selectedCategories, setSelectedCategories] = useState<string[]>([]);
   const [assocBusy, setAssocBusy] = useState(false);
+  const [autosave, setAutosave] = useState<AutosaveSettings>(() => readAutosaveSettings());
   const [assocStatus, setAssocStatus] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
   const [collabFlag, setCollabFlag] = useState<boolean>(() => isCollabEnabled());
+
+  const [updateState, setUpdateState] = useState<UpdateState>({ kind: 'idle' });
+
+  const handleCheckUpdates = async () => {
+    setUpdateState({ kind: 'checking' });
+    const result = await checkForUpdates();
+    if (result.status === 'available') setUpdateState({ kind: 'available', update: result.update });
+    else if (result.status === 'up-to-date') setUpdateState({ kind: 'upToDate' });
+    else if (result.status === 'unsupported') setUpdateState({ kind: 'error', message: t('settings.updatesDesktopOnly') });
+    else setUpdateState({ kind: 'error', message: result.message });
+  };
+
+  const handleInstallUpdate = async () => {
+    setUpdateState({ kind: 'installing', percent: null });
+    try {
+      await installPendingUpdate(({ downloaded, total }) => {
+        setUpdateState({
+          kind: 'installing',
+          percent: total ? Math.min(100, Math.round((downloaded / total) * 100)) : null,
+        });
+      });
+    } catch (err) {
+      setUpdateState({ kind: 'error', message: err instanceof Error ? err.message : String(err) });
+    }
+  };
 
   useEffect(() => {
     if (!isDesktopPlatform()) return;
@@ -324,6 +371,90 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({ onClose, onOpenS
                 </button>
               </div>
             )}
+
+            {isUpdaterSupported() && (
+              <div
+                data-testid="settings-updates"
+                style={{
+                  padding: '10px 14px',
+                  backgroundColor: 'var(--folio-bg)',
+                  borderRadius: 'var(--folio-radius-md)',
+                  border: '1px solid var(--folio-border-light)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '8px',
+                  fontSize: '12px',
+                  color: 'var(--folio-ink)',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
+                  <span data-testid="settings-update-status" role="status">
+                    {updateState.kind === 'checking' && t('settings.updateChecking')}
+                    {updateState.kind === 'upToDate' && t('settings.updateUpToDate')}
+                    {updateState.kind === 'available' &&
+                      t('settings.updateAvailable', { version: updateState.update.version })}
+                    {updateState.kind === 'installing' &&
+                      (updateState.percent === null
+                        ? t('settings.updateInstalling')
+                        : t('settings.updateDownloading', { percent: updateState.percent }))}
+                    {updateState.kind === 'error' && t('settings.updateError', { message: updateState.message })}
+                    {updateState.kind === 'idle' && t('settings.updatesHint')}
+                  </span>
+                  {updateState.kind === 'available' ? (
+                    <button
+                      type="button"
+                      data-testid="settings-install-update"
+                      onClick={() => {
+                        void handleInstallUpdate();
+                      }}
+                      style={{
+                        flexShrink: 0,
+                        padding: '5px 10px',
+                        borderRadius: 4,
+                        border: '1px solid var(--folio-accent)',
+                        background: 'var(--folio-accent)',
+                        color: '#ffffff',
+                        fontSize: '12px',
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {t('settings.updateInstall')}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      data-testid="settings-check-updates"
+                      disabled={updateState.kind === 'checking' || updateState.kind === 'installing'}
+                      onClick={() => {
+                        void handleCheckUpdates();
+                      }}
+                      style={{
+                        flexShrink: 0,
+                        padding: '5px 10px',
+                        borderRadius: 4,
+                        border: '1px solid var(--folio-border)',
+                        background: 'var(--folio-panel)',
+                        color: 'var(--folio-ink)',
+                        fontSize: '12px',
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {t('settings.checkForUpdates')}
+                    </button>
+                  )}
+                </div>
+                {updateState.kind === 'available' && updateState.update.notes && (
+                  <p
+                    data-testid="settings-update-notes"
+                    style={{ margin: 0, whiteSpace: 'pre-wrap', color: 'var(--folio-ink-muted)' }}
+                  >
+                    {updateState.update.notes}
+                  </p>
+                )}
+              </div>
+            )}
           </section>
 
           {/* Section 2: General */}
@@ -449,6 +580,69 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({ onClose, onOpenS
                 }}
               />
             </div>
+          </section>
+
+          <section data-section="autosave" data-testid="settings-autosave" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            <h3
+              style={{
+                fontSize: '12px',
+                fontWeight: 700,
+                color: 'var(--folio-teal)',
+                textTransform: 'uppercase',
+                letterSpacing: '0.06em',
+                margin: 0,
+                paddingBottom: '6px',
+                borderBottom: '1px solid var(--folio-border-light)',
+              }}
+            >
+              {t('settings.autosave')}
+            </h3>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--folio-ink)' }}>
+              <input
+                type="checkbox"
+                data-testid="settings-autosave-enabled"
+                checked={autosave.enabled}
+                onChange={(e) => setAutosave(writeAutosaveSettings({ enabled: e.target.checked }))}
+              />
+              {t('settings.autosaveEnabled')}
+            </label>
+            <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, fontSize: 13, color: 'var(--folio-ink)' }}>
+              <span>{t('settings.autosaveInterval')}</span>
+              <input
+                type="number"
+                min={MIN_INTERVAL_SEC}
+                max={MAX_INTERVAL_SEC}
+                step={5}
+                data-testid="settings-autosave-interval"
+                disabled={!autosave.enabled}
+                value={autosave.intervalSec}
+                onChange={(e) => setAutosave({ ...autosave, intervalSec: Number(e.target.value) })}
+                onBlur={(e) => setAutosave(writeAutosaveSettings({ intervalSec: Number(e.target.value) }))}
+                style={{
+                  width: 80,
+                  padding: '5px 8px',
+                  borderRadius: 4,
+                  border: '1px solid var(--folio-border)',
+                  background: 'var(--folio-panel)',
+                  color: 'var(--folio-ink)',
+                  fontSize: 12,
+                }}
+              />
+            </label>
+            <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, fontSize: 13, color: 'var(--folio-ink)' }}>
+              <input
+                type="checkbox"
+                data-testid="settings-autosave-original"
+                disabled={!autosave.enabled}
+                checked={autosave.saveToOriginal}
+                onChange={(e) => setAutosave(writeAutosaveSettings({ saveToOriginal: e.target.checked }))}
+                style={{ marginTop: 3 }}
+              />
+              <span style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                {t('settings.autosaveOriginal')}
+                <span style={{ fontSize: 11, color: 'var(--folio-ink-muted)' }}>{t('settings.autosaveOriginalHint')}</span>
+              </span>
+            </label>
           </section>
 
           {portableInfo?.isPortable && (

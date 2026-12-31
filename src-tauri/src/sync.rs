@@ -1324,7 +1324,7 @@ pub fn wait_oauth_loopback(listener: TcpListener, timeout_secs: u64) -> Result<O
 // ---------- Tauri Commands ----------
 
 fn sync_manifest_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-    let data = crate::folio_data_dir(app)?;
+    let data = crate::resolve_app_data_dir(app)?;
     Ok(data.join("sync"))
 }
 

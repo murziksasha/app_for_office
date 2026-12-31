@@ -99,3 +99,22 @@ Guarantees continuous integration portability so web deployments and automated t
 ### The Check
 `npm run build` succeeds cleanly, producing production bundles in `dist/`.
 
+
+## 4. Round-Trip Corpus
+
+### The Rule
+
+`tests/roundtrip_corpus.test.ts` opens each file in `tests/fixtures/roundtrip/`, saves it through `saveEditorContent`, opens the result again, and checks that the content matches: document text, headings, lists, tables, images, bold/italic/underline/color, headers and footers, comments, tracked changes; sheet values, formulas, styles, number formats, merged cells, cell comments, conditional formatting, charts, and pivot fields; slide count, slide text, tables, shapes, pictures, and notes.
+
+### The Reason
+
+Format compatibility is the main risk of an office suite. A regression in an importer or exporter should fail a test instead of silently dropping content.
+
+### The Check
+
+Run `npx vitest run tests/roundtrip_corpus.test.ts`. To regenerate the fixtures, run `python3 scripts/generate-roundtrip-fixtures.py` with python-docx, openpyxl, and python-pptx installed. Gaps that are known and not fixed yet stay in the file as `it.todo`.
+---
+
+## Node versions and storage isolation
+
+`npm test` must pass on Node 24 and Node 25. Node 25 defines a global `localStorage` that shadows jsdom and lacks methods unless `--localstorage-file` is given, and a shared file would be shared by parallel workers. `tests/fixtures_setup.ts` therefore installs an in-memory `MemoryStorage` for `localStorage` and `sessionStorage` in every test file. Tests that wait for asynchronously registered Tauri listeners use `vi.waitFor` instead of a single timer tick.
