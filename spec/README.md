@@ -21,5 +21,15 @@ This directory contains the normative specifications for the **Folio** applicati
 - [`file-drive.md`](./file-drive.md) — Two-pane local File drive, session folder grants, reparse points, zip, and the 1 MB / 64 MB read caps.
 - [`desktop-windows.md`](./desktop-windows.md) — Tauri 2 desktop shell, native dialogs, file associations, single-instance forwarding, and NSIS installer.
 - [`ui.md`](./ui.md) — Visual styling (neutral chrome, light and dark themes, editor accents), iconography, and brand independence.
-- [`testing.md`](./testing.md) — Test pyramid, unit tests per adapter, Playwright smoke suite, and desktop build validation.
+- [`testing.md`](./testing.md) — Test pyramid, unit tests per adapter, Playwright smoke suite, desktop build validation, the round-trip corpus, and Node 24/25 storage isolation.
+
+## Related guides
+
+- [`../README.md`](../README.md) — Features, setup, portable build, releases, and auto-update.
+- [`../AGENTS.md`](../AGENTS.md) — Map of the code as built, and working rules.
+- [`../CHANGELOG.md`](../CHANGELOG.md) — Changes by release.
+- [`../docs/file-drive-guide.md`](../docs/file-drive-guide.md) and [`../docs/file-drive-guide.uk.md`](../docs/file-drive-guide.uk.md) — File drive user guide.
+- [`../docs/sync.md`](../docs/sync.md) — Folder, WebDAV, OneDrive, and Google Drive sync.
+- [`../docs/collaboration.md`](../docs/collaboration.md) — Experimental collaborative document editing.
+- [`../docs/plugins.md`](../docs/plugins.md) — Plugin API v1, sandbox, permissions, and macros.
 

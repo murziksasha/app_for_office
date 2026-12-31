@@ -98,6 +98,17 @@ Bundled OFL families are indexed by `src/fonts/catalog.json` and served from `pu
 - "Show in file manager" in File → Info, and the folder icon on recent entries, opens the file manager at the file's folder, puts the cursor on the file, and turns quick view on (`revealPath` / `revealNonce` on `DriveView`).
 - "Search in files" in the file manager toolbar searches text inside DOCX, XLSX, PPTX, ODT, PDF, TXT, MD, CSV, TSV, RTF, and HTML in the active folder, optionally with subfolders and case matching. Extraction runs in a Web Worker (`src/drive/contentSearch.worker.ts`) with progress and cancel; results show a highlighted snippet, match count, "Open in Folio", and "Show in folder". The search loop is `src/drive/contentSearchCore.ts`; the worker client is `src/drive/contentSearchClient.ts`. The older Alt+F7 content search stays as it was.
 
+### Sync and experimental collaboration
+- Sync engine (`src-tauri/src/sync.rs`, `src/sync/`, `docs/sync.md`): Two-way manifest-based sync (`mtime + size + SHA-256`) with conflict copies (`(conflict <date>)`) and UI resolution (`SyncDialog`). Supports **Folder sync** (disk, SMB, cloud desktop folders), **WebDAV** (OS keychain credentials via `keyring`), and **OneDrive / Google Drive** OAuth 2.0 PKCE clients (disabled in UI until the user configures their own OAuth Client ID).
+- Collaborative editing (`src/collab/`, `scripts/collab-server.mjs`, `docs/collaboration.md`): Behind an experimental feature flag in Settings (`folio:experimental:collab`, off by default). Binds TipTap documents to Yjs (`@tiptap/extension-collaboration` + `@tiptap/extension-collaboration-caret`) with shared presence, IndexedDB offline persistence (`idb-keyval`), optional WebRTC, and a bundled LAN WebSocket relay (`npm run collab:server`). Spreadsheets and slides collaboration are out of scope for now.
+
+### Autosave and crash recovery
+
+- `src/recovery/` keeps recovery snapshots of dirty tabs: documents, spreadsheets, presentations, and edited PDF or picture tabs. Snapshots are written 2s after the last edit and again on the interval from Settings. Unchanged tabs are not rewritten.
+- Desktop snapshots are JSON files in `<app data>/recovery/snapshots/`, written by `folio_recovery_write` in `src-tauri/src/recovery.rs` (temporary file, then rename). Browser snapshots are in IndexedDB under `folio_recovery_snapshot_*`. The older IndexedDB drafts (`folio_draft_*`) are still written and are offered as well.
+- Each window records a session in `recovery/sessions/` (`running`, with a heartbeat, or `clean`). On startup, snapshots of sessions that ended `running` and are not alive (Web Locks, or a stale heartbeat) are listed in the Recovery dialog with Restore and Discard. Snapshots of windows that are still open are left alone. A normal window close marks the session `clean`.
+- A snapshot is removed when its tab is saved, closed, or no longer dirty. Settings (`folio_autosave`): on/off, interval 10–3600 s, and "Also save to the original file". That option writes only files that already have a path or handle, never prompts, and skips files changed on disk, macro paths, and files that need Save a Copy.
+
 ## Where to change things
 
 - Shell and file flow: `src/App.tsx`, `src/shell/`, `src/files/open.ts`, `src/files/save.ts`, `src/files/session.ts`, `src/files/tabs.ts`.
@@ -156,23 +167,12 @@ Vitest lives in `tests/`. Playwright lives in `e2e/`. A private compatibility co
 - CI runs on Windows, Ubuntu, and macOS. `.github/workflows/release.yml` builds installers on `v*` tags and publishes updater signatures when `TAURI_SIGNING_PRIVATE_KEY` is set.
 - Auto-update uses `tauri-plugin-updater` and `tauri-plugin-process`. The UI is in Settings -> About (`src/shell/SettingsDialog.tsx`) and calls `src/platform/updater.ts`, which loads the plugins lazily and only in the desktop app. Checks happen only when the user clicks. The endpoint is the latest GitHub release `latest.json`. The updater private key is not in the repository.
 
-## Out of scope
-
-Collaboration and cloud sync. Office 97–2003 binary parsers. Macro runtimes. Total Commander binary plugins (WCX/WFX). Opening a file with another program is supported only as an explicit desktop File drive action (`Shift+Enter`, "Open with"). Desktop File drive supports explicit user-initiated UNC/mapped network shares and FTP/FTPS/SFTP sessions with OS Credential Manager storage; browser builds hide all network/FTP UI.
-
-## Sync & Experimental Collaborative Editing (2027)
-- **Sync engine (`src-tauri/src/sync.rs`, `src/sync/`, `docs/sync.md`):** Two-way manifest-based sync (`mtime + size + SHA-256`) with conflict copies (`(conflict <date>)`) and UI resolution (`SyncDialog`). Supports **Folder sync** (disk, SMB, cloud desktop folders), **WebDAV** (OS keychain credentials via `keyring`), and **OneDrive / Google Drive** OAuth 2.0 PKCE clients (disabled in UI until the user configures their own OAuth Client ID).
-- **Collaborative editing (`src/collab/`, `scripts/collab-server.mjs`, `docs/collaboration.md`):** Behind an experimental feature flag in Settings (`folio:experimental:collab`, off by default). Binds TipTap documents to Yjs (`@tiptap/extension-collaboration` + `@tiptap/extension-collaboration-caret`) with shared presence, IndexedDB offline persistence (`idb-keyval`), optional WebRTC, and a bundled LAN WebSocket relay (`npm run collab:server`). Spreadsheets and slides collaboration are out of scope for now.
-
-## Autosave and crash recovery
-
-- `src/recovery/` keeps recovery snapshots of dirty tabs: documents, spreadsheets, presentations, and edited PDF or picture tabs. Snapshots are written 2s after the last edit and again on the interval from Settings. Unchanged tabs are not rewritten.
-- Desktop snapshots are JSON files in `<app data>/recovery/snapshots/`, written by `folio_recovery_write` in `src-tauri/src/recovery.rs` (temporary file, then rename). Browser snapshots are in IndexedDB under `folio_recovery_snapshot_*`. The older IndexedDB drafts (`folio_draft_*`) are still written and are offered as well.
-- Each window records a session in `recovery/sessions/` (`running`, with a heartbeat, or `clean`). On startup, snapshots of sessions that ended `running` and are not alive (Web Locks, or a stale heartbeat) are listed in the Recovery dialog with Restore and Discard. Snapshots of windows that are still open are left alone. A normal window close marks the session `clean`.
-- A snapshot is removed when its tab is saved, closed, or no longer dirty. Settings (`folio_autosave`): on/off, interval 10–3600 s, and "Also save to the original file". That option writes only files that already have a path or handle, never prompts, and skips files changed on disk, macro paths, and files that need Save a Copy.
-
 ## Round-trip corpus
 
 - `tests/fixtures/roundtrip/` holds `docx-report.docx`, `docx-review.docx`, `xlsx-analysis.xlsx`, and `pptx-deck.pptx`, generated by `scripts/generate-roundtrip-fixtures.py` (python-docx, openpyxl, python-pptx). The files are committed.
 - `tests/roundtrip_corpus.test.ts` runs import, export, and re-import through `loadFileToEditor` and `saveEditorContent`, and compares content. Known gaps are `it.todo`: color-scale conditional formatting, and placeholder positions inherited from slide layouts.
 - `src/spreadsheet/xlsxCompat.ts` rewrites xlsx packages into the layout ExcelJS reads (prefixed drawing namespaces, `xl/commentsN.xml`, `xl/drawings/vmlDrawingN.vml`, comment text in runs) before `importXlsx` loads them.
+
+## Out of scope
+
+Folio-hosted collaboration or sync servers and Folio accounts (sync and the experimental collaboration use the user's own folder, WebDAV server, OAuth client, or LAN relay). Office VBA execution (Folio's own JavaScript plugins and macros run sandboxed instead; see `docs/plugins.md`). Office 97–2003 binary parsers. Total Commander binary plugins (WCX/WFX). Opening a file with another program is supported only as an explicit desktop File drive action (`Shift+Enter`, "Open with"). Desktop File drive supports explicit user-initiated UNC/mapped network shares and FTP/FTPS/SFTP sessions with OS Credential Manager storage; browser builds hide all network/FTP UI.
