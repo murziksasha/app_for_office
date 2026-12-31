@@ -10,6 +10,7 @@ In Chromium-based browsers (Chrome, Edge), Folio uses the **File System Access A
 
 - **Documents**:
   - Paper layout (Letter and A4 page formats, zoom, print)
+  - Print / Export to PDF dialog with live preview, page range, paper, orientation, margins, and scale; PDF output follows the on-screen layout
   - Formats: Open `.docx`, `.odt`, `.rtf`, `.txt`, `.md`, `.html` / `.htm`; Save `.docx`, `.odt`, `.rtf`, `.md`, `.html`, `.txt`, plus Print (browser PDF)
   - Marks & blocks: bold, italic, underline, superscript, subscript, clear formatting, line spacing (1.0, 1.15, 1.5, 2.0), strikethrough, font family, font size, text colors, highlight, headings 1–6, alignment, bullets, numbering, links, images, tables, dividers, page breaks
   - Headings outline: Dockable left navigation pane listing document headings 1–3 with one-click caret navigation
