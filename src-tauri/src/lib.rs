@@ -1,4 +1,5 @@
 mod portable;
+mod recovery;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -1020,6 +1021,10 @@ pub fn run() {
             folio_portable_apply_associations,
             folio_portable_remove_associations,
             folio_open_data_dir,
+            recovery::folio_recovery_write,
+            recovery::folio_recovery_read,
+            recovery::folio_recovery_list,
+            recovery::folio_recovery_delete,
             win_shell::folio_drive_clipboard_copy,
             win_shell::folio_drive_clipboard_read,
             win_shell::folio_drive_clipboard_paste,

@@ -1,5 +1,6 @@
 import {
   Document,
+  LevelFormat,
   Paragraph,
   TextRun,
   HeadingLevel,
@@ -353,6 +354,9 @@ function buildStoryChildren(story: ChromeStory): (Table | Paragraph)[] {
 /**
  * Converts HTML string and page setup into a DOCX Blob.
  */
+/** Numbering reference for ordered lists written by Folio. */
+const ORDERED_LIST_REF = 'folio-ordered-list';
+
 export async function exportDocx(
   htmlContent: string,
   pageSetup?: PageSetup | null,
@@ -499,6 +503,7 @@ export async function exportDocx(
           new Paragraph({
             children: extractRuns(li),
             bullet: isOrdered ? undefined : { level: 0 },
+            numbering: isOrdered ? { reference: ORDERED_LIST_REF, level: 0 } : undefined,
             spacing: { before: 40, after: 40 },
           })
         );
@@ -638,6 +643,14 @@ export async function exportDocx(
   }
 
   const doc = new Document({
+    numbering: {
+      config: [
+        {
+          reference: ORDERED_LIST_REF,
+          levels: [{ level: 0, format: LevelFormat.DECIMAL, text: '%1.', alignment: AlignmentType.START }],
+        },
+      ],
+    },
     styles: {
       default: {
         document: {
@@ -1085,6 +1098,7 @@ export async function exportDocumentToDocx(
           new Paragraph({
             children: buildDirectInlineRuns(para.content, commentNumMap, revCounter),
             bullet: isOrdered ? undefined : { level: 0 },
+            numbering: isOrdered ? { reference: ORDERED_LIST_REF, level: 0 } : undefined,
             spacing: { before: 40, after: 40 },
           })
         );
@@ -1204,6 +1218,14 @@ export async function exportDocumentToDocx(
   });
 
   const doc = new Document({
+    numbering: {
+      config: [
+        {
+          reference: ORDERED_LIST_REF,
+          levels: [{ level: 0, format: LevelFormat.DECIMAL, text: '%1.', alignment: AlignmentType.START }],
+        },
+      ],
+    },
     title: metadata?.title,
     creator: metadata?.author,
     subject: metadata?.subject,

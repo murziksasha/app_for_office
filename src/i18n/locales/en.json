@@ -688,6 +688,11 @@
     "removeAllAssociations": "Remove All",
     "associationsApplied": "File associations updated.",
     "associationsRemoved": "Portable file associations removed.",
+    "autosave": "Autosave and recovery",
+    "autosaveEnabled": "Keep recovery copies of unsaved changes",
+    "autosaveInterval": "Autosave interval (seconds)",
+    "autosaveOriginal": "Also save to the original file",
+    "autosaveOriginalHint": "Only for files that were already saved. Skipped if the file changed on disk or needs Save a Copy.",
     "checkForUpdates": "Check for updates",
     "updatesHint": "Updates are checked only when you ask.",
     "updateChecking": "Checking for updates…",
@@ -1220,5 +1225,15 @@
     "addStartMenuItem": "Add menu item",
     "placeholdersHint": "Placeholders: %P (active path), %T (target path), %N (filename), %S (selected names), %P%N (full path).",
     "columnSet": "Column set"
+  },
+  "recovery": {
+    "title": "Recover unsaved files",
+    "body": "Folio did not close normally last time. These files have recovery copies that were not saved.",
+    "savedAt": "Autosaved {{time}}",
+    "restore": "Restore",
+    "discard": "Discard",
+    "restoreAll": "Restore all",
+    "discardAll": "Discard all",
+    "later": "Later"
   }
 }

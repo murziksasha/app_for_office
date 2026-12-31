@@ -146,6 +146,8 @@ export interface ZipEntryInfo {
   size: number;
 }
 
+export type RecoveryKind = 'snapshots' | 'sessions';
+
 export interface PlatformAdapter {
   readonly isDesktop: boolean;
   pickFile(): Promise<PlatformFileResult | null>;
@@ -252,6 +254,11 @@ export interface PlatformAdapter {
   onDriveExternalDrop?(handler: (paths: string[]) => void): () => void;
   driveSettingsRead?(): Promise<string | null>;
   driveSettingsWrite?(json: string): Promise<void>;
+  /** Autosave recovery store in the app data folder. Desktop only; browser uses IndexedDB. */
+  recoveryWrite?(kind: RecoveryKind, id: string, json: string): Promise<void>;
+  recoveryRead?(kind: RecoveryKind, id: string): Promise<string | null>;
+  recoveryList?(kind: RecoveryKind): Promise<string[]>;
+  recoveryDelete?(kind: RecoveryKind, id: string): Promise<void>;
   listenDriveProgress(onProgress: (progress: DriveProgress) => void): Promise<() => void>;
 }
 

@@ -15,6 +15,13 @@ import { readThemePreference, setThemePreference, THEME_CHANGE_EVENT, type Theme
 import { getLocalAuthorName, setLocalAuthorName } from './author';
 import { FontSettings } from '../fonts/FontSettings';
 import {
+  MAX_INTERVAL_SEC,
+  MIN_INTERVAL_SEC,
+  readAutosaveSettings,
+  writeAutosaveSettings,
+  type AutosaveSettings,
+} from '../recovery/settings';
+import {
   applyPortableAssociations,
   getPortableInfo,
   isDesktopPlatform,
@@ -68,6 +75,7 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({ onClose }) => {
   const [portableInfo, setPortableInfo] = useState<PortableInfo | null>(null);
   const [selectedCategories, setSelectedCategories] = useState<string[]>([]);
   const [assocBusy, setAssocBusy] = useState(false);
+  const [autosave, setAutosave] = useState<AutosaveSettings>(() => readAutosaveSettings());
   const [assocStatus, setAssocStatus] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
   const [updateState, setUpdateState] = useState<UpdateState>({ kind: 'idle' });
 
@@ -562,6 +570,69 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({ onClose }) => {
                 }}
               />
             </div>
+          </section>
+
+          <section data-section="autosave" data-testid="settings-autosave" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            <h3
+              style={{
+                fontSize: '12px',
+                fontWeight: 700,
+                color: 'var(--folio-teal)',
+                textTransform: 'uppercase',
+                letterSpacing: '0.06em',
+                margin: 0,
+                paddingBottom: '6px',
+                borderBottom: '1px solid var(--folio-border-light)',
+              }}
+            >
+              {t('settings.autosave')}
+            </h3>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--folio-ink)' }}>
+              <input
+                type="checkbox"
+                data-testid="settings-autosave-enabled"
+                checked={autosave.enabled}
+                onChange={(e) => setAutosave(writeAutosaveSettings({ enabled: e.target.checked }))}
+              />
+              {t('settings.autosaveEnabled')}
+            </label>
+            <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, fontSize: 13, color: 'var(--folio-ink)' }}>
+              <span>{t('settings.autosaveInterval')}</span>
+              <input
+                type="number"
+                min={MIN_INTERVAL_SEC}
+                max={MAX_INTERVAL_SEC}
+                step={5}
+                data-testid="settings-autosave-interval"
+                disabled={!autosave.enabled}
+                value={autosave.intervalSec}
+                onChange={(e) => setAutosave({ ...autosave, intervalSec: Number(e.target.value) })}
+                onBlur={(e) => setAutosave(writeAutosaveSettings({ intervalSec: Number(e.target.value) }))}
+                style={{
+                  width: 80,
+                  padding: '5px 8px',
+                  borderRadius: 4,
+                  border: '1px solid var(--folio-border)',
+                  background: 'var(--folio-panel)',
+                  color: 'var(--folio-ink)',
+                  fontSize: 12,
+                }}
+              />
+            </label>
+            <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, fontSize: 13, color: 'var(--folio-ink)' }}>
+              <input
+                type="checkbox"
+                data-testid="settings-autosave-original"
+                disabled={!autosave.enabled}
+                checked={autosave.saveToOriginal}
+                onChange={(e) => setAutosave(writeAutosaveSettings({ saveToOriginal: e.target.checked }))}
+                style={{ marginTop: 3 }}
+              />
+              <span style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                {t('settings.autosaveOriginal')}
+                <span style={{ fontSize: 11, color: 'var(--folio-ink-muted)' }}>{t('settings.autosaveOriginalHint')}</span>
+              </span>
+            </label>
           </section>
 
           {portableInfo?.isPortable && (
