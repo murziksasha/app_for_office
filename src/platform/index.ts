@@ -1,4 +1,4 @@
-import { PlatformAdapter, PlatformFileResult, PlatformSaveResult } from './types';
+import { PlatformAdapter, PlatformFileResult, PlatformSaveResult, PortableInfo } from './types';
 import { browserAdapter, FORMAT_MIME_TYPES, hasFileSystemAccess, hasSaveFilePicker, verifyPermission, downloadBlob } from './browser';
 import { desktopAdapter } from './desktop';
 
@@ -124,5 +124,21 @@ export function onSyncEvent(channel: string, handler: (payload: unknown) => void
 
 export function ocrImageBytes(bytes: Uint8Array): Promise<string> {
   return getPlatformAdapter().ocrImageBytes(bytes);
+}
+
+export function getPortableInfo(): Promise<PortableInfo> {
+  return getPlatformAdapter().getPortableInfo();
+}
+
+export function applyPortableAssociations(categories: string[]): Promise<PortableInfo> {
+  return getPlatformAdapter().applyPortableAssociations(categories);
+}
+
+export function removePortableAssociations(): Promise<PortableInfo> {
+  return getPlatformAdapter().removePortableAssociations();
+}
+
+export function openDataDirectory(): Promise<void> {
+  return getPlatformAdapter().openDataDirectory();
 }
 

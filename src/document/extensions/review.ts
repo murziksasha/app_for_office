@@ -347,13 +347,13 @@ export const ReviewExtension = Extension.create({
   },
 
   addProseMirrorPlugins() {
-    const ext = this;
+    const storage = this.storage;
     return [
       new Plugin({
         key: reviewPluginKey,
         props: {
           handleTextInput(view, from, to, text) {
-            if (!ext.storage.trackChanges) return false;
+            if (!storage.trackChanges) return false;
             const { schema } = view.state;
             const insMark = schema.marks.trackInsertion?.create({
               revisionId: nextRevisionId(),
@@ -378,7 +378,7 @@ export const ReviewExtension = Extension.create({
             return true;
           },
           handleKeyDown(view, event) {
-            if (!ext.storage.trackChanges) return false;
+            if (!storage.trackChanges) return false;
             if (event.key !== 'Backspace' && event.key !== 'Delete') return false;
             const { state } = view;
             const { from, to, empty } = state.selection;

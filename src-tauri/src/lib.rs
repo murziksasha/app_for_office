@@ -1,8 +1,11 @@
+mod portable;
+
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use tauri::{Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
+#[cfg(not(feature = "portable"))]
 use tauri_plugin_single_instance::init as single_instance_init;
 
 static WINDOW_SEQ: AtomicU64 = AtomicU64::new(1);
@@ -36,13 +39,25 @@ pub struct PathStatus {
     pub len: Option<u64>,
 }
 
+fn resolve_app_data_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    #[cfg(feature = "portable")]
+    {
+        let _ = app;
+        portable::portable_data_dir()
+    }
+    #[cfg(not(feature = "portable"))]
+    {
+        app.path().app_data_dir().map_err(|e| e.to_string())
+    }
+}
+
 impl AppState {
-    fn trust_path<P: AsRef<Path>>(&self, app: &tauri::AppHandle, path: P) {
+    pub(crate) fn trust_path<P: AsRef<Path>>(&self, app: &tauri::AppHandle, path: P) {
         let path = path.as_ref().to_path_buf();
         self.allow_path(&path);
         let mut trusted = self.trusted_paths.lock().unwrap();
         trusted.insert(path);
-        if let Ok(root) = app.path().app_data_dir() {
+        if let Ok(root) = resolve_app_data_dir(app) {
             let _ = std::fs::create_dir_all(&root);
             let paths: Vec<String> = trusted.iter().map(|p| p.to_string_lossy().to_string()).collect();
             if let Ok(bytes) = serde_json::to_vec(&paths) {
@@ -393,7 +408,7 @@ fn replace_file(from: &Path, to: &Path) -> std::io::Result<()> {
 }
 
 #[cfg(windows)]
-fn read_user_region() -> String {
+pub(crate) fn read_user_region() -> String {
     #[link(name = "kernel32")]
     extern "system" {
         fn GetUserDefaultGeoName(geo_name: *mut u16, geo_name_count: i32) -> i32;
@@ -407,7 +422,7 @@ fn read_user_region() -> String {
 }
 
 #[cfg(not(windows))]
-fn read_user_region() -> String {
+pub(crate) fn read_user_region() -> String {
     String::new()
 }
 
@@ -463,11 +478,17 @@ fn folio_detach_tab(
         .unwrap()
         .insert(label.clone(), payload_json);
     let url = WebviewUrl::App(format!("index.html?window={}", label).into());
-    WebviewWindowBuilder::new(&app, &label, url)
+    #[cfg_attr(not(feature = "portable"), allow(unused_mut))]
+    let mut builder = WebviewWindowBuilder::new(&app, &label, url)
         .title(if title.trim().is_empty() { "Folio".to_string() } else { title })
         .inner_size(1200.0, 800.0)
         .min_inner_size(960.0, 640.0)
-        .resizable(true)
+        .resizable(true);
+    #[cfg(feature = "portable")]
+    {
+        builder = builder.data_directory(portable::portable_webview_dir()?);
+    }
+    builder
         .build()
         .map_err(|err| {
             state.pending_windows.lock().unwrap().remove(&label);
@@ -513,6 +534,10 @@ fn folio_create_aux_window(
     if fullscreen.unwrap_or(false) {
         builder = builder.fullscreen(true);
     }
+    #[cfg(feature = "portable")]
+    {
+        builder = builder.data_directory(portable::portable_webview_dir()?);
+    }
     builder.build().map_err(|err| {
         state.pending_windows.lock().unwrap().remove(&label);
         format!("Failed to create aux window: {}", err)
@@ -537,11 +562,7 @@ struct FontFilePayload {
 }
 
 fn font_root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-    let dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|err| err.to_string())?
-        .join("fonts");
+    let dir = resolve_app_data_dir(app)?.join("fonts");
     std::fs::create_dir_all(dir.join("files")).map_err(|err| err.to_string())?;
     Ok(dir)
 }
@@ -722,24 +743,89 @@ fn ocr_bytes_impl(_bytes: &[u8]) -> Result<String, String> {
     Err("Offline OCR is supported on Windows desktop builds.".to_string())
 }
 
+#[tauri::command]
+fn folio_portable_info() -> Result<portable::PortableInfo, String> {
+    if portable::is_portable_build() {
+        portable::portable_info()
+    } else {
+        Ok(portable::PortableInfo {
+            is_portable: false,
+            data_dir: None,
+            exe_path: None,
+            categories: Vec::new(),
+        })
+    }
+}
+
+#[tauri::command]
+fn folio_portable_apply_associations(categories: Vec<String>) -> Result<portable::PortableInfo, String> {
+    if !portable::is_portable_build() {
+        return Err("File association management is only available in portable builds.".to_string());
+    }
+    portable::apply_associations(categories)
+}
+
+#[tauri::command]
+fn folio_portable_remove_associations() -> Result<portable::PortableInfo, String> {
+    if !portable::is_portable_build() {
+        return Err("File association management is only available in portable builds.".to_string());
+    }
+    portable::remove_all_associations()
+}
+
+#[tauri::command]
+fn folio_open_data_dir(app: tauri::AppHandle) -> Result<(), String> {
+    let dir = resolve_app_data_dir(&app)?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Failed to prepare data directory: {e}"))?;
+    portable::open_folder_in_explorer(&dir)
+}
+
 pub fn run() {
+    #[cfg(all(feature = "portable", windows))]
+    let _portable_mutex_guard = {
+        let exe_dir = match portable::current_exe_dir() {
+            Ok(dir) => dir,
+            Err(_) => return,
+        };
+        let data_dir = exe_dir.join("data");
+        if let Err(err) = portable::probe_writable_data_dir(&data_dir) {
+            portable::show_readonly_error(&data_dir, &err);
+            return;
+        }
+        if portable::ensure_webview2_or_prompt().is_err() {
+            return;
+        }
+        match portable::acquire_or_forward_single_instance(&exe_dir) {
+            portable::MutexAcquireResult::Primary(guard) => guard,
+            portable::MutexAcquireResult::ForwardedToExisting => return,
+        }
+    };
+
     let app_state = AppState::default();
 
+    let cwd = std::env::current_dir()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_default();
     let args: Vec<String> = std::env::args().collect();
     let mut launch_paths = Vec::new();
     for arg in args.iter().skip(1) {
-        let p = PathBuf::from(arg);
+        let p = portable::resolve_arg_path(&cwd, arg);
         if p.exists() && p.is_file() {
             app_state.allow_path(&p);
-            launch_paths.push(arg.clone());
+            launch_paths.push(p.to_string_lossy().to_string());
         }
     }
     *app_state.launch_paths.lock().unwrap() = launch_paths;
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .manage(app_state)
         .setup(|app| {
-            if let Ok(root) = app.path().app_data_dir() {
+            #[cfg(all(feature = "portable", windows))]
+            if let Ok(exe_dir) = portable::current_exe_dir() {
+                let guard = portable::create_single_instance_window(app.handle(), &exe_dir);
+                app.manage(guard);
+            }
+            if let Ok(root) = resolve_app_data_dir(app.handle()) {
                 if let Ok(bytes) = std::fs::read(root.join("trusted_paths.json")) {
                     if let Ok(paths) = serde_json::from_slice::<Vec<String>>(&bytes) {
                         let state = app.state::<AppState>();
@@ -753,41 +839,58 @@ pub fn run() {
             for path in launches {
                 state.trust_path(app.handle(), path);
             }
+            if let Some(window_config) = app.config().app.windows.first() {
+                #[cfg_attr(not(feature = "portable"), allow(unused_mut))]
+                let mut win_builder = WebviewWindowBuilder::from_config(app.handle(), window_config)?;
+                #[cfg(feature = "portable")]
+                {
+                    let wv_dir = portable::portable_webview_dir()
+                        .map_err(std::io::Error::other)?;
+                    win_builder = win_builder.data_directory(wv_dir);
+                }
+                win_builder.build()?;
+            }
             Ok(())
-        })
-        .plugin(single_instance_init(|app, argv, _cwd| {
-            let mut paths = Vec::new();
-            for arg in argv.iter().skip(1) {
-                let p = PathBuf::from(arg);
-                if p.exists() && p.is_file() {
-                    let state = app.state::<AppState>();
-                    state.trust_path(app, &p);
-                    paths.push(arg.clone());
-                }
+        });
+
+    #[cfg(not(feature = "portable"))]
+    let builder = builder.plugin(single_instance_init(|app, argv, cwd| {
+        let mut paths = Vec::new();
+        for arg in argv.iter().skip(1) {
+            let p = portable::resolve_arg_path(&cwd, arg);
+            if p.exists() && p.is_file() {
+                let state = app.state::<AppState>();
+                state.trust_path(app, &p);
+                paths.push(p.to_string_lossy().to_string());
             }
-            let state = app.state::<AppState>();
-            let target_label = paths
-                .iter()
-                .find_map(|p| state.find_path_owner(p))
-                .unwrap_or_else(|| "main".to_string());
-            let target_window = app
-                .get_webview_window(&target_label)
-                .or_else(|| app.webview_windows().into_values().next());
-            if let Some(window) = target_window {
-                let _ = window.unminimize();
-                let _ = window.show();
-                let _ = window.set_focus();
-                if !paths.is_empty() {
-                    let _ = window.emit("folio://open-files", serde_json::json!({ "paths": paths }));
-                }
+        }
+        let state = app.state::<AppState>();
+        let target_label = paths
+            .iter()
+            .find_map(|p| state.find_path_owner(p))
+            .unwrap_or_else(|| "main".to_string());
+        let target_window = app
+            .get_webview_window(&target_label)
+            .or_else(|| app.webview_windows().into_values().next());
+        if let Some(window) = target_window {
+            let _ = window.unminimize();
+            let _ = window.show();
+            let _ = window.set_focus();
+            if !paths.is_empty() {
+                let _ = window.emit("folio://open-files", serde_json::json!({ "paths": paths }));
             }
-        }))
+        }
+    }));
+
+    builder
         .on_window_event(|window, event| {
             match event {
                 tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) => {
                     let state = window.state::<AppState>();
                     for p in paths {
-                        state.trust_path(window.app_handle(), p);
+                        if p.is_file() {
+                            state.trust_path(window.app_handle(), p);
+                        }
                     }
                 }
                 tauri::WindowEvent::Destroyed => {
@@ -818,7 +921,11 @@ pub fn run() {
             folio_detach_tab,
             folio_take_window_payload,
             folio_create_aux_window,
-            folio_ocr_image_bytes
+            folio_ocr_image_bytes,
+            folio_portable_info,
+            folio_portable_apply_associations,
+            folio_portable_remove_associations,
+            folio_open_data_dir
         ])
         .run(tauri::generate_context!())
         .expect("error while running folio tauri application");

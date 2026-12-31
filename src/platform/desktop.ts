@@ -1,4 +1,4 @@
-import { FormatFilter, PathStatus, PlatformAdapter, PlatformFileResult, PlatformSaveResult, SaveTarget } from './types';
+import { FormatFilter, PathStatus, PlatformAdapter, PlatformFileResult, PlatformSaveResult, PortableInfo, SaveTarget } from './types';
 import { FORMAT_MIME_TYPES } from './browser';
 import { dropHitsTarget, emitHomeDrag, measureHomeDropTarget } from '../shell/dropTarget';
 
@@ -146,7 +146,7 @@ export class DesktopPlatformAdapter implements PlatformAdapter {
       }
       const { getCurrentWindow } = await import('@tauri-apps/api/window');
       await getCurrentWindow().setTitle(title);
-    } catch (err) {
+    } catch  {
       // In tests or non-window environments
       if (typeof document !== 'undefined') {
         document.title = title;
@@ -156,16 +156,23 @@ export class DesktopPlatformAdapter implements PlatformAdapter {
 
   setupCloseGuard(isDirty: () => boolean, confirmClose?: () => Promise<boolean>): () => void {
     let unlisten: (() => void) | undefined;
+    let disposed = false;
     (async () => {
       try {
         const { getCurrentWindow } = await import('@tauri-apps/api/window');
         const appWindow = getCurrentWindow();
-        unlisten = await appWindow.onCloseRequested(async (event) => {
+        const stop = await appWindow.onCloseRequested(async (event) => {
           event.preventDefault();
           const allow = confirmClose ? await confirmClose() : !isDirty();
           if (allow) await appWindow.destroy();
         });
-      } catch (err) {
+        if (disposed) {
+          stop();
+        } else {
+          unlisten = stop;
+        }
+      } catch  {
+        if (disposed) return;
         const handleBeforeUnload = (e: BeforeUnloadEvent) => {
           if (isDirty()) {
             e.preventDefault();
@@ -179,6 +186,7 @@ export class DesktopPlatformAdapter implements PlatformAdapter {
     })();
 
     return () => {
+      disposed = true;
       if (unlisten) unlisten();
     };
   }
@@ -191,11 +199,12 @@ export class DesktopPlatformAdapter implements PlatformAdapter {
 
   setupFileDropHandler(onFiles: (files: PlatformFileResult[]) => void): () => void {
     let unlisten: (() => void) | undefined;
+    let disposed = false;
     (async () => {
       try {
         const { getCurrentWebview } = await import('@tauri-apps/api/webview');
         const webview = getCurrentWebview();
-        unlisten = await webview.onDragDropEvent(async (event) => {
+        const stop = await webview.onDragDropEvent(async (event) => {
           if (event.payload.type === 'leave') {
             emitHomeDrag(false);
             return;
@@ -220,31 +229,46 @@ export class DesktopPlatformAdapter implements PlatformAdapter {
           }
           if (loaded.length) onFiles(loaded);
         });
+        if (disposed) {
+          await stop();
+        } else {
+          unlisten = () => {
+            void stop();
+          };
+        }
       } catch (err) {
         console.warn('Could not register Tauri file drop listener:', err);
       }
     })();
 
     return () => {
+      disposed = true;
       if (unlisten) unlisten();
     };
   }
 
   setupOpenRequestHandler(onOpen: (paths: string[]) => void): () => void {
     let unlisten: (() => void) | undefined;
+    let disposed = false;
     (async () => {
       try {
         const { listen } = await import('@tauri-apps/api/event');
-        unlisten = await listen<{ paths?: string[]; path?: string }>('folio://open-files', (event) => {
+        const stop = await listen<{ paths?: string[]; path?: string }>('folio://open-files', (event) => {
           const paths = event.payload?.paths || (event.payload?.path ? [event.payload.path] : []);
           if (paths.length) onOpen(paths);
         });
+        if (disposed) {
+          stop();
+        } else {
+          unlisten = stop;
+        }
       } catch (err) {
         console.warn('Could not register Tauri open-file listener:', err);
       }
     })();
 
     return () => {
+      disposed = true;
       if (unlisten) unlisten();
     };
   }
@@ -337,12 +361,18 @@ export class DesktopPlatformAdapter implements PlatformAdapter {
     };
 
     let unlistenTauri: (() => void) | undefined;
+    let disposed = false;
     (async () => {
       try {
         const { listen } = await import('@tauri-apps/api/event');
-        unlistenTauri = await listen<{ channel: string; payload: unknown; id?: string }>('folio://sync', (ev) => {
+        const stop = await listen<{ channel: string; payload: unknown; id?: string }>('folio://sync', (ev) => {
           if (ev.payload?.channel === channel) deliver(ev.payload.payload, ev.payload.id);
         });
+        if (disposed) {
+          stop();
+        } else {
+          unlistenTauri = stop;
+        }
       } catch {
         // ignore
       }
@@ -359,6 +389,7 @@ export class DesktopPlatformAdapter implements PlatformAdapter {
     }
 
     return () => {
+      disposed = true;
       unlistenTauri?.();
       bc?.close();
     };
@@ -366,6 +397,22 @@ export class DesktopPlatformAdapter implements PlatformAdapter {
 
   async ocrImageBytes(bytes: Uint8Array): Promise<string> {
     return tauriInvoke<string>('folio_ocr_image_bytes', { bytes: Array.from(bytes) });
+  }
+
+  async getPortableInfo(): Promise<PortableInfo> {
+    return tauriInvoke<PortableInfo>('folio_portable_info');
+  }
+
+  async applyPortableAssociations(categories: string[]): Promise<PortableInfo> {
+    return tauriInvoke<PortableInfo>('folio_portable_apply_associations', { categories });
+  }
+
+  async removePortableAssociations(): Promise<PortableInfo> {
+    return tauriInvoke<PortableInfo>('folio_portable_remove_associations');
+  }
+
+  async openDataDirectory(): Promise<void> {
+    await tauriInvoke('folio_open_data_dir');
   }
 }
 

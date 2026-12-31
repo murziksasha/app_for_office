@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { t } from '../i18n/instance';
 import { pickFontFiles } from '../platform';
 import { cssFamily, readRecentFonts, rememberFont } from './names';
@@ -48,11 +48,28 @@ export function FontPicker({
     });
   }, [families, query, category]);
 
-  const recentFamilies = recent
-    .map((name) => families.find((family) => family.family.toLowerCase() === name.toLowerCase()))
-    .filter((family): family is FontFamilyRecord => Boolean(family));
+  const recentFamilies = useMemo(
+    () =>
+      recent
+        .map((name) => families.find((family) => family.family.toLowerCase() === name.toLowerCase()))
+        .filter((family): family is FontFamilyRecord => Boolean(family)),
+    [recent, families],
+  );
 
-  const rows = query.trim() || category !== 'all' ? filtered : [...recentFamilies, ...filtered.filter((family) => !recentFamilies.some((item) => item.family === family.family))];
+  const rows = useMemo(
+    () =>
+      query.trim() || category !== 'all'
+        ? filtered
+        : [...recentFamilies, ...filtered.filter((family) => !recentFamilies.some((item) => item.family === family.family))],
+    [query, category, filtered, recentFamilies],
+  );
+
+  const choose = useCallback((family: string) => {
+    setRecent(rememberFont(family));
+    setOpen(false);
+    setQuery('');
+    onChange(family);
+  }, [onChange]);
 
   useEffect(() => {
     if (!open) return;
@@ -113,14 +130,7 @@ export function FontPicker({
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [open, rows, active]);
-
-  const choose = (family: string) => {
-    setRecent(rememberFont(family));
-    setOpen(false);
-    setQuery('');
-    onChange(family);
-  };
+  }, [open, rows, active, choose]);
 
   const addFonts = async () => {
     const picked = await pickFontFiles();

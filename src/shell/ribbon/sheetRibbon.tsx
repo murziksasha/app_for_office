@@ -1,7 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useState } from 'react';
 import type { WorkbookInstance } from '@fortune-sheet/react';
-import { DraftItem, EditorState, DocumentKind, RecentItem, SlideElement } from '../../types';
-import type { SlideCommandState, SlideEditorHandle } from '../../slides/SlideEditor';
 import {
   autoSumSheet,
   clearSheetSelection,
@@ -30,87 +28,35 @@ import {
 } from '../../spreadsheet/sheetCommands';
 import { PrintSetupDialog } from '../../spreadsheet/PrintSetupDialog';
 import { defaultPrintSetup } from '../../spreadsheet/sheetPrint';
-import { clearFormatting } from '../../document/clearFormatting';
-import { applyDocumentStyle } from '../../document/styles';
 import {
   useFormatPainter,
   formatPainter,
-  captureDocumentFormat,
   captureSheetFormat,
 } from '../formatPainter';
 import { RibbonGroup } from './RibbonGroup';
-import { tabsFor, type RibbonTab } from './tabs';
-import { RibbonButton, ribbonFieldStyle } from './RibbonButton';
-import { LanguageButton } from '../LanguageButton';
-import { i18n, t } from '../../i18n/instance';
-import { Backstage } from '../Backstage';
-import { LinkDialog } from '../LinkDialog';
-import { CommandSearch } from '../CommandSearch';
-import { QuickAccess } from '../QuickAccess';
-import { handleKeyTipKey, TAB_KEY_TIPS, type KeyTipMode } from '../keyTips';
-import type { JSONContent } from '@tiptap/core';
-import { formatMargin, marginUnit, pageSetupFromDoc, parseMargin, type PageSetup } from '../../document/pageSetup';
+import { RibbonButton } from './RibbonButton';
+import { t } from '../../i18n/instance';
 import {
-  Save,
   Printer,
-  X,
   Undo2,
   Redo2,
   Bold,
   Italic,
   Underline,
-  Strikethrough,
   AlignLeft,
   AlignCenter,
   AlignRight,
-  AlignJustify,
   List,
-  ListOrdered,
   Table as TableIcon,
-  Image as ImageIcon,
-  Link as LinkIcon,
-  Minus,
-  FilePlus,
-  FolderOpen,
-  SaveAll,
-  FileText,
   Search,
-  Highlighter,
-  Indent as IndentIcon,
-  Outdent as OutdentIcon,
-  SeparatorHorizontal,
-  Scissors,
-  Copy,
-  ClipboardPaste,
-  Presentation,
   Type,
-  Video,
   Square,
-  Circle,
-  Triangle,
   Trash2,
-  ChevronUp,
-  ChevronDown,
   WrapText,
   Eraser,
   Plus,
-  Grid,
-  LayoutGrid,
   Palette,
-  BringToFront,
-  SendToBack,
-  AlignStartHorizontal,
-  AlignCenterHorizontal,
-  AlignEndHorizontal,
-  AlignStartVertical,
-  AlignCenterVertical,
-  AlignEndVertical,
-  AlignHorizontalDistributeCenter,
-  AlignVerticalDistributeCenter,
   Paintbrush,
-  Superscript,
-  Subscript,
-  RemoveFormatting,
   Merge,
   Split,
   Grid2x2,
@@ -120,7 +66,6 @@ import {
   ArrowDownZA,
   ListFilter,
   Sigma,
-  SpellCheck,
   BarChart3,
   Calculator,
   Tag,
@@ -132,7 +77,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 
-import { commandRow, useEditorTick, clip } from './shared';
+import { commandRow } from './shared';
 import { FontPicker } from '../../fonts/FontPicker';
 import { canonicalFamilyName, DEFAULT_SPREADSHEET_FONT } from '../../fonts/names';
 import { FontSizeCombo, OfficeColorPicker, RibbonSplitMenu } from './RibbonPopovers';
@@ -162,7 +107,7 @@ export function SheetHome({
   const [sheetSize, setSheetSize] = React.useState(11);
   React.useEffect(() => {
     const id = window.setInterval(() => {
-      const sheet = book();
+      const sheet = api?.current || null;
       const sel = sheet?.getSelection()?.[0];
       if (!sheet || !sel?.row?.length || !sel.column?.length) return;
       const row = Math.min(...sel.row);
@@ -193,7 +138,7 @@ export function SheetHome({
           icon={<Paintbrush size={14} />}
           pressed={painterState.armed}
           onClick={() => {
-            const sheet = book();
+            const sheet = api?.current || null;
             const payload = captureSheetFormat(sheet);
             formatPainter.arm({ sheet: payload });
           }}
@@ -205,7 +150,7 @@ export function SheetHome({
         <FontPicker
           value={sheetFont}
           onChange={(family) => {
-            const sheet = book();
+            const sheet = api?.current || null;
             if (!sheet) return;
             const sel = sheet.getSelection()?.[0];
             if (!sel?.row?.length || !sel.column?.length) return;
@@ -220,7 +165,7 @@ export function SheetHome({
           width={56}
           onChange={(val) => {
             const num = Number(val);
-            const sheet = book();
+            const sheet = api?.current || null;
             if (sheet && Number.isFinite(num)) {
               setSheetStyle(sheet, 'fs', num);
               setSheetSize(num);
@@ -232,7 +177,7 @@ export function SheetHome({
           label="A↑"
           onClick={() => {
             const next = stepSheetSize(sheetSize, 1);
-            const sheet = book();
+            const sheet = api?.current || null;
             if (sheet) {
               setSheetStyle(sheet, 'fs', next);
               setSheetSize(next);
@@ -244,7 +189,7 @@ export function SheetHome({
           label="A↓"
           onClick={() => {
             const next = stepSheetSize(sheetSize, -1);
-            const sheet = book();
+            const sheet = api?.current || null;
             if (sheet) {
               setSheetStyle(sheet, 'fs', next);
               setSheetSize(next);
@@ -260,7 +205,7 @@ export function SheetHome({
           icon={<Type size={14} />}
           testId="sheet-text-color-picker"
           onSelect={(color) => {
-            const sheet = book();
+            const sheet = api?.current || null;
             if (sheet && color) setSheetStyle(sheet, 'fc', color);
           }}
         />
@@ -272,7 +217,7 @@ export function SheetHome({
           noneLabel={t('ribbon.noShading')}
           testId="sheet-fill-color-picker"
           onSelect={(color) => {
-            const sheet = book();
+            const sheet = api?.current || null;
             if (sheet) setSheetFill(sheet, color);
           }}
         />
@@ -372,7 +317,7 @@ export function SheetData({ api }: { api?: React.RefObject<WorkbookInstance | nu
         label={t('ribbon.protectSheet')}
         icon={<Lock size={14} />}
         onClick={() => {
-          const sheet = book();
+          const sheet = api?.current || null;
           if (sheet) {
             const cur = Boolean((sheet.getSheet?.() as any)?.protected);
             setActiveSheetProtected(sheet, !cur);
@@ -506,7 +451,7 @@ export function SheetLayout({ api }: { api?: React.RefObject<WorkbookInstance | 
           open={printSetupOpen}
           currentSetup={currentSetup}
           onConfirm={(setup) => {
-            const sheet = book();
+            const sheet = api?.current || null;
             if (sheet) setSheetPrintSetup(sheet, setup);
             setPrintSetupOpen(false);
           }}

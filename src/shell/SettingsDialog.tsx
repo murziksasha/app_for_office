@@ -14,6 +14,31 @@ import {
 import { readThemePreference, setThemePreference, THEME_CHANGE_EVENT, type ThemePreference } from './theme';
 import { getLocalAuthorName, setLocalAuthorName } from './author';
 import { FontSettings } from '../fonts/FontSettings';
+import {
+  applyPortableAssociations,
+  getPortableInfo,
+  isDesktopPlatform,
+  openDataDirectory,
+  removePortableAssociations,
+  type PortableAssocCategoryStatus,
+  type PortableInfo,
+} from '../platform';
+
+const CATEGORY_LABEL_KEYS: Record<PortableAssocCategoryStatus['id'], string> = {
+  documents: 'settings.assocDocuments',
+  spreadsheets: 'settings.assocSpreadsheets',
+  presentations: 'settings.assocPresentations',
+  text: 'settings.assocText',
+  pdf: 'settings.assocPdf',
+  pictures: 'settings.assocPictures',
+};
+
+const STATE_LABEL_KEYS: Record<PortableAssocCategoryStatus['state'], string> = {
+  current: 'settings.assocStateCurrent',
+  other: 'settings.assocStateOther',
+  partial: 'settings.assocStatePartial',
+  none: 'settings.assocStateNone',
+};
 
 interface SettingsDialogProps {
   onClose: () => void;
@@ -26,6 +51,31 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({ onClose }) => {
   const place = getAuthorPlace(currentLang);
   const [theme, setTheme] = useState<ThemePreference>(() => readThemePreference());
   const [authorName, setAuthorName] = useState<string>(() => getLocalAuthorName());
+  const [portableInfo, setPortableInfo] = useState<PortableInfo | null>(null);
+  const [selectedCategories, setSelectedCategories] = useState<string[]>([]);
+  const [assocBusy, setAssocBusy] = useState(false);
+  const [assocStatus, setAssocStatus] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
+
+  useEffect(() => {
+    if (!isDesktopPlatform()) return;
+    let cancelled = false;
+    void getPortableInfo()
+      .then((info) => {
+        if (cancelled) return;
+        setPortableInfo(info);
+        if (info.isPortable) {
+          setSelectedCategories(
+            info.categories
+              .filter((c) => c.state === 'current' || c.state === 'partial')
+              .map((c) => c.id)
+          );
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     const sync = () => setTheme(readThemePreference());
@@ -157,6 +207,22 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({ onClose }) => {
                 <span style={{ fontSize: '13px', fontWeight: 500, color: 'var(--folio-ink-muted)' }}>
                   {APP_VERSION}
                 </span>
+                {portableInfo?.isPortable && (
+                  <span
+                    data-testid="settings-portable-badge"
+                    style={{
+                      fontSize: '11px',
+                      fontWeight: 700,
+                      padding: '2px 7px',
+                      borderRadius: '999px',
+                      backgroundColor: 'var(--folio-accent-light)',
+                      color: 'var(--folio-teal)',
+                      border: '1px solid var(--folio-accent)',
+                    }}
+                  >
+                    {t('settings.portableBadge')}
+                  </span>
+                )}
               </div>
               <p style={{ margin: 0, color: 'var(--folio-ink-muted)', fontSize: '13px', lineHeight: 1.45 }}>
                 {APP_TAGLINE}
@@ -193,6 +259,62 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({ onClose }) => {
               <div style={{ userSelect: 'text' }}>{AUTHOR_PHONE}</div>
               <div style={{ userSelect: 'text' }}>{place}</div>
             </div>
+
+            {portableInfo?.isPortable && portableInfo.dataDir && (
+              <div
+                data-testid="settings-portable-data-dir"
+                style={{
+                  padding: '10px 14px',
+                  backgroundColor: 'var(--folio-bg)',
+                  borderRadius: 'var(--folio-radius-md)',
+                  border: '1px solid var(--folio-border-light)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '12px',
+                }}
+              >
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 }}>
+                  <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--folio-ink)' }}>
+                    {t('settings.portableDataFolder')}
+                  </span>
+                  <span
+                    title={portableInfo.dataDir}
+                    style={{
+                      fontSize: '11px',
+                      fontFamily: 'monospace',
+                      color: 'var(--folio-ink-muted)',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                      userSelect: 'text',
+                    }}
+                  >
+                    {portableInfo.dataDir}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  data-testid="settings-open-data-dir"
+                  onClick={() => {
+                    void openDataDirectory().catch(() => undefined);
+                  }}
+                  style={{
+                    flexShrink: 0,
+                    padding: '5px 10px',
+                    borderRadius: 4,
+                    border: '1px solid var(--folio-border)',
+                    background: 'var(--folio-panel)',
+                    color: 'var(--folio-ink)',
+                    fontSize: '12px',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  {t('settings.openDataFolder')}
+                </button>
+              </div>
+            )}
           </section>
 
           {/* Section 2: General */}
@@ -319,6 +441,178 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({ onClose }) => {
               />
             </div>
           </section>
+
+          {portableInfo?.isPortable && (
+            <section data-section="file-associations" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <h3
+                style={{
+                  fontSize: '12px',
+                  fontWeight: 700,
+                  color: 'var(--folio-teal)',
+                  textTransform: 'uppercase',
+                  letterSpacing: '0.06em',
+                  margin: 0,
+                  paddingBottom: '6px',
+                  borderBottom: '1px solid var(--folio-border-light)',
+                }}
+              >
+                {t('settings.fileAssociations')}
+              </h3>
+
+              <p style={{ margin: 0, fontSize: '12px', color: 'var(--folio-ink-muted)', lineHeight: 1.45 }}>
+                {t('settings.fileAssociationsHint')}
+              </p>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                {portableInfo.categories.map((cat) => {
+                  const checked = selectedCategories.includes(cat.id);
+                  return (
+                    <label
+                      key={cat.id}
+                      data-testid={`portable-assoc-${cat.id}`}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '10px',
+                        padding: '8px 12px',
+                        backgroundColor: 'var(--folio-bg)',
+                        borderRadius: 'var(--folio-radius-md)',
+                        border: '1px solid var(--folio-border-light)',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) => {
+                            const isChecked = e.target.checked;
+                            setSelectedCategories((prev) =>
+                              isChecked
+                                ? prev.includes(cat.id)
+                                  ? prev
+                                  : [...prev, cat.id]
+                                : prev.filter((id) => id !== cat.id)
+                            );
+                            setAssocStatus(null);
+                          }}
+                        />
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '1px', minWidth: 0 }}>
+                          <span style={{ fontSize: '13px', fontWeight: 600, color: 'var(--folio-ink)' }}>
+                            {t(CATEGORY_LABEL_KEYS[cat.id])}
+                          </span>
+                          <span style={{ fontSize: '11px', color: 'var(--folio-ink-muted)' }}>
+                            {cat.extensions.map((ext) => `.${ext}`).join(', ')}
+                          </span>
+                        </div>
+                      </div>
+                      <span
+                        data-testid={`portable-assoc-state-${cat.id}`}
+                        style={{
+                          flexShrink: 0,
+                          fontSize: '11px',
+                          fontWeight: 600,
+                          color: cat.state === 'current' ? 'var(--folio-teal)' : 'var(--folio-ink-muted)',
+                        }}
+                      >
+                        {t(STATE_LABEL_KEYS[cat.state])}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  data-testid="portable-assoc-apply"
+                  disabled={assocBusy}
+                  onClick={() => {
+                    setAssocBusy(true);
+                    setAssocStatus(null);
+                    void applyPortableAssociations(selectedCategories)
+                      .then((next) => {
+                        setPortableInfo(next);
+                        setSelectedCategories(
+                          next.categories
+                            .filter((c) => c.state === 'current' || c.state === 'partial')
+                            .map((c) => c.id)
+                        );
+                        setAssocStatus({ kind: 'ok', text: t('settings.associationsApplied') });
+                      })
+                      .catch((err) => {
+                        setAssocStatus({
+                          kind: 'error',
+                          text: err instanceof Error ? err.message : String(err),
+                        });
+                      })
+                      .finally(() => setAssocBusy(false));
+                  }}
+                  style={{
+                    padding: '6px 12px',
+                    borderRadius: 4,
+                    border: 'none',
+                    background: 'var(--folio-teal)',
+                    color: 'var(--folio-accent-contrast, #ffffff)',
+                    fontSize: '12px',
+                    fontWeight: 600,
+                    cursor: assocBusy ? 'wait' : 'pointer',
+                    opacity: assocBusy ? 0.65 : 1,
+                  }}
+                >
+                  {t('settings.applyAssociations')}
+                </button>
+                <button
+                  type="button"
+                  data-testid="portable-assoc-remove"
+                  disabled={assocBusy}
+                  onClick={() => {
+                    setAssocBusy(true);
+                    setAssocStatus(null);
+                    void removePortableAssociations()
+                      .then((next) => {
+                        setPortableInfo(next);
+                        setSelectedCategories([]);
+                        setAssocStatus({ kind: 'ok', text: t('settings.associationsRemoved') });
+                      })
+                      .catch((err) => {
+                        setAssocStatus({
+                          kind: 'error',
+                          text: err instanceof Error ? err.message : String(err),
+                        });
+                      })
+                      .finally(() => setAssocBusy(false));
+                  }}
+                  style={{
+                    padding: '6px 12px',
+                    borderRadius: 4,
+                    border: '1px solid var(--folio-border)',
+                    background: 'var(--folio-panel)',
+                    color: 'var(--folio-ink)',
+                    fontSize: '12px',
+                    fontWeight: 600,
+                    cursor: assocBusy ? 'wait' : 'pointer',
+                    opacity: assocBusy ? 0.65 : 1,
+                  }}
+                >
+                  {t('settings.removeAllAssociations')}
+                </button>
+              </div>
+
+              {assocStatus && (
+                <div
+                  data-testid="portable-assoc-feedback"
+                  style={{
+                    fontSize: '12px',
+                    color: assocStatus.kind === 'error' ? '#c43e1c' : 'var(--folio-teal)',
+                  }}
+                >
+                  {assocStatus.text}
+                </div>
+              )}
+            </section>
+          )}
 
           <FontSettings />
         </div>

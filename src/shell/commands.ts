@@ -48,7 +48,8 @@ export const commands: FolioCommand[] = [
     labelKey: 'ribbon.saveAs',
     kinds: ['any'],
     run: (ctx) => {
-      ctx?.onSaveAs?.() || ctx?.saveAs?.();
+      if (ctx?.onSaveAs) ctx.onSaveAs();
+      else ctx?.saveAs?.();
     },
     shortcut: 'F12',
   },

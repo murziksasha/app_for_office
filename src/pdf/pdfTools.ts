@@ -242,7 +242,9 @@ export async function addPdfNoteOrText(
       opacity: 0.92,
     });
     const font = await doc.embedFont(StandardFonts.Helvetica);
-    const printable = isWinAnsiSafe(cleanText) ? cleanText : cleanText.replace(/[^\x00-\xff]/g, '?');
+    const printable = isWinAnsiSafe(cleanText)
+      ? cleanText
+      : [...cleanText].map((ch) => (ch.charCodeAt(0) <= 0xff ? ch : '?')).join('');
     page.drawText(printable.slice(0, 48), {
       x: x + 6,
       y: y + 12,
@@ -253,7 +255,9 @@ export async function addPdfNoteOrText(
   } else {
     const y = Math.max(12, height - yTop - 14);
     const font = await doc.embedFont(StandardFonts.HelveticaBold);
-    const printable = isWinAnsiSafe(cleanText) ? cleanText : cleanText.replace(/[^\x00-\xff]/g, '?');
+    const printable = isWinAnsiSafe(cleanText)
+      ? cleanText
+      : [...cleanText].map((ch) => (ch.charCodeAt(0) <= 0xff ? ch : '?')).join('');
     page.drawText(printable, {
       x,
       y,

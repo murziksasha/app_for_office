@@ -2,12 +2,11 @@ import { Extension } from '@tiptap/core';
 import { Plugin, PluginKey } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import type { EditorView } from '@tiptap/pm/view';
-import { mmToPx, PAGE_MM, pageSetupFromDoc } from '../pageSetup';
+import { mmToPx, pageSetupFromDoc } from '../pageSetup';
 import { computeDocumentPagination } from '../pagination';
 import {
   chromeFromDoc,
   resolveStoryForPage,
-  type ChromeStory,
   type ChromeStoryTarget,
 } from '../chrome';
 import { createBandElement } from '../bandRenderer';

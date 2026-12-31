@@ -36,7 +36,6 @@ import { clampPageSetup, mmToTwip, PAGE_MM, readPageSetup, type PageSetup } from
 import {
   hasChromeContent,
   isStoryEmpty,
-  type ChromeParagraph,
   type ChromeRun,
   type ChromeStory,
   type ChromeZone,

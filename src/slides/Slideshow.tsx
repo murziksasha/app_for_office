@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Slide, SlideElement, SlideMaster } from '../types';
 import {
   getInitialSlideIndex,
@@ -69,7 +69,7 @@ export const Slideshow: React.FC<SlideshowProps> = ({
     .filter((a) => a.trigger !== 'withPrevious')
     .sort((a, b) => a.order - b.order);
 
-  const stepForward = () => {
+  const stepForward = useCallback(() => {
     if (revealedStep < clickAnimations.length) {
       setRevealedStep((s) => s + 1);
       return;
@@ -79,9 +79,9 @@ export const Slideshow: React.FC<SlideshowProps> = ({
       setIndex(next);
       setRevealedStep(0);
     }
-  };
+  }, [revealedStep, clickAnimations.length, index, slides.length]);
 
-  const stepBackward = () => {
+  const stepBackward = useCallback(() => {
     if (revealedStep > 0) {
       setRevealedStep((s) => s - 1);
       return;
@@ -91,7 +91,7 @@ export const Slideshow: React.FC<SlideshowProps> = ({
       setIndex(prev);
       setRevealedStep(0);
     }
-  };
+  }, [revealedStep, index, slides.length]);
 
   useEffect(() => {
     void emitSyncEvent(channelId, {
@@ -136,7 +136,7 @@ export const Slideshow: React.FC<SlideshowProps> = ({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [slides.length, index, revealedStep, clickAnimations.length, onExit]);
+  }, [stepForward, stepBackward, onExit]);
 
   const handleClick = (e: React.MouseEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement;

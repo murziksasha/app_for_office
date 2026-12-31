@@ -17,7 +17,7 @@ import {
 function fakeApi(selection?: { row: number[]; column: number[] }, initialCells?: Record<string, unknown>) {
   const calls: Array<{ name: string; args: unknown[] }> = [];
   const values: Record<string, unknown> = { bl: 0, tb: '0' };
-  const cells: Record<string, unknown> = { ...(initialCells || {}) };
+  const cells: Record<string, unknown> = { ...initialCells };
   const api = {
     getSelection: () => (selection ? [selection] : undefined),
     getCellValue: (row: number, column: number, options?: { type?: string }) => {

@@ -1,5 +1,5 @@
 import { get, set } from 'idb-keyval';
-import { FormatFilter, PathStatus, PlatformAdapter, PlatformFileResult, PlatformSaveResult, SaveTarget } from './types';
+import { FormatFilter, PathStatus, PlatformAdapter, PlatformFileResult, PlatformSaveResult, PortableInfo, SaveTarget } from './types';
 
 export const FORMAT_MIME_TYPES: Record<string, { description: string; mime: string; extensions: string[] }> = {
   docx: {
@@ -400,7 +400,7 @@ export class BrowserPlatformAdapter implements PlatformAdapter {
   async fontPut(indexJson: string, files: Array<{ fileName: string; bytes: Uint8Array }>): Promise<void> {
     const parsed = JSON.parse(indexJson) as { families?: unknown[] };
     const previous = (await get<{ files?: Record<string, Uint8Array> }>(BROWSER_FONT_KEY)) || {};
-    const storedFiles = { ...(previous.files || {}) };
+    const storedFiles = { ...previous.files };
     for (const file of files) storedFiles[file.fileName] = file.bytes;
     await set(BROWSER_FONT_KEY, { families: parsed.families || [], files: storedFiles });
   }
@@ -416,7 +416,7 @@ export class BrowserPlatformAdapter implements PlatformAdapter {
     const stored = (await get<{ families?: Array<{ family: string; faces?: Array<{ file: string }> }>; files?: Record<string, Uint8Array> }>(BROWSER_FONT_KEY)) || {};
     const families = (stored.families || []).filter((item) => item.family.toLowerCase() !== family.toLowerCase());
     const keep = new Set(families.flatMap((item) => (item.faces || []).map((face) => face.file)));
-    const files = { ...(stored.files || {}) };
+    const files = { ...stored.files };
     for (const name of Object.keys(files)) {
       if (!keep.has(name)) delete files[name];
     }
@@ -493,6 +493,22 @@ export class BrowserPlatformAdapter implements PlatformAdapter {
 
   async ocrImageBytes(_bytes: Uint8Array): Promise<string> {
     throw new Error('Offline OCR requires the Folio desktop app (Windows OCR).');
+  }
+
+  async getPortableInfo(): Promise<PortableInfo> {
+    return { isPortable: false, dataDir: null, exePath: null, categories: [] };
+  }
+
+  async applyPortableAssociations(_categories: string[]): Promise<PortableInfo> {
+    throw new Error('Portable file associations require the Folio portable desktop build.');
+  }
+
+  async removePortableAssociations(): Promise<PortableInfo> {
+    throw new Error('Portable file associations require the Folio portable desktop build.');
+  }
+
+  async openDataDirectory(): Promise<void> {
+    throw new Error('Opening data folder requires the Folio desktop app.');
   }
 }
 

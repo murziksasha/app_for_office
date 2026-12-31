@@ -232,7 +232,7 @@ function plausiblePixelSize(width: number, height: number): boolean {
 async function webpToPng(bytes: Uint8Array): Promise<RasterImage | null> {
   if (typeof document === 'undefined' || typeof createImageBitmap !== 'function') return null;
   try {
-    const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/webp' }));
+    const bitmap = await createImageBitmap(new Blob([new Uint8Array(bytes)], { type: 'image/webp' }));
     const canvas = document.createElement('canvas');
     canvas.width = bitmap.width;
     canvas.height = bitmap.height;

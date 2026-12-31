@@ -10,7 +10,6 @@ import {
   createEmptyStory,
   hasChromeContent,
   type ChromeMarks,
-  type ChromeParagraph,
   type ChromeRun,
   type ChromeStory,
   type DocumentChrome,
@@ -1411,7 +1410,7 @@ export async function importDocx(
           skippedFeatures: ['Advanced layout', 'Direct styles'],
         },
       };
-    } catch (fallbackErr: any) {
+    } catch  {
       throw new Error(`Failed to import DOCX: ${primaryErr instanceof Error ? primaryErr.message : String(primaryErr)}`);
     }
   }

@@ -5,7 +5,6 @@ import {
   findPathOwner,
   focusWindow,
   getPlatformAdapter,
-  hasFileSystemAccess,
   hasSaveFilePicker,
   isDesktopPlatform,
   pickFilesToOpen,
@@ -970,7 +969,7 @@ export const App: React.FC = () => {
       stopDrop();
       stopOpen();
     };
-  }, []);
+  }, [isPresenterWindow]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -1095,7 +1094,7 @@ export const App: React.FC = () => {
     if (!id) return;
     const current = tabsRef.current.find((t) => t.id === id);
     if (!current) return;
-    updateActive({ metadata: { ...(current.metadata || {}), ...meta } });
+    updateActive({ metadata: { ...current.metadata, ...meta } });
   };
 
   const restoreSnapshotToActive = (snap: VersionSnapshot) => {

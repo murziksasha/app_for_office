@@ -121,7 +121,7 @@ export const SpreadsheetEditor: React.FC<SpreadsheetEditorProps> = memo(({
       else if (action.type === 'toggle-show-formulas') setShowFormulas((prev) => !prev);
       else if (action.type === 'copy-rich-selection' && liveRef.current) {
         const b = getSelectionBounds(liveRef.current);
-        const grid = getActiveSheetData() as unknown as (FortuneCell | null)[][];
+        const grid = getActiveSheetDataRef.current() as unknown as (FortuneCell | null)[][];
         const { html, tsv } = sheetSelectionToHtmlAndTsv(grid, b.r0, b.r1, b.c0, b.c1);
         if (navigator.clipboard && 'write' in navigator.clipboard && typeof ClipboardItem !== 'undefined') {
           void navigator.clipboard.write([
@@ -137,7 +137,7 @@ export const SpreadsheetEditor: React.FC<SpreadsheetEditorProps> = memo(({
     });
   }, []);
 
-  const handleSelectSheet = (id: string) => {
+  const handleSelectSheet = useCallback((id: string) => {
     if (liveRef.current?.activateSheet) {
       try {
         liveRef.current.activateSheet({ id });
@@ -146,13 +146,13 @@ export const SpreadsheetEditor: React.FC<SpreadsheetEditorProps> = memo(({
         // safe fallback
       }
     }
-    const next = sheets.map((s, idx) => ({
+    const next = sheetsRef.current.map((s, idx) => ({
       ...s,
       status: s.id === id ? 1 : 0,
       order: idx,
     }));
     onChangeRef.current(next);
-  };
+  }, []);
 
   const handleRenameSheet = (id: string, newName: string) => {
     if (liveRef.current?.setSheetName) {
@@ -224,7 +224,7 @@ export const SpreadsheetEditor: React.FC<SpreadsheetEditorProps> = memo(({
   useEffect(() => {
     const api = workbookRef.current;
     onWorkbookReady?.(liveRef.current);
-    const uncached = sheets.some((sheet) =>
+    const uncached = sheetsRef.current.some((sheet) =>
       (sheet.data || []).some((row) =>
         (row || []).some((cell) => Boolean(cell?.f) && (cell?.v == null || cell?.v === '')),
       ),
@@ -270,9 +270,11 @@ export const SpreadsheetEditor: React.FC<SpreadsheetEditorProps> = memo(({
       const active = all.find((s: any) => s.status === 1) || all[0];
       return active?.data || [];
     }
-    const active = sheets.find((s) => s.status === 1) || sheets[0];
+    const active = sheetsRef.current.find((s) => s.status === 1) || sheetsRef.current[0];
     return active?.data || [];
   };
+  const getActiveSheetDataRef = useRef(getActiveSheetData);
+  getActiveSheetDataRef.current = getActiveSheetData;
 
   const selectMatch = (idx: number, matches: SheetMatch[]) => {
     const match = matches[idx];
@@ -313,7 +315,7 @@ export const SpreadsheetEditor: React.FC<SpreadsheetEditorProps> = memo(({
       setCurrentIndex(-1);
     }
     onFindRequestHandledRef.current?.();
-  }, [findRequest]);
+  }, [findRequest, handleSelectSheet]);
 
   const handleFind = () => {
     if (!findText) {
@@ -408,7 +410,7 @@ export const SpreadsheetEditor: React.FC<SpreadsheetEditorProps> = memo(({
         if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'c') {
           e.preventDefault();
           const b = getSelectionBounds(liveRef.current);
-          const grid = getActiveSheetData() as unknown as (FortuneCell | null)[][];
+          const grid = getActiveSheetDataRef.current() as unknown as (FortuneCell | null)[][];
           const { html, tsv } = sheetSelectionToHtmlAndTsv(grid, b.r0, b.r1, b.c0, b.c1);
           if (navigator.clipboard && 'write' in navigator.clipboard && typeof ClipboardItem !== 'undefined') {
             void navigator.clipboard.write([

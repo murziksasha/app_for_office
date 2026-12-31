@@ -196,7 +196,7 @@ describe('Slides / PPTX Importer and Exporter', () => {
     });
 
     const buffer = (await pptx.write({ outputType: 'arraybuffer' })) as ArrayBuffer;
-    const { presentation, report } = await importPptx(buffer, 'test_4x3.pptx');
+    const { presentation } = await importPptx(buffer, 'test_4x3.pptx');
 
     expect(presentation.slideSize).toBe('4:3');
     expect(presentation.slides.length).toBe(1);

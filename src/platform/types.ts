@@ -28,6 +28,21 @@ export interface SaveTarget {
   name: string;
 }
 
+export type PortableAssocState = 'none' | 'current' | 'partial' | 'other';
+
+export interface PortableAssocCategoryStatus {
+  id: 'documents' | 'spreadsheets' | 'presentations' | 'text' | 'pdf' | 'pictures';
+  extensions: string[];
+  state: PortableAssocState;
+}
+
+export interface PortableInfo {
+  isPortable: boolean;
+  dataDir: string | null;
+  exePath: string | null;
+  categories: PortableAssocCategoryStatus[];
+}
+
 export interface PlatformAdapter {
   readonly isDesktop: boolean;
   pickFile(): Promise<PlatformFileResult | null>;
@@ -63,5 +78,9 @@ export interface PlatformAdapter {
   emitSyncEvent(channel: string, payload: unknown): Promise<void>;
   onSyncEvent(channel: string, handler: (payload: unknown) => void): () => void;
   ocrImageBytes(bytes: Uint8Array): Promise<string>;
+  getPortableInfo(): Promise<PortableInfo>;
+  applyPortableAssociations(categories: string[]): Promise<PortableInfo>;
+  removePortableAssociations(): Promise<PortableInfo>;
+  openDataDirectory(): Promise<void>;
 }
 

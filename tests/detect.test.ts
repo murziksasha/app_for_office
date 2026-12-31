@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { detectFileType, isOleBinary, isZipBinary } from '../src/files/detect';
+import { detectFileType, isOleBinary } from '../src/files/detect';
 import fs from 'fs';
 import path from 'path';
 

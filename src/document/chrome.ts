@@ -228,7 +228,7 @@ export function chromeFromDoc(doc?: { attrs?: Record<string, any> } | null): Doc
 
 export function applyDocChrome(doc: JSONContent, chrome?: DocumentChrome | null): JSONContent {
   const clean = chrome ? readDocChrome(chrome) : readDocChrome(doc.attrs?.chrome);
-  return { ...doc, attrs: { ...(doc.attrs || {}), chrome: clean } };
+  return { ...doc, attrs: { ...doc.attrs, chrome: clean } };
 }
 
 export function formatFieldRun(field: ChromeFieldType, pageIndex: number, totalPages: number): string {

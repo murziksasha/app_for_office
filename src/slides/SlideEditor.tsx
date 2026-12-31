@@ -9,7 +9,7 @@ import {
   SlideShapeKind,
   SlideTransitionKind,
 } from '../types';
-import { createEmptySlide, createSlideLayout, type SlideLayoutType } from './pptxAdapter';
+import { createSlideLayout, type SlideLayoutType } from './pptxAdapter';
 import { parseRichTableHtmlForSlide } from './model';
 import {
   Box,
@@ -1109,7 +1109,6 @@ export const SlideEditor = React.forwardRef<SlideEditorHandle, SlideEditorProps>
         patchElement(id, updates);
       },
     }),
-    [selectedElementId, selectedElementIds, activeSlideIndex, viewMode, editingMaster],
   );
 
   useEffect(() => {
@@ -2181,8 +2180,9 @@ function VideoBlock({
 
   useEffect(() => {
     const node = ref.current;
+    const playheadMap = playheads.current;
     return () => {
-      if (node) playheads.current[elementId] = node.currentTime;
+      if (node) playheadMap[elementId] = node.currentTime;
     };
   }, [elementId, playheads]);
 

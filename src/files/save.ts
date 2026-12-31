@@ -3,7 +3,7 @@ import { saveToFileSystem } from './fileSystem';
 import { documentToHtml } from '../document/model';
 import { pageSetupFromDoc } from '../document/pageSetup';
 import { chromeFromDoc, hasChromeContent } from '../document/chrome';
-import { exportDocx, exportDocumentToDocx } from '../document/docx/exporter';
+import { exportDocumentToDocx } from '../document/docx/exporter';
 import { exportOdt } from '../document/odt/exporter';
 import { exportRtf } from '../document/rtf/exporter';
 import { htmlToMarkdown, htmlToPlainText, wrapInHtmlDocument } from '../document/textMdHtml';
