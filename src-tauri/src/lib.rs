@@ -8,6 +8,8 @@ use std::sync::Mutex;
 mod archive;
 mod drive;
 mod network;
+mod ai;
+mod plugins;
 mod win_shell;
 use tauri::{Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 #[cfg(not(feature = "portable"))]
@@ -1108,7 +1110,14 @@ pub fn run() {
             network::folio_drive_remote_upload,
             network::folio_drive_net_list_shares,
             network::folio_drive_net_map_drive,
-            network::folio_drive_net_unmap_drive
+            network::folio_drive_net_unmap_drive,
+            ai::folio_ai_request,
+            ai::folio_ai_cancel,
+            ai::folio_ai_secret_set,
+            ai::folio_ai_secret_clear,
+            ai::folio_ai_secret_status,
+            plugins::folio_plugins_pick_folder,
+            plugins::folio_plugins_pick_zip
         ])
         .run(context)
         .expect("error while running folio tauri application");
