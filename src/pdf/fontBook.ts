@@ -1,4 +1,4 @@
-import fontkit from '@pdf-lib/fontkit';
+import { safeFontkit as fontkit } from './fontkitSafe';
 import { PDFDocument, PDFFont, PDFPage, RGB } from 'pdf-lib';
 import { readBundledFontBytes } from '../fonts/bytes';
 import { DEFAULT_DOCUMENT_FONT } from '../fonts/names';

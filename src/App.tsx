@@ -66,8 +66,6 @@ import { getTemplateById } from './templates';
 import { getGalleryTemplateById } from './templates/gallery';
 import { getUserTemplates, isUserTemplateId, saveUserTemplate } from './templates/userTemplates';
 import { SaveTemplateDialog } from './templates/SaveTemplateDialog';
-
-import { exportPdf } from './pdf/exportPdf';
 import { PdfToolsDialog } from './pdf/PdfToolsDialog';
 import { DiffModal } from './document/DiffModal';
 import { MailMergeDialog } from './document/MailMergeDialog';
@@ -88,6 +86,8 @@ import type { EditorFindRequest, TabSearchHit } from './shell/tabSearch';
 import { TabStrip } from './shell/TabStrip';
 import { DriveView } from './drive/DriveView';
 import { PrintView } from './shell/PrintView';
+import { PrintExportDialog, type PrintDialogMode, type PrintExportRequest } from './shell/PrintExportDialog';
+import { printRenderedPages, renderPdfForPrint } from './pdf/printPages';
 import type { SlideCommandState, SlideEditorHandle } from './slides/SlideEditor';
 import type { ImageEditorHandle } from './image/ImageViewer';
 import type { WorkbookInstance } from '@fortune-sheet/react';
@@ -147,6 +147,7 @@ export const App: React.FC = () => {
   const [mailMergeOpen, setMailMergeOpen] = useState(false);
   const [handoutOpen, setHandoutOpen] = useState(false);
   const [printJob, setPrintJob] = useState<{ tab: EditorState; scope: 'current' | 'all' } | null>(null);
+  const [printDialog, setPrintDialog] = useState<{ tab: EditorState; mode: PrintDialogMode } | null>(null);
   const [findSignal, setFindSignal] = useState(0);
   const [tabSearchOpen, setTabSearchOpen] = useState(false);
   const [pendingFind, setPendingFind] = useState<(EditorFindRequest & { tabId: string }) | null>(null);
@@ -1270,13 +1271,13 @@ export const App: React.FC = () => {
       if (!tab) return;
       const count = tab.kind === 'spreadsheet' ? tab.spreadsheetData?.length || 1 : tab.kind === 'presentation' ? tab.presentationData?.slides.length || 1 : tab.kind === 'pdf' ? pdfCount : 1;
       let scope: 'current' | 'all' = tab.kind === 'spreadsheet' ? 'current' : 'all';
-      if (tab.kind !== 'document' && tab.kind !== 'image' && printScopeNeeded(tab.kind, count)) {
+      if (tab.kind === 'pdf' && printScopeNeeded(tab.kind, count)) {
         const selected = printScopeFromChoice(await ask(t('dialog.print'), t('dialog.printBody', { name: tab.fileName }), printButtons(tab.kind)));
         if (selected === 'cancel') return;
         scope = selected;
       }
-      if (tab.kind === 'document') {
-        setPrintJob({ tab, scope: 'all' });
+      if (tab.kind === 'document' || tab.kind === 'spreadsheet' || tab.kind === 'presentation') {
+        setPrintDialog({ tab, mode: 'print' });
         return;
       }
       setPrintJob({ tab, scope });
@@ -1286,76 +1287,53 @@ export const App: React.FC = () => {
   };
 
   const savePdfActive = async () => {
-    if (busyRef.current) return;
-    busyRef.current = true;
+    const tab = tabsRef.current.find((item) => item.id === activeRef.current);
+    if (!tab || tab.kind === 'pdf' || tab.kind === 'image') return;
+    setPrintDialog({ tab, mode: 'export' });
+  };
+
+  const savePdfBytes = async (tab: EditorState, bytes: Uint8Array, omissions: string[]) => {
+    const baseName = tab.fileName.replace(/\.[^/.]+$/, '');
+    const suggested = `${baseName}.pdf`;
+    let saveName = suggested;
+    let saveHandle: FileSystemFileHandle | undefined;
+    let savePath: string | undefined;
+    if (isDesktopPlatform() || hasSaveFilePicker()) {
+      const picked = await getPlatformAdapter().pickSaveTarget(suggested, [
+        { format: 'pdf', label: 'PDF Document', extensions: ['pdf'] },
+      ]);
+      if (!picked || (!picked.path && !picked.handle)) return;
+      saveName = picked.name || suggested;
+      saveHandle = picked.handle;
+      savePath = picked.path;
+    }
     try {
-      const tab = tabsRef.current.find((item) => item.id === activeRef.current);
-      if (!tab || tab.kind === 'pdf' || tab.kind === 'image') return;
-
-      const count =
-        tab.kind === 'spreadsheet'
-          ? tab.spreadsheetData?.length || 1
-          : tab.kind === 'presentation'
-          ? tab.presentationData?.slides.length || 1
-          : 1;
-
-      let scope: 'current' | 'all' = tab.kind === 'spreadsheet' ? 'current' : 'all';
-      if (tab.kind !== 'document' && printScopeNeeded(tab.kind, count)) {
-        const choice = await ask(
-          t('dialog.exportPdf'),
-          t('dialog.exportBody', { name: tab.fileName }),
-          printButtons(tab.kind)
-        );
-        const selected = printScopeFromChoice(choice);
-        if (selected === 'cancel') return;
-        scope = selected;
+      const saveRes = await getPlatformAdapter().saveFile(bytes, saveName, 'pdf', { handle: saveHandle, path: savePath });
+      if (!saveRes.success) {
+        await ask(t('dialog.exportFailed'), t('dialog.exportDisk'), ['OK']);
+        return;
       }
-
-      const baseName = tab.fileName.replace(/\.[^/.]+$/, '');
-      const suggested = `${baseName}.pdf`;
-
-      let saveName = suggested;
-      let saveHandle: FileSystemFileHandle | undefined;
-      let savePath: string | undefined;
-
-      if (isDesktopPlatform() || hasSaveFilePicker()) {
-        const picked = await getPlatformAdapter().pickSaveTarget(suggested, [
-          { format: 'pdf', label: 'PDF Document', extensions: ['pdf'] },
-        ]);
-        if (!picked || (!picked.path && !picked.handle)) {
-          return;
-        }
-        saveName = picked.name || suggested;
-        saveHandle = picked.handle;
-        savePath = picked.path;
+      if (omissions.length > 0) {
+        await ask(t('dialog.exportNotices'), t('dialog.exportNoticesBody', { items: Array.from(new Set(omissions)).join('\n') }), ['OK']);
       }
+    } catch (err: any) {
+      await ask(t('dialog.exportFailed'), err?.message || t('dialog.exportError'), ['OK']);
+    }
+  };
 
-      try {
-        const { bytes, omissions } = await exportPdf(tab, { scope, slideIndex });
-
-        const saveRes = await getPlatformAdapter().saveFile(
-          bytes,
-          saveName,
-          'pdf',
-          { handle: saveHandle, path: savePath }
-        );
-        if (!saveRes.success) {
-          await ask(t('dialog.exportFailed'), t('dialog.exportDisk'), ['OK']);
-          return;
-        }
-
-        if (omissions.length > 0) {
-          await ask(
-            t('dialog.exportNotices'),
-            t('dialog.exportNoticesBody', { items: Array.from(new Set(omissions)).join('\n') }),
-            ['OK']
-          );
-        }
-      } catch (err: any) {
-        await ask(t('dialog.exportFailed'), err?.message || t('dialog.exportError'), ['OK']);
-      }
-    } finally {
-      busyRef.current = false;
+  const confirmPrintDialog = async (request: PrintExportRequest, mode: PrintDialogMode) => {
+    const job = printDialog;
+    setPrintDialog(null);
+    if (!job) return;
+    if (mode === 'export') {
+      await savePdfBytes(job.tab, request.bytes, request.omissions);
+      return;
+    }
+    try {
+      const pages = await renderPdfForPrint(request.bytes);
+      printRenderedPages(pages, () => {});
+    } catch (err: any) {
+      await ask(t('dialog.exportFailed'), err?.message || t('dialog.exportError'), ['OK']);
     }
   };
 
@@ -2026,6 +2004,15 @@ export const App: React.FC = () => {
           });
         }}
       />
+      {printDialog && (
+        <PrintExportDialog
+          tab={printDialog.tab}
+          mode={printDialog.mode}
+          slideIndex={slideIndex}
+          onCancel={() => setPrintDialog(null)}
+          onConfirm={confirmPrintDialog}
+        />
+      )}
       {printJob && (
         <PrintView
           tab={printJob.tab}

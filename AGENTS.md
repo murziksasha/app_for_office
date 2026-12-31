@@ -31,7 +31,7 @@ Local-first office app, version 1.0.0. Windows desktop is Tauri 2 (`src-tauri`, 
 - Drafts use IndexedDB (`idb-keyval`, key `folio_draft_*`) about 1.5s after a dirty edit. Recents are one shared list (`src/files/recent.ts`) used by the Start screen, Backstage → Open, and the file manager ("Recent Files" button). Each entry can be pinned, removed from the list, or revealed in the file manager; entries whose file is gone (parent folder still exists) are marked "Missing". The list is stored in app data: desktop `<app data>/folio-state/recent_files.json` through `folio_app_state_read` / `folio_app_state_write` (`src-tauri/src/app_store.rs`, portable builds use the portable data folder), browser IndexedDB with a localStorage fallback. The legacy IndexedDB key `folio_recent_files` is migrated on first read and kept in step. PDF and picture tabs become dirty when their bytes change.
 - Save writes the existing safe path. Save As, F12, and a missing path open the save dialog. A newer disk copy asks Overwrite, Save As, or Cancel. Import loss (skipped features, warnings, or a fallback parse) requires Save a Copy. Lossy switches to txt, md, csv, or tsv warn first. New names are `DocumentN.docx`, `WorkbookN.xlsx`, and `PresentationN.pptx`.
 - The window title is `Folio — {file name}` plus ` *` when the active tab is dirty, or `Folio` on Home. Closing a dirty tab asks Save, Don't save, or Cancel, then the desktop handler destroys the window.
-- Print (`Ctrl+P`) uses the host print dialog. Documents print the whole flow. Spreadsheets, slides, and PDFs ask for the current unit or all units only when there is more than one.
+- Print (`Ctrl+P`) uses the host print dialog. Documents, spreadsheets, and presentations open the Print / Export to PDF dialog with a live preview (page range, orientation, paper, margins, scale, comments or notes). PDFs ask for the current page or all pages when there is more than one.
 
 Ribbon tabs (`src/shell/ribbon/tabs.ts`):
 
@@ -73,7 +73,7 @@ Arrange covers align, distribute, z-order, group, ungroup, shadow, snap to grid,
 
 `pdfjs-dist` renders pages. Search, zoom, and page navigation live on the viewer. Tools (`src/pdf/pdfTools.ts`, pdf-lib) merge files, extract a page range, rotate pages, add a highlight, a note, or free text, stamp a signature PNG, and fill existing form fields. Those edits replace the tab bytes. Merge and extract can also open a new dirty PDF tab with no path.
 
-Save as PDF (`src/pdf/exportPdf.ts`) writes a new PDF from a Document, Spreadsheet, or Presentation and does not retarget that tab. Edit as Document extracts selectable text and embedded rasters into a new dirty docx tab. The PDF tab stays open.
+Save as PDF (`src/pdf/exportPdf.ts`) writes a new PDF from a Document, Spreadsheet, or Presentation and does not retarget that tab. It opens the same Print / Export to PDF dialog, and its output matches Print. Layout lives in `src/pdf/documentPdf.ts`, `sheetPdf.ts`, and `slidePdf.ts`; see `spec/file-pipelines.md` section 11. `src/pdf/fontkitSafe.ts` keeps subset glyph offsets even so embedded glyphs render. Edit as Document extracts selectable text and embedded rasters into a new dirty docx tab. The PDF tab stays open.
 
 OCR calls Windows OCR through `folio_ocr_image_bytes`. The browser adapter throws. There is no native PDF vector editor.
 
