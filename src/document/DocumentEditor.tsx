@@ -1,7 +1,8 @@
 import React, { useEffect, useState, useRef } from 'react';
 import { useEditor, EditorContent } from '@tiptap/react';
 import type { JSONContent } from '@tiptap/core';
-import { documentExtensions, defaultDocumentModel } from './model';
+import { createDocumentExtensions, defaultDocumentModel } from './model';
+import type { CollabSession } from '../collab';
 import { MarginRuler } from './MarginRuler';
 import { formatMargin, mergePageSetup, mmToPx, PAGE_MM, pageSetupFromDoc, type PageSetup } from './pageSetup';
 import { bandState } from './bandState';
@@ -41,6 +42,7 @@ interface DocumentEditorProps {
   onPageInfoChange?: (info: { page: number; totalPages: number }) => void;
   showOutline?: boolean;
   onToggleOutline?: () => void;
+  collabSession?: CollabSession | null;
 }
 
 export const DocumentEditor: React.FC<DocumentEditorProps> = ({
@@ -55,6 +57,7 @@ export const DocumentEditor: React.FC<DocumentEditorProps> = ({
   onPageInfoChange,
   showOutline = false,
   onToggleOutline,
+  collabSession = null,
 }) => {
   const onPageInfoChangeRef = useRef(onPageInfoChange);
   onPageInfoChangeRef.current = onPageInfoChange;
@@ -99,8 +102,8 @@ export const DocumentEditor: React.FC<DocumentEditorProps> = ({
   const [totalPagesState, setTotalPagesState] = useState(1);
 
   const editor = useEditor({
-    extensions: documentExtensions,
-    content: content || defaultDocumentModel,
+    extensions: createDocumentExtensions({ collab: collabSession }),
+    content: collabSession ? undefined : (content || defaultDocumentModel),
     onUpdate: ({ editor }) => {
       onChange(editor.getJSON());
       updatePageInfo(editor);
@@ -125,7 +128,7 @@ export const DocumentEditor: React.FC<DocumentEditorProps> = ({
         setMiniToolbarPos(null);
       }
     },
-  });
+  }, [collabSession]);
 
   useEffect(() => {
     if (editor) {
@@ -140,9 +143,21 @@ export const DocumentEditor: React.FC<DocumentEditorProps> = ({
     }
   }, [editor, onEditorReady]);
 
+  // Seed empty Y.Doc fragment when entering a fresh collaborative session
+  const initialContentRef = useRef(content);
+  initialContentRef.current = content;
+  useEffect(() => {
+    if (!editor || !collabSession || !initialContentRef.current) return;
+    const fragment = collabSession.ydoc.getXmlFragment('default');
+    if (fragment.length === 0) {
+      editor.commands.setContent(initialContentRef.current, { emitUpdate: false });
+    }
+  }, [editor, collabSession]);
+
   // Update editor content if content prop changes from outside (e.g. file switched)
   const prevContentRef = useRef<JSONContent | null>(null);
   useEffect(() => {
+    if (collabSession) return;
     if (editor && content) {
       const currentJson = editor.getJSON();
       // Only setContent if different from internal editor content
@@ -153,7 +168,7 @@ export const DocumentEditor: React.FC<DocumentEditorProps> = ({
       setFootnotes(editor.state.doc.attrs.footnotes || []);
       setComments(editor.state.doc.attrs.comments || []);
     }
-  }, [content, editor]);
+  }, [content, editor, collabSession]);
 
   const seenFindSignal = useRef(findSignal);
   const seenFindRequest = useRef(0);

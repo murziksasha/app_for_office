@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useLatest } from './useLatest';
 import { ChevronDown, ChevronRight, Folder } from 'lucide-react';
 import type { PlatformAdapter } from '../platform/types';
 import { t } from '../i18n';
@@ -34,15 +35,17 @@ export const TreePanel: React.FC<TreePanelProps> = ({
     }
   };
 
+  const latestLoadChildren = useLatest(loadChildren);
+
   useEffect(() => {
     if (!root) return;
     setExpanded((prev) => ({ ...prev, [root]: true }));
-    void loadChildren(root);
+    void latestLoadChildren.current(root);
     if (currentPath && currentPath !== root) {
       setExpanded((prev) => ({ ...prev, [currentPath]: true }));
-      void loadChildren(currentPath);
+      void latestLoadChildren.current(currentPath);
     }
-  }, [root, currentPath]);
+  }, [root, currentPath, latestLoadChildren]);
 
   const toggleNode = (dirPath: string) => {
     const next = !expanded[dirPath];

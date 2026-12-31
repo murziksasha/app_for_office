@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -76,6 +76,40 @@ function main() {
   rmSync(zipPath, { force: true });
   mkdirSync(portableAppDir, { recursive: true });
   copyFileSync(releaseExe, portableExe);
+  const releaseDir = path.dirname(releaseExe);
+  for (const name of readdirSync(releaseDir)) {
+    if (name.toLowerCase().endsWith('.dll')) {
+      copyFileSync(path.join(releaseDir, name), path.join(portableAppDir, name));
+    }
+  }
+
+  // `portable.txt` marks the folder as portable for any Folio executable. The binary built
+  // with `--features portable` is portable without it, but shipping the marker keeps the
+  // folder portable even if Folio.exe is later replaced by a regular build, and matches
+  // folders produced by the former `desktop:portable` script.
+  writeFileSync(
+    path.join(portableAppDir, 'portable.txt'),
+    [
+      'Folio portable',
+      'Fonts, drafts, and recent files stay in the data folder beside Folio.exe.',
+      'Keep this file beside Folio.exe.',
+      '',
+    ].join('\n'),
+  );
+  writeFileSync(
+    path.join(portableAppDir, 'README.txt'),
+    [
+      `${productName} ${version} portable`,
+      '',
+      `Run ${productName}.exe in this folder. Keep portable.txt beside it.`,
+      `Your fonts, drafts, and recent files are stored in the data folder next to ${productName}.exe.`,
+      `You can copy this whole folder to another Windows PC. It will not focus an installed ${productName} window.`,
+      '',
+      'Windows 11 normally already has the WebView2 runtime. If it is missing, Folio offers to download it.',
+      'File associations are optional: Settings -> About lets you apply or remove them for this user.',
+      '',
+    ].join('\n'),
+  );
 
   console.log('\n==> Creating portable zip archive');
   const psScript = [

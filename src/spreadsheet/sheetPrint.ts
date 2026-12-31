@@ -18,6 +18,12 @@ export interface SheetPrintSetup {
   orientation: 'portrait' | 'landscape';
   /** Excel paper code as stored in the file (`1` Letter, `9` A4). Absent when the file has none. */
   paperSize?: number;
+  /** Print area such as `A1:D20`. Absent means the used range. */
+  printArea?: string;
+  /** 0-based rows that start a new printed page (manual row breaks). */
+  rowBreaks?: number[];
+  /** Print scale in percent (Excel `scale`). Absent means 100. */
+  scale?: number;
 }
 
 export const defaultPrintSetup: SheetPrintSetup = {
@@ -68,6 +74,16 @@ export function normalizePrintSetup(raw?: Partial<SheetPrintSetup> | null): Shee
   };
   const paperSize = paperSizeCode(src.paperSize);
   if (paperSize != null) setup.paperSize = paperSize;
+  if (typeof src.printArea === 'string' && src.printArea.trim()) setup.printArea = src.printArea.trim();
+  if (Array.isArray(src.rowBreaks)) {
+    const breaks = src.rowBreaks
+      .map((b) => (typeof b === 'number' ? b : Number(b)))
+      .filter((b) => Number.isInteger(b) && b > 0);
+    if (breaks.length) setup.rowBreaks = Array.from(new Set(breaks)).sort((a, b) => a - b);
+  }
+  if (typeof src.scale === 'number' && Number.isFinite(src.scale) && src.scale > 0 && src.scale !== 100) {
+    setup.scale = Math.max(10, Math.min(400, Math.round(src.scale)));
+  }
   return setup;
 }
 

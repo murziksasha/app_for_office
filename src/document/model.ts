@@ -32,6 +32,7 @@ import { SpellCheck } from './spell/spellPlugin';
 import { applyPageSetup, DEFAULT_PAGE_SETUP } from './pageSetup';
 import { applyDocChrome, createEmptyChrome } from './chrome';
 import { sanitizeHtml } from './sanitize';
+import { buildCollabExtensions, type CollabSession } from '../collab';
 
 export type DocumentModel = JSONContent;
 
@@ -145,4 +146,29 @@ export function documentToHtml(doc: DocumentModel): string {
     console.warn('Failed to generate HTML from document model:', err);
     return '<p></p>';
   }
+}
+
+/**
+ * Builds document editor extensions with optional experimental Yjs collaboration.
+ * When a CollabSession is supplied, StarterKit's undoRedo is disabled so yUndoPlugin
+ * manages collaborative undo/redo cleanly.
+ */
+export function createDocumentExtensions(options?: {
+  collab?: CollabSession | null;
+}): AnyExtension[] {
+  const collab = options?.collab ?? null;
+  if (!collab) return documentExtensions;
+  const base = documentExtensions.map((ext) => {
+    if ((ext as { name?: string }).name === 'starterKit') {
+      return StarterKit.configure({
+        document: false,
+        heading: { levels: [1, 2, 3, 4, 5, 6] },
+        link: false,
+        underline: false,
+        undoRedo: false,
+      });
+    }
+    return ext;
+  });
+  return [...base, ...buildCollabExtensions(collab)];
 }
