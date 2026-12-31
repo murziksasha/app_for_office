@@ -14,6 +14,7 @@ import {
 import { readThemePreference, setThemePreference, THEME_CHANGE_EVENT, type ThemePreference } from './theme';
 import { getLocalAuthorName, setLocalAuthorName } from './author';
 import { FontSettings } from '../fonts/FontSettings';
+import { isCollabEnabled, setCollabEnabled, COLLAB_FLAG_EVENT } from '../collab';
 import {
   applyPortableAssociations,
   getPortableInfo,
@@ -42,9 +43,10 @@ const STATE_LABEL_KEYS: Record<PortableAssocCategoryStatus['state'], string> = {
 
 interface SettingsDialogProps {
   onClose: () => void;
+  onOpenSync?: () => void;
 }
 
-export const SettingsDialog: React.FC<SettingsDialogProps> = ({ onClose }) => {
+export const SettingsDialog: React.FC<SettingsDialogProps> = ({ onClose, onOpenSync }) => {
   const { i18n, t } = useTranslation();
   const currentLang = i18n.resolvedLanguage || i18n.language || '';
   const isUkrainian = currentLang.toLowerCase().startsWith('uk');
@@ -55,6 +57,7 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({ onClose }) => {
   const [selectedCategories, setSelectedCategories] = useState<string[]>([]);
   const [assocBusy, setAssocBusy] = useState(false);
   const [assocStatus, setAssocStatus] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
+  const [collabFlag, setCollabFlag] = useState<boolean>(() => isCollabEnabled());
 
   useEffect(() => {
     if (!isDesktopPlatform()) return;
@@ -97,6 +100,12 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({ onClose }) => {
     window.addEventListener('keydown', handleKeyDown, true);
     return () => window.removeEventListener('keydown', handleKeyDown, true);
   }, [onClose]);
+
+  useEffect(() => {
+    const syncCollab = () => setCollabFlag(isCollabEnabled());
+    window.addEventListener(COLLAB_FLAG_EVENT, syncCollab);
+    return () => window.removeEventListener(COLLAB_FLAG_EVENT, syncCollab);
+  }, []);
 
   return (
     <div
@@ -613,6 +622,78 @@ export const SettingsDialog: React.FC<SettingsDialogProps> = ({ onClose }) => {
               )}
             </section>
           )}
+
+          <section
+            data-testid="settings-sync-collab-section"
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '10px',
+              padding: '12px',
+              borderRadius: 'var(--folio-radius-md)',
+              border: '1px solid var(--folio-border)',
+              backgroundColor: 'var(--folio-bg)',
+            }}
+          >
+            <div style={{ fontSize: '13px', fontWeight: 600 }}>{t('sync.settingsTitle')}</div>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+              <span style={{ fontSize: '12px', color: 'var(--folio-ink-muted)' }}>
+                {t('sync.settingsHint')}
+              </span>
+              {onOpenSync && (
+                <button
+                  type="button"
+                  data-testid="settings-open-sync-btn"
+                  onClick={() => {
+                    onClose();
+                    onOpenSync();
+                  }}
+                  style={{
+                    padding: '5px 12px',
+                    borderRadius: 4,
+                    border: '1px solid var(--folio-border)',
+                    background: 'var(--folio-panel)',
+                    color: 'var(--folio-ink)',
+                    fontSize: '12px',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  {t('sync.openManager')}
+                </button>
+              )}
+            </div>
+            <label
+              style={{
+                display: 'flex',
+                alignItems: 'flex-start',
+                gap: '8px',
+                fontSize: '12px',
+                cursor: 'pointer',
+                paddingTop: '6px',
+                borderTop: '1px solid var(--folio-border-light)',
+              }}
+            >
+              <input
+                type="checkbox"
+                data-testid="settings-collab-toggle"
+                checked={collabFlag}
+                onChange={(e) => {
+                  const next = e.target.checked;
+                  setCollabEnabled(next);
+                  setCollabFlag(next);
+                }}
+                style={{ marginTop: '2px' }}
+              />
+              <span>
+                <strong>{t('collab.experimentalToggleLabel')}</strong>
+                <div style={{ color: 'var(--folio-ink-muted)', fontSize: '11px' }}>
+                  {t('collab.experimentalToggleHint')}
+                </div>
+              </span>
+            </label>
+          </section>
 
           <FontSettings />
         </div>

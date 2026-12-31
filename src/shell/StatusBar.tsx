@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { EditorState } from '../types';
-import { ZoomIn, ZoomOut, Check, HardDrive, AlertCircle } from 'lucide-react';
+import { ZoomIn, ZoomOut, Check, HardDrive, AlertCircle, FolderSync, Users } from 'lucide-react';
 import { t } from '../i18n/instance';
 import { pageSetupFromDoc } from '../document/pageSetup';
 import type { SheetSelectionStats } from '../spreadsheet/sheetCommands';
@@ -9,6 +9,7 @@ import type { FontPackState } from '../fonts/load';
 import { WordCountDialog } from '../document/WordCountDialog';
 import { getEditorStats } from '../document/wordCount';
 import { rasterPixelSize } from '../media/clipboardRaster';
+import type { SyncStatusSummary } from '../sync/types';
 
 export interface PageInfo {
   page: number;
@@ -29,6 +30,12 @@ interface StatusBarProps {
   missingFonts?: string[];
   fontPack?: FontPackState;
   onRetryFontPack?: () => void;
+  syncStatus?: SyncStatusSummary;
+  onOpenSync?: () => void;
+  collabEnabled?: boolean;
+  collabPeerCount?: number;
+  collabConnected?: boolean;
+  onOpenCollab?: () => void;
 }
 
 export const StatusBar: React.FC<StatusBarProps> = ({
@@ -43,6 +50,12 @@ export const StatusBar: React.FC<StatusBarProps> = ({
   missingFonts = [],
   fontPack,
   onRetryFontPack,
+  syncStatus,
+  onOpenSync,
+  collabEnabled = false,
+  collabPeerCount = 0,
+  collabConnected = false,
+  onOpenCollab,
 }) => {
   const isDoc = editorState.kind === 'document';
   const wordCount = documentEditor?.storage?.characterCount?.words?.() ?? 0;
@@ -182,6 +195,65 @@ export const StatusBar: React.FC<StatusBarProps> = ({
 
       {/* Right items */}
       <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
+        {collabEnabled && isDoc && onOpenCollab && (
+          <button
+            type="button"
+            data-testid="status-collab-btn"
+            onClick={onOpenCollab}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '4px',
+              background: 'none',
+              border: 'none',
+              padding: '2px 5px',
+              borderRadius: '4px',
+              cursor: 'pointer',
+              fontSize: '11px',
+              color: collabConnected ? 'var(--folio-teal)' : 'var(--folio-ink-muted)',
+            }}
+            title={t('collab.shareTitle')}
+          >
+            <Users size={12} />
+            <span>
+              {collabConnected
+                ? t('collab.peersCount', { count: Math.max(1, collabPeerCount) })
+                : t('collab.shareShort')}
+            </span>
+          </button>
+        )}
+        {onOpenSync && (
+          <button
+            type="button"
+            data-testid="status-sync-btn"
+            onClick={onOpenSync}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '4px',
+              background: 'none',
+              border: 'none',
+              padding: '2px 5px',
+              borderRadius: '4px',
+              cursor: 'pointer',
+              fontSize: '11px',
+              color:
+                syncStatus?.state === 'conflicts' || syncStatus?.state === 'error'
+                  ? '#b91c1c'
+                  : syncStatus?.state === 'syncing'
+                    ? 'var(--folio-teal)'
+                    : 'var(--folio-ink-muted)',
+            }}
+            title={t('sync.title')}
+          >
+            <FolderSync size={12} />
+            <span>
+              {syncStatus && syncStatus.conflictCount > 0
+                ? t('sync.statusConflicts', { count: syncStatus.conflictCount })
+                : t(`sync.state.${syncStatus?.state ?? 'idle'}`)}
+            </span>
+          </button>
+        )}
         {/* Save status */}
         <div data-testid="status-save-indicator" style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
           {isSaving ? (

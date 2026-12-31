@@ -70,6 +70,13 @@ import { uniquePdfName, type PdfToolMode } from './pdf/pdfTools';
 import { extractTextFromPdf } from './pdf/extractText';
 import { StartScreen } from './shell/StartScreen';
 import { SettingsDialog } from './shell/SettingsDialog';
+import { SyncDialog, syncManager, type SyncStatusSummary } from './sync';
+import {
+  COLLAB_FLAG_EVENT,
+  CollabSession,
+  ShareSessionDialog,
+  isCollabEnabled,
+} from './collab';
 import { ShortcutPanel } from './shell/ShortcutPanel';
 import { Ribbon } from './shell/Ribbon';
 import { StatusBar } from './shell/StatusBar';
@@ -126,6 +133,51 @@ export const App: React.FC = () => {
   const [showSaveAs, setShowSaveAs] = useState(false);
   const [showImportReport, setShowImportReport] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [syncOpen, setSyncOpen] = useState(false);
+  const [syncStatus, setSyncStatus] = useState<SyncStatusSummary>(() => syncManager.getStatusSummary());
+  const [collabEnabled, setCollabEnabledState] = useState<boolean>(() => isCollabEnabled());
+  const [shareSessionOpen, setShareSessionOpen] = useState(false);
+  const [collabSession, setCollabSession] = useState<CollabSession | null>(null);
+  const [collabPeerCount, setCollabPeerCount] = useState(0);
+  const [collabConnected, setCollabConnected] = useState(false);
+
+  useEffect(() => {
+    const unsubSync = syncManager.subscribe(() => {
+      setSyncStatus(syncManager.getStatusSummary());
+    });
+    const onCollabFlag = () => {
+      const enabled = isCollabEnabled();
+      setCollabEnabledState(enabled);
+      if (!enabled) {
+        setShareSessionOpen(false);
+        setCollabSession((prev) => {
+          prev?.destroy();
+          return null;
+        });
+      }
+    };
+    window.addEventListener(COLLAB_FLAG_EVENT, onCollabFlag);
+    return () => {
+      unsubSync();
+      window.removeEventListener(COLLAB_FLAG_EVENT, onCollabFlag);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!collabSession) {
+      setCollabPeerCount(0);
+      setCollabConnected(false);
+      return;
+    }
+    setCollabPeerCount(collabSession.getPeers().length);
+    setCollabConnected(collabSession.getStatus() === 'connected');
+    const unsubStatus = collabSession.onStatusChange((st) => setCollabConnected(st === 'connected'));
+    const unsubPeers = collabSession.onPeersChange((peers) => setCollabPeerCount(peers.length));
+    return () => {
+      unsubStatus();
+      unsubPeers();
+    };
+  }, [collabSession]);
   const [recentFiles, setRecentFiles] = useState<RecentItem[]>([]);
   const [drafts, setDrafts] = useState<DraftItem[]>([]);
   const [listsRevision, setListsRevision] = useState(0);
@@ -1595,6 +1647,7 @@ export const App: React.FC = () => {
                 findRequest={pendingFind && pendingFind.tabId === activeTab.id ? pendingFind : null}
                 onFindRequestHandled={() => setPendingFind(null)}
                 onPageInfoChange={setDocPageInfo}
+                collabSession={collabEnabled ? collabSession : null}
                 showOutline={showOutline}
                 onToggleOutline={() => setShowOutline((prev) => !prev)}
               />
@@ -1783,6 +1836,12 @@ export const App: React.FC = () => {
             pageInfo={docPageInfo}
             sheetStats={sheetStats}
             zoom={zoom}
+            syncStatus={syncStatus}
+            onOpenSync={() => setSyncOpen(true)}
+            collabEnabled={collabEnabled}
+            collabPeerCount={collabPeerCount}
+            collabConnected={collabConnected}
+            onOpenCollab={() => setShareSessionOpen(true)}
             onZoomChange={setZoom}
             lastSavedTime={lastSavedTime}
             missingFonts={fontRevision >= 0 ? missingFontNames(familiesInState(activeTab)) : []}
@@ -1889,7 +1948,27 @@ export const App: React.FC = () => {
         />
       )}
       {choice && <ChoiceDialog title={choice.title} message={choice.message} buttons={choice.buttons} onChoose={resolveChoice} />}
-      {settingsOpen && <SettingsDialog onClose={() => setSettingsOpen(false)} />}
+      {settingsOpen && (
+        <SettingsDialog
+          onClose={() => setSettingsOpen(false)}
+          onOpenSync={() => setSyncOpen(true)}
+        />
+      )}
+      {syncOpen && <SyncDialog onClose={() => setSyncOpen(false)} />}
+      {collabEnabled && shareSessionOpen && (
+        <ShareSessionDialog
+          activeSession={collabSession}
+          onStartSession={(next) => {
+            collabSession?.destroy();
+            setCollabSession(next);
+          }}
+          onLeaveSession={() => {
+            collabSession?.destroy();
+            setCollabSession(null);
+          }}
+          onClose={() => setShareSessionOpen(false)}
+        />
+      )}
       <ShortcutPanel
         open={showShortcuts}
         onClose={() => setShowShortcuts(false)}
