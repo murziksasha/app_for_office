@@ -5,6 +5,7 @@ import { getAllDrafts } from '../files/drafts';
 import { t } from '../i18n/instance';
 import { getLocalizedTemplates } from '../templates';
 import { LanguageButton } from './LanguageButton';
+import { FileDriveButton } from '../drive/FileDriveButton';
 import { ThemeToggle } from './ThemeToggle';
 import { DROP_TARGET_ATTR, HOME_DRAG_EVENT } from './dropTarget';
 import {
@@ -30,6 +31,7 @@ interface StartScreenProps {
   onDismissDraft: (draft: DraftItem) => void;
   onFileDrop: (files: File[]) => void;
   onOpenSettings?: () => void;
+  onOpenDrive?: () => void;
   listsRevision?: number;
 }
 
@@ -41,6 +43,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
   onDismissDraft,
   onFileDrop,
   onOpenSettings,
+  onOpenDrive,
   listsRevision = 0,
 }) => {
   const [recentFiles, setRecentFiles] = useState<RecentItem[]>([]);
@@ -65,6 +68,11 @@ export const StartScreen: React.FC<StartScreenProps> = ({
   const handleClearHistory = async () => {
     await clearRecentFiles();
     setRecentFiles([]);
+  };
+
+  const handleDragEnter = (e: React.DragEvent) => {
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
   };
 
   const handleDragOver = (e: React.DragEvent) => {
@@ -122,6 +130,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
   return (
     <div
       {...{ [DROP_TARGET_ATTR]: '' }}
+      onDragEnter={handleDragEnter}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
@@ -168,6 +177,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
             </h1>
             <p style={{ fontSize: '12px', color: 'var(--folio-ink-muted)' }}>{t('start.tagline')}</p>
           </div>
+          {onOpenDrive && <FileDriveButton onClick={onOpenDrive} />}
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--folio-ink-muted)', fontSize: '12px' }}>
@@ -272,9 +282,8 @@ export const StartScreen: React.FC<StartScreenProps> = ({
             {/* New Document */}
             <div
               onClick={() => onNew('document')}
-              className="folio-action-card"
+              className="folio-action-card folio-start-surface"
               style={{
-                backgroundColor: 'var(--folio-panel)',
                 border: '1px solid var(--folio-border)',
                 borderRadius: 'var(--folio-radius-lg)',
                 padding: '24px 20px',
@@ -310,9 +319,8 @@ export const StartScreen: React.FC<StartScreenProps> = ({
             {/* New Spreadsheet */}
             <div
               onClick={() => onNew('spreadsheet')}
-              className="folio-action-card"
+              className="folio-action-card folio-start-surface"
               style={{
-                backgroundColor: 'var(--folio-panel)',
                 border: '1px solid var(--folio-border)',
                 borderRadius: 'var(--folio-radius-lg)',
                 padding: '24px 20px',
@@ -348,9 +356,8 @@ export const StartScreen: React.FC<StartScreenProps> = ({
             {/* New Presentation */}
             <div
               onClick={() => onNew('presentation')}
-              className="folio-action-card"
+              className="folio-action-card folio-start-surface"
               style={{
-                backgroundColor: 'var(--folio-panel)',
                 border: '1px solid var(--folio-border)',
                 borderRadius: 'var(--folio-radius-lg)',
                 padding: '24px 20px',
@@ -386,9 +393,8 @@ export const StartScreen: React.FC<StartScreenProps> = ({
             {/* Open File Button Card */}
             <div
               onClick={onOpen}
-              className="folio-action-card"
+              className="folio-action-card folio-start-surface"
               style={{
-                backgroundColor: 'var(--folio-panel)',
                 border: '1px dashed var(--folio-teal)',
                 borderRadius: 'var(--folio-radius-lg)',
                 padding: '24px 20px',
@@ -465,10 +471,11 @@ export const StartScreen: React.FC<StartScreenProps> = ({
 
         {/* Drag and Drop Zone */}
         <div
+              className="folio-start-surface folio-start-dropzone"
+              data-dragging={isDragging ? 'true' : undefined}
           style={{
             border: isDragging ? '2px dashed var(--folio-teal)' : '2px dashed var(--folio-border)',
             borderRadius: 'var(--folio-radius-lg)',
-            backgroundColor: isDragging ? 'var(--folio-teal-tint)' : 'var(--folio-panel)',
             padding: '32px 24px',
             textAlign: 'center',
             display: 'flex',
@@ -546,8 +553,8 @@ export const StartScreen: React.FC<StartScreenProps> = ({
 
           {recentFiles.length === 0 ? (
             <div
+              className="folio-start-surface"
               style={{
-                backgroundColor: 'var(--folio-panel)',
                 border: '1px solid var(--folio-border)',
                 borderRadius: 'var(--folio-radius-md)',
                 padding: '32px',
@@ -560,8 +567,8 @@ export const StartScreen: React.FC<StartScreenProps> = ({
             </div>
           ) : (
             <div
+              className="folio-start-surface"
               style={{
-                backgroundColor: 'var(--folio-panel)',
                 border: '1px solid var(--folio-border)',
                 borderRadius: 'var(--folio-radius-md)',
                 overflow: 'hidden',
@@ -596,7 +603,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
                       transition: 'background-color 0.1s ease',
                     }}
                     onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--folio-bg)')}
-                    onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'var(--folio-panel)')}
+                    onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
                   >
                     <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
                       <span

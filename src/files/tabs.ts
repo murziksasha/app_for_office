@@ -1,4 +1,5 @@
 import { DocumentKind, DraftItem, EditorState, SupportedFormat } from '../types';
+import type { DefinedName } from '../spreadsheet/names';
 import { defaultDocumentModel } from '../document/model';
 import { createEmptySheet } from '../spreadsheet/adapters';
 import { createEmptySlide } from '../slides/pptxAdapter';
@@ -12,12 +13,25 @@ function binaryHash(kind: 'pdf' | 'image', data?: Uint8Array): string {
 }
 
 export function editorPayload(
-  state: Pick<EditorState, 'kind' | 'documentContent' | 'spreadsheetData' | 'presentationData'>
+  state: Pick<EditorState, 'kind' | 'documentContent' | 'spreadsheetData' | 'presentationData' | 'spreadsheetNames'>
 ): unknown {
   if (state.kind === 'document') return state.documentContent ?? null;
-  if (state.kind === 'spreadsheet') return state.spreadsheetData ?? null;
+  if (state.kind === 'spreadsheet') {
+    const sheets = state.spreadsheetData ?? null;
+    if (!state.spreadsheetNames?.length) return sheets;
+    return { sheets, names: state.spreadsheetNames };
+  }
   if (state.kind === 'presentation') return state.presentationData ?? null;
   return null;
+}
+
+export function sheetsFromDraft(content: unknown): { sheets?: any[]; names?: DefinedName[] } {
+  if (Array.isArray(content)) return { sheets: content };
+  if (content && typeof content === 'object' && Array.isArray((content as { sheets?: unknown }).sheets)) {
+    const book = content as { sheets: any[]; names?: DefinedName[] };
+    return { sheets: book.sheets, names: book.names };
+  }
+  return {};
 }
 
 export function newTabId(): string {
@@ -121,7 +135,8 @@ export function tabFromDraft(draft: DraftItem): EditorState {
     importReport: draft.importReport,
     requiresSaveCopy: draft.requiresSaveCopy,
     documentContent: draft.kind === 'document' ? draft.content : undefined,
-    spreadsheetData: draft.kind === 'spreadsheet' ? draft.content : undefined,
+    spreadsheetData: draft.kind === 'spreadsheet' ? sheetsFromDraft(draft.content).sheets : undefined,
+    spreadsheetNames: draft.kind === 'spreadsheet' ? sheetsFromDraft(draft.content).names : undefined,
     presentationData: draft.kind === 'presentation' ? draft.content : undefined,
   };
   const hash =

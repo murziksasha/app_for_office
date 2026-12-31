@@ -10,8 +10,8 @@ import type { Sheet } from '@fortune-sheet/core';
 import type { PresentationModel } from '../src/types';
 
 describe('Local templates', () => {
-  it('ships 8 templates, with four documents and two of each other kind', () => {
-    expect(TEMPLATES).toHaveLength(8);
+  it('ships 9 templates, with four documents, three spreadsheets, and two presentations', () => {
+    expect(TEMPLATES).toHaveLength(9);
 
     const docTemplates = getTemplatesByKind('document');
     expect(docTemplates).toHaveLength(4);
@@ -23,8 +23,8 @@ describe('Local templates', () => {
     ]);
 
     const sheetTemplates = getTemplatesByKind('spreadsheet');
-    expect(sheetTemplates).toHaveLength(2);
-    expect(sheetTemplates.map((t) => t.id)).toEqual(['sheet-budget', 'sheet-invoice']);
+    expect(sheetTemplates).toHaveLength(3);
+    expect(sheetTemplates.map((t) => t.id)).toEqual(['sheet-budget', 'sheet-month', 'sheet-invoice']);
 
     const presTemplates = getTemplatesByKind('presentation');
     expect(presTemplates).toHaveLength(2);
@@ -164,7 +164,7 @@ describe('Local templates', () => {
 
   it('returns localized templates with non-empty titles and descriptions', () => {
     const list = getLocalizedTemplates();
-    expect(list).toHaveLength(8);
+    expect(list).toHaveLength(9);
     for (const item of list) {
       expect(item.id).toBeTruthy();
       expect(item.title).toBeTruthy();

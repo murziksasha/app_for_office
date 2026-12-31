@@ -1,6 +1,13 @@
+import { parseSheetRange } from './formula/refs';
+
+export type ValidationErrorStyle = 'stop' | 'warning' | 'information';
+
 export interface DataValidationRule {
   range: { row: [number, number]; column: [number, number] };
   list: string[];
+  /** `range` keeps the original cross-sheet formula. `list` is a literal dropdown. */
+  source?: { kind: 'list' } | { kind: 'range'; ref: string };
+  errorStyle?: ValidationErrorStyle;
 }
 
 export function isCellInRange(
@@ -28,5 +35,28 @@ export function isValidationValueValid(value: unknown, list: string[]): boolean 
   if (value == null || value === '') return true;
   const str = String(value).trim();
   return list.some((item) => item.trim().toLowerCase() === str.toLowerCase());
+}
+
+interface SheetLookup {
+  name: string;
+  data?: ({ v?: unknown; m?: string } | null)[][];
+}
+
+/** Literal items, or the current non-empty values of a cross-sheet list range. */
+export function resolveValidationList(rule: DataValidationRule, sheets: SheetLookup[]): string[] {
+  if (rule.source?.kind !== 'range') return rule.list;
+  const ref = parseSheetRange(rule.source.ref);
+  if (!ref?.sheet) return rule.list;
+  const sheet = sheets.find((item) => item.name === ref.sheet);
+  if (!sheet?.data) return rule.list;
+  const items: string[] = [];
+  for (let r = ref.r1; r <= ref.r2; r += 1) {
+    for (let c = ref.c1; c <= ref.c2; c += 1) {
+      const cell = sheet.data[r]?.[c];
+      const text = cell?.m != null && cell.m !== '' ? String(cell.m) : cell?.v == null || cell.v === '' ? '' : String(cell.v);
+      if (text.trim()) items.push(text.trim());
+    }
+  }
+  return items;
 }
 

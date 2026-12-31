@@ -56,6 +56,7 @@ import {
   Eraser,
   Plus,
   Palette,
+  Copy,
   Paintbrush,
   Merge,
   Split,
@@ -419,6 +420,7 @@ export function SheetInsert({ api }: { api?: React.RefObject<WorkbookInstance | 
       </RibbonGroup>
       <RibbonGroup label={t('ribbon.sheets')}>
         <RibbonButton large title={t('ribbon.newSheet')} label={t('ribbon.newSheet')} icon={<Plus size={22} />} onClick={() => api?.current?.addSheet()} />
+        <RibbonButton large title={t('ribbon.duplicateSheet')} label={t('ribbon.duplicateSheet')} icon={<Copy size={22} />} onClick={() => (api?.current as { duplicateSheet?: () => void } | null)?.duplicateSheet?.()} />
       </RibbonGroup>
     </>,
   );

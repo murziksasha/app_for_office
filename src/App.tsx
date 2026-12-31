@@ -19,6 +19,7 @@ import {
   type PlatformFileResult,
 } from './platform';
 import { finishOpenedTab, loadFileToEditor } from './files/open';
+import { isArchiveName } from './drive/model';
 import { i18n, t } from './i18n/instance';
 import { saveEditorContent } from './files/save';
 import { clearDraft, getAllDrafts, saveDraft } from './files/drafts';
@@ -62,6 +63,9 @@ import { applyEdit, blankTab, dirtyImageTab, dirtyPdfTab, draftContent, newTabId
 import { getTemplateById } from './templates';
 import { exportPdf } from './pdf/exportPdf';
 import { PdfToolsDialog } from './pdf/PdfToolsDialog';
+import { DiffModal } from './document/DiffModal';
+import { MailMergeDialog } from './document/MailMergeDialog';
+import { HandoutDialog } from './slides/HandoutDialog';
 import { uniquePdfName, type PdfToolMode } from './pdf/pdfTools';
 import { extractTextFromPdf } from './pdf/extractText';
 import { StartScreen } from './shell/StartScreen';
@@ -76,6 +80,7 @@ import { ChoiceDialog } from './shell/ChoiceDialog';
 import { TabSearchDialog } from './shell/TabSearchDialog';
 import type { EditorFindRequest, TabSearchHit } from './shell/tabSearch';
 import { TabStrip } from './shell/TabStrip';
+import { DriveView } from './drive/DriveView';
 import { PrintView } from './shell/PrintView';
 import type { SlideCommandState, SlideEditorHandle } from './slides/SlideEditor';
 import type { ImageEditorHandle } from './image/ImageViewer';
@@ -113,6 +118,9 @@ export const App: React.FC = () => {
   const [activeId, setActiveId] = useState<string | null>(null);
   const [splitTabId, setSplitTabId] = useState<string | null>(null);
   const [homeOpen, setHomeOpen] = useState(false);
+  const [driveOpen, setDriveOpen] = useState(false);
+  const [archiveRequest, setArchiveRequest] = useState<string | null>(null);
+  const [archiveNonce, setArchiveNonce] = useState(0);
   const [documentEditorInstance, setDocumentEditorInstance] = useState<any>(null);
   const [zoom, setZoom] = useState<number>(100);
   const [showSaveAs, setShowSaveAs] = useState(false);
@@ -126,6 +134,9 @@ export const App: React.FC = () => {
   const [pdfPage, setPdfPage] = useState(1);
   const [pdfCount, setPdfCount] = useState(1);
   const [pdfTool, setPdfTool] = useState<PdfToolMode | null>(null);
+  const [compareOpen, setCompareOpen] = useState(false);
+  const [mailMergeOpen, setMailMergeOpen] = useState(false);
+  const [handoutOpen, setHandoutOpen] = useState(false);
   const [printJob, setPrintJob] = useState<{ tab: EditorState; scope: 'current' | 'all' } | null>(null);
   const [findSignal, setFindSignal] = useState(0);
   const [tabSearchOpen, setTabSearchOpen] = useState(false);
@@ -158,6 +169,7 @@ export const App: React.FC = () => {
   const lastFileIdRef = useRef<string | null>(null);
   const choiceRef = useRef<((value: string | null) => void) | null>(null);
   const busyRef = useRef(false);
+  const lastDropRef = useRef({ key: '', at: 0 });
   const actionsRef = useRef({
     confirmClose: async () => true,
     openPaths: async (_paths: string[]) => {},
@@ -201,10 +213,34 @@ export const App: React.FC = () => {
   };
 
   const openOrFocusHome = () => {
+    setDriveOpen(false);
     if (!homeOpenRef.current) {
       setHomeOpenState(true);
     }
     commit(tabsRef.current, null);
+  };
+
+  const openDrive = () => {
+    setDriveOpen(true);
+    setHomeOpenState(false);
+    if (tabsRef.current.length) commit(tabsRef.current, null);
+  };
+
+  const requestArchive = (path: string) => {
+    setArchiveRequest(path);
+    setArchiveNonce((value) => value + 1);
+    openDrive();
+  };
+
+  const closeDrive = () => {
+    setDriveOpen(false);
+    if (activeRef.current === null && tabsRef.current.length) {
+      const targetId =
+        lastFileIdRef.current && tabsRef.current.some((tab) => tab.id === lastFileIdRef.current)
+          ? lastFileIdRef.current
+          : tabsRef.current[tabsRef.current.length - 1]?.id || null;
+      commit(tabsRef.current, targetId);
+    }
   };
 
   const closeHome = () => {
@@ -758,13 +794,26 @@ export const App: React.FC = () => {
 
   const openPicked = async (files: PlatformFileResult[], held = false) => {
     if (!files.length) return;
-    await runOpen(await filesToIncoming(files), held);
+    const key = files.map((file) => file.name).join('\0');
+    const now = Date.now();
+    if (key && key === lastDropRef.current.key && now - lastDropRef.current.at < 1000) return;
+    lastDropRef.current = { key, at: now };
+    const archives = files.filter((file) => file.path && isArchiveName(file.name));
+    const loose = files.filter((file) => !file.path && isArchiveName(file.name));
+    const documents = files.filter((file) => !isArchiveName(file.name));
+    if (archives[0]?.path) requestArchive(archives[0].path);
+    if (loose.length) await ask(t('drive.title'), t('drive.desktopArchive'), ['OK']);
+    if (documents.length) await runOpen(await filesToIncoming(documents), held);
   };
 
   const openPaths = async (paths: string[], held = false) => {
+    const archive = paths.find((path) => isArchiveName(path.split(/[\\/]/).pop() || path));
+    const rest = paths.filter((path) => !isArchiveName(path.split(/[\\/]/).pop() || path));
+    if (archive) requestArchive(archive);
+    if (!rest.length) return;
     const files: PlatformFileResult[] = [];
     const failures: Incoming[] = [];
-    for (const path of paths) {
+    for (const path of rest) {
       try {
         if (isDesktopPlatform()) {
           const alreadyLocal = tabsRef.current.some((t) => t.filePath && pathsMatch(t.filePath, path));
@@ -906,18 +955,6 @@ export const App: React.FC = () => {
     i18n.on('languageChanged', bump);
     return () => {
       i18n.off('languageChanged', bump);
-    };
-  }, []);
-
-  useEffect(() => {
-    const blockNavigate = (event: DragEvent) => {
-      event.preventDefault();
-    };
-    window.addEventListener('dragover', blockNavigate);
-    window.addEventListener('drop', blockNavigate);
-    return () => {
-      window.removeEventListener('dragover', blockNavigate);
-      window.removeEventListener('drop', blockNavigate);
     };
   }, []);
 
@@ -1467,12 +1504,27 @@ export const App: React.FC = () => {
           }}
           onDetachTab={isDesktopPlatform() ? (id) => void handleDetachTab(id) : undefined}
           onToggleSplit={handleToggleSplit}
-          onSelectHome={() => commit(tabsRef.current, null)}
+          onSelectHome={() => {
+            setDriveOpen(false);
+            openOrFocusHome();
+          }}
           onCloseHome={closeHome}
           onNewTab={openOrFocusHome}
         />
       )}
-      {tabs.length === 0 || !activeTab ? (
+      {driveOpen && (
+        <div style={{ display: driveOpen && !activeId ? 'flex' : 'none', flex: 1, minHeight: 0, flexDirection: 'column' }}>
+          <DriveView
+            controller={getPlatformAdapter()}
+            keysEnabled={Boolean(driveOpen && !activeId)}
+            onOpenFile={(file) => void openPicked([file])}
+            onClose={closeDrive}
+            archivePath={archiveRequest}
+            archiveNonce={archiveNonce}
+          />
+        </div>
+      )}
+      {(tabs.length === 0 || !activeTab) && !(driveOpen && !activeId) ? (
         <StartScreen
           onNew={createNew}
           onOpen={() => void pickFilesToOpen().then((files) => openPicked(files))}
@@ -1481,9 +1533,10 @@ export const App: React.FC = () => {
           onDismissDraft={(draft) => void clearDraft(draft.id).then(() => refreshLists())}
           onFileDrop={(files) => void onBrowserDrop(files)}
           onOpenSettings={() => setSettingsOpen(true)}
+          onOpenDrive={openDrive}
           listsRevision={listsRevision}
         />
-      ) : (
+      ) : activeTab && !(driveOpen && !activeId) ? (
         <>
           <Ribbon
             editorState={activeTab}
@@ -1495,6 +1548,9 @@ export const App: React.FC = () => {
             onSavePdf={() => void actionsRef.current.savePdfActive()}
             onEditAsDocument={() => void actionsRef.current.editAsDocumentActive()}
             onOpenPdfTools={setPdfTool}
+            onCompareDocument={() => setCompareOpen(true)}
+            onMailMerge={() => setMailMergeOpen(true)}
+            onExportHandout={() => setHandoutOpen(true)}
             onPrint={() => void printActive()}
             onCloseFile={() => activeTab.id && void closeTab(activeTab.id)}
             onNew={createNew}
@@ -1510,6 +1566,7 @@ export const App: React.FC = () => {
             onOpenSettings={() => setSettingsOpen(true)}
             onUpdateMetadata={updateActiveMetadata}
             onRestoreSnapshot={restoreSnapshotToActive}
+            onOpenDrive={openDrive}
             slideCommands={slideCommands}
             imageCommands={imageCommands}
             slideState={slideState}
@@ -1546,6 +1603,7 @@ export const App: React.FC = () => {
               <SpreadsheetEditor
                 key={`${activeTab.id}-${activeTab.historyEpoch || 0}`}
                 sheets={activeTab.spreadsheetData || []}
+                names={activeTab.spreadsheetNames}
                 onChange={(sheets) => updateActive({ spreadsheetData: sheets })}
                 onSaveShortcut={() => void actionsRef.current.saveActive()}
                 onWorkbookReady={handleWorkbookReady}
@@ -1732,7 +1790,7 @@ export const App: React.FC = () => {
             onRetryFontPack={retryFontPackCache}
           />
         </>
-      )}
+      ) : null}
 
       {showImportReport && activeTab?.importReport && (
         <ImportReportDialog report={activeTab.importReport} onClose={() => setShowImportReport(false)} />
@@ -1770,6 +1828,64 @@ export const App: React.FC = () => {
             commit([...tabsRef.current, tab], tab.id || null);
             setPdfTool(null);
           }}
+        />
+      )}
+      {compareOpen && activeTab?.kind === 'document' && activeTab.documentContent && (
+        <DiffModal
+          currentName={activeTab.fileName}
+          currentDoc={activeTab.documentContent}
+          canCompareDisk={Boolean(activeTab.filePath || activeTab.fileHandle)}
+          onLoadDisk={async () => {
+            let loaded: EditorState;
+            if (activeTab.filePath) {
+              const res = await readFileFromPath(activeTab.filePath);
+              loaded = await loadFileToEditor(res.file, res.name, res.handle, res.path);
+            } else if (activeTab.fileHandle) {
+              const file = await activeTab.fileHandle.getFile();
+              loaded = await loadFileToEditor(file, file.name, activeTab.fileHandle);
+            } else {
+              throw new Error(t('diff.notDocument'));
+            }
+            if (loaded.kind !== 'document' || !loaded.documentContent) {
+              throw new Error(t('diff.notDocument'));
+            }
+            return { name: loaded.fileName, doc: loaded.documentContent };
+          }}
+          onPickOther={async () => {
+            const picked = await getPlatformAdapter().pickFile();
+            if (!picked) return null;
+            const loaded = await loadFileToEditor(picked.file, picked.name, picked.handle, picked.path);
+            if (loaded.kind !== 'document' || !loaded.documentContent) {
+              throw new Error(t('diff.notDocument'));
+            }
+            return { name: loaded.fileName, doc: loaded.documentContent };
+          }}
+          onClose={() => setCompareOpen(false)}
+        />
+      )}
+      {mailMergeOpen && activeTab?.kind === 'document' && activeTab.documentContent && (
+        <MailMergeDialog
+          fileName={activeTab.fileName}
+          docContent={activeTab.documentContent}
+          onPickDataFile={async () => {
+            const picked = await getPlatformAdapter().pickFile();
+            if (!picked) return null;
+            return { name: picked.name, bytes: new Uint8Array(await picked.file.arrayBuffer()) };
+          }}
+          onSaveExport={async (bytes, suggestedName, format) => {
+            await getPlatformAdapter().saveFile(bytes, suggestedName, format);
+          }}
+          onClose={() => setMailMergeOpen(false)}
+        />
+      )}
+      {handoutOpen && activeTab?.kind === 'presentation' && activeTab.presentationData && (
+        <HandoutDialog
+          fileName={activeTab.fileName}
+          presentation={activeTab.presentationData}
+          onSaveExport={async (bytes, suggestedName, format) => {
+            await getPlatformAdapter().saveFile(bytes, suggestedName, format);
+          }}
+          onClose={() => setHandoutOpen(false)}
         />
       )}
       {choice && <ChoiceDialog title={choice.title} message={choice.message} buttons={choice.buttons} onChoose={resolveChoice} />}

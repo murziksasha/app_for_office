@@ -57,10 +57,10 @@ import {
   Merge,
   Split,
   ListFilter,
-  Sigma,
   SpellCheck,
   Check,
   MessageSquare,
+  Sigma,
 } from 'lucide-react';
 
 import { commandRow, useEditorTick, clip } from './shared';

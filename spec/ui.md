@@ -242,7 +242,8 @@ Multi-sheet workbooks require direct visual management of sheet identity, color 
 - When an active cell is within a validated range, a floating dropdown picker (`[data-testid="folio-validation-dropdown"]`) appears allowing single-choice selection from the allowed items.
 - Selecting an item updates both the sheet cell value and the formula bar (`#luckysheet-functionbox-cell`).
 - If a cell contains an invalid value not in the permitted list, the picker highlights with an invalid value warning (`#f59e0b`).
-- Validation rules round-trip through XLSX via ExcelJS cell data validations with `type: 'list'` and `formulae: ['"Item1,Item2"']`. Unsupported validation kinds (e.g. custom formulas) warn on import and leave cell values intact.
+- Validation rules round-trip through XLSX via ExcelJS list validations with `type: 'list'` and `formulae: ['"Item1,Item2"']`, or a range formula such as `Справочники!$C$6:$C$10`. The dropdown shows the current non-empty values of that range. Unsupported validation kinds (e.g. custom formulas) warn on import and leave cell values intact.
+- Conditional formatting from the file is applied on the grid. Greater-than and less-than rules compare numbers. Equal rules compare text. A matching rule sets the fill and, when the rule has one, the font color.
 
 ### The Reason
 Constrained data entry with dropdown lists prevents errors, enforces consistency in tabular records, and aligns with ExcelJS/OpenXML spreadsheet validation patterns.
@@ -258,7 +259,7 @@ Constrained data entry with dropdown lists prevents errors, enforces consistency
 ### The Rule
 - The Spreadsheet ribbon includes a dedicated **Layout** tab alongside File, Home, and Insert:
   - **Page Setup group**: includes controls for Fit to Width (`fitWidth`), Repeat Header Row (`repeatHeaderRow`), Gridlines (`gridlines`), and a Print Setup dialog launcher (`[data-testid="folio-sheet-print-dialog"]`).
-- `printSetup` is stored on the active sheet model (`FortuneSheetData.printSetup`) as `{ fitWidth: boolean, repeatHeaderRow: boolean, gridlines: boolean }`, defaulting to all false flags.
+- `printSetup` is stored on the active sheet model (`FortuneSheetData.printSetup`) as `{ fitWidth: boolean, repeatHeaderRow: boolean, gridlines: boolean }`, defaulting to all false flags, and also keeps `orientation`, `fitPagesWide`, `fitPagesTall`, and `paperSize` when the file has them.
 - **Print Setup Dialog**: Modal dialog presenting checkbox controls for Fit to Width, Repeat Header Row, and Gridlines, with Cancel and OK buttons. Canceling leaves the sheet configuration untouched; confirming commits the new setup.
 - **Export & Print Fidelity**:
   - `exportPdf`: scales wide sheets to available printable width when `fitWidth` is true via `calculateFitWidthScale`; repeats header row 0 on subsequent pages when `repeatHeaderRow` is true; draws borders when `gridlines` or explicit cell borders are active.
@@ -394,7 +395,7 @@ Centralizing document lifecycle commands, properties, statistics, templates, and
 ## 22. Local Offline Templates
 
 ### The Rule
-- The application ships 8 built-in local offline templates in `src/templates/index.ts`:
+- The application ships 9 built-in local offline templates in `src/templates/index.ts`:
   - **Document** (4):
     - *Project Report* (`doc-report`): Executive summary, deliverables progress, and action items table.
     - *Professional Resume* (`doc-resume`): Candidate header, experience details, bullet points, and education.
@@ -402,6 +403,7 @@ Centralizing document lifecycle commands, properties, statistics, templates, and
     - *Service Agreement* (`doc-contract`): Parties, scope, term, payment, and a signature table.
   - **Spreadsheet**:
     - *Monthly Budget* (`sheet-budget`): Expense categories, planned vs actual columns, and difference formulas (`=B2-C2`).
+    - *Month* (`sheet-month`): Sheets «Справочники», `1`–`31`, «Свод», and «Дашборд». The summary uses `SUM` across `'1:31'`. Each day sheet lists statuses from the directory and paints an equal status.
     - *Commercial Invoice* (`sheet-invoice`): Header details, itemized table with quantities, unit prices, and row multiplication formulas (`=B5*C5`).
   - **Presentation**:
     - *Pitch Deck* (`pres-pitch`): 3-slide startup pitch (Title, Problem & Solution comparison, Market opportunity).

@@ -93,17 +93,19 @@ Bundled OFL families are indexed by `src/fonts/catalog.json` and served from `pu
 - Formats: `src/files/detect.ts`, then `src/document/`, `src/spreadsheet/adapters.ts`, `src/slides/pptxAdapter.ts`, `src/pdf/`, `src/image/`.
 - Rust commands live in `src-tauri/src/lib.rs`. `src-tauri/src/main.rs` only calls `folio_lib::run()`.
 
+- Desktop disk I/O goes through the Rust commands in `src-tauri/src/lib.rs` and `src-tauri/src/drive.rs`. `folio_read` and `folio_write` allow only paths added this session: open dialog, save dialog, an existing CLI file arg, a window drop, or `folio_allow_path`. File drive uses a separate session set, `drive_roots`, which is not written to `trusted_paths.json`. `folio_drive_allow_file` is the only drive command that adds a path to the document allow-list, and only the resolved file. The rules are in `spec/file-drive.md`.
+
 ## Desktop
 
 Window is `1280×800`, minimum `960×640`. The installer is NSIS. WebView2 uses `downloadBootstrapper`. App id is `app.folio.local`. A second launch focuses `main` and emits `folio://open-file` with the path. Startup CLI file args are allow-listed. A window drop is allow-listed in Rust. `DesktopPlatformAdapter` reads and opens it only when the drop lands on the visible Home surface.
 
-Shell associations, and no others: `docx odt rtf txt md html htm xlsx csv tsv pptx pdf png jpg jpeg gif webp svg bmp`. SoftMaker extensions are not registered.
+Shell associations, and no others: `docx odt rtf txt md html htm xlsx csv tsv pptx pdf png jpg jpeg gif webp svg bmp zip 7z rar tar gz tgz bz2 tbz2 tbz xz txz zst`. SoftMaker extensions are not registered.
 
-IPC: `folio_pick_open`, `folio_pick_save`, `folio_read`, `folio_write`, `folio_allow_path`, `folio_path_status`, `folio_take_launch_paths`, `folio_choose`, `folio_user_region`, `folio_pick_fonts`, `folio_font_list`, `folio_font_put`, `folio_font_read`, `folio_font_remove`, `folio_register_window_paths`, `folio_find_path_owner`, `folio_focus_window`, `folio_detach_tab`, `folio_take_window_payload`, `folio_create_aux_window`, `folio_ocr_image_bytes`.
+Document IPC: `folio_pick_open`, `folio_pick_save`, `folio_read`, `folio_write`, `folio_allow_path`, `folio_path_status`, `folio_take_launch_paths`, `folio_choose`, `folio_user_region`, `folio_pick_fonts`, `folio_font_list`, `folio_font_put`, `folio_font_read`, `folio_font_remove`, `folio_register_window_paths`, `folio_find_path_owner`, `folio_focus_window`, `folio_detach_tab`, `folio_take_window_payload`, `folio_create_aux_window`, `folio_ocr_image_bytes`, `folio_portable_info`, `folio_portable_apply_associations`, `folio_portable_remove_associations`, `folio_open_data_dir`. File drive IPC is the `folio_drive_*` commands in `src-tauri/src/drive.rs`, `src-tauri/src/win_shell.rs`, and `src-tauri/src/network.rs`. `folio_drive_read` and `folio_drive_zip_read` return raw bytes. `folio_read` stays a JSON byte list.
 
 ### Adding a desktop feature
 
-1. Add the command in `src-tauri/src/lib.rs` and register it in `generate_handler!`. If it takes a path, check `AppState::is_allowed` first.
+1. Add the command in `src-tauri/src/lib.rs`, or in `src-tauri/src/drive.rs` for File drive, and register it in `generate_handler!`. A document path checks `AppState::is_allowed`. A File drive path checks `drive_roots` in `drive.rs`.
 2. Add the method on `PlatformAdapter`. Implement it in `desktop.ts` with `tauriInvoke`. Give `browser.ts` a real fallback or an explicit no-op. Export it from `src/platform/index.ts`.
 3. Call it from `App.tsx` or `src/shell/`. Do not call Tauri from an editor.
 4. Do not add a plugin that phones home. `app.security.csp` is null; do not open it to the network.
@@ -129,10 +131,10 @@ To add a format: sniff it in `detect.ts`, import into the in-app model, export f
 
 ## Commands
 
-`npm run dev` (port 5188) · `npm test` · `npm run test:e2e` · `npm run lint` · `npm run typecheck` · `npm run build` · `npm run desktop` · `npm run desktop:build` (NSIS under `src-tauri/target/release/bundle/nsis/`). The `@` alias maps to `src/`.
+`npm run dev` (port 5188) · `npm test` · `npm run test:e2e` · `npm run lint` · `npm run typecheck` · `npm run build` · `npm run desktop` · `npm run desktop:build` (NSIS under `src-tauri/target/release/bundle/nsis/`) · `npm run portable` · `npm run desktop:portable` (zip under `src-tauri/target/release/bundle/portable/`). A folder with `portable.txt` beside the executable (or a build with `--features portable`) stores fonts, trusted paths, and the WebView profile in `data` next to that executable. The `@` alias maps to `src/`.
 
 Vitest lives in `tests/`. Playwright lives in `e2e/`. A private compatibility corpus is `tests/compatibility_corpus.test.ts` with `FOLIO_COMPAT_DIR` set outside the repository. That test reads files in memory and does not upload or rewrite them.
 
 ## Out of scope
 
-Collaboration, cloud sync, and accounts. Macro runtimes. Office 97–2003 binary parsers. Dictation, add-ins, and mail merge. Transition sound, online video, and video transcode. Native PDF vector editing. Password-encrypted workbooks. A full spelling lexicon beyond the bundled word lists.
+Collaboration and cloud sync. Office 97–2003 binary parsers. Macro runtimes. Total Commander binary plugins (WCX/WFX). Opening a file with another program is supported only as an explicit desktop File drive action (`Shift+Enter`, "Open with"). Desktop File drive supports explicit user-initiated UNC/mapped network shares and FTP/FTPS/SFTP sessions with OS Credential Manager storage; browser builds hide all network/FTP UI.

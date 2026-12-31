@@ -31,6 +31,16 @@ describe.skipIf(!corpusDir)('private compatibility corpus', () => {
         const saved = await exportXlsx(first.sheets);
         const second = await importXlsx(await saved.arrayBuffer(), name);
         expect(second.sheets.length, name).toBe(first.sheets.length);
+        const count = (sheets: typeof first.sheets, field: 'f' | 'dataValidations' | 'conditionalFormats') => sheets.reduce((total, sheet) => {
+          if (field === 'f') {
+            return total + (sheet.data || []).reduce((sum, row) => sum + (row || []).filter((cell) => cell?.f).length, 0);
+          }
+          const rules = field === 'dataValidations' ? sheet.dataValidations : sheet.conditionalFormats;
+          return total + (rules?.length || 0);
+        }, 0);
+        expect(count(second.sheets, 'f'), name).toBe(count(first.sheets, 'f'));
+        expect(count(second.sheets, 'dataValidations'), name).toBe(count(first.sheets, 'dataValidations'));
+        expect(count(second.sheets, 'conditionalFormats'), name).toBe(count(first.sheets, 'conditionalFormats'));
         const values = (sheets: typeof first.sheets) => sheets.map((sheet) =>
           (sheet.data || []).map((row) => (row || []).map((cell) => cell ? { v: cell.v, f: cell.f } : null))
         );

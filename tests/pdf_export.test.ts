@@ -1,3 +1,4 @@
+import { inflateSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import * as pdfjsLib from 'pdfjs-dist';
 import { exportPdf } from '../src/pdf/exportPdf';
@@ -20,6 +21,20 @@ async function extractTextWordsFromBytes(pdfBytes: Uint8Array): Promise<string> 
     allText += ` [Page ${p}] ${pageWords}`;
   }
   return allText;
+}
+
+function pdfContentText(bytes: Uint8Array): string {
+  const source = Buffer.from(bytes).toString('latin1');
+  const parts = [source];
+  const streams = source.matchAll(/stream\r?\n([\s\S]*?)endstream/g);
+  for (const match of streams) {
+    try {
+      parts.push(inflateSync(Buffer.from(match[1], 'latin1')).toString('latin1'));
+    } catch {
+      // A stream that is not deflated stays in the raw PDF text above.
+    }
+  }
+  return parts.join('\n');
 }
 
 describe('PDF Export', () => {
@@ -124,6 +139,33 @@ describe('PDF Export', () => {
     // Formula strings are NOT written
     expect(extracted).not.toContain('=SUM');
     expect(extracted).not.toContain('=A1*');
+  });
+
+  it('draws spreadsheet cell fill and font color', async () => {
+    const sheetState: EditorState = {
+      kind: 'spreadsheet',
+      fileName: 'colors.xlsx',
+      format: 'xlsx',
+      isDirty: false,
+      spreadsheetData: [
+        {
+          name: 'Sheet1',
+          id: '1',
+          status: 1,
+          order: 0,
+          row: 1,
+          column: 1,
+          data: [[{ v: 'Painted', m: 'Painted', bg: '#ff0000', fc: '#0000ff' }]],
+        },
+      ],
+    };
+
+    const { bytes } = await exportPdf(sheetState);
+    const content = pdfContentText(bytes);
+    expect(content).toContain('1 0 0 rg');
+    expect(content).toContain('0 0 1 rg');
+    const extracted = await extractTextWordsFromBytes(bytes);
+    expect(extracted).toContain('Painted');
   });
 
   it('repeats a sheet header and writes page N of M with the injected date', async () => {

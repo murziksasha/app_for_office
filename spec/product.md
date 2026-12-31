@@ -52,12 +52,13 @@ The following capabilities remain outside the scope of Folio:
 2. Macro scripting engines (VBA, VBScript, Python macros).
 3. Cloud storage synchronization servers or proprietary account management.
 4. Legacy Office 97–2003 binary parsers (`.doc`, `.xls`, `.ppt`).
+5. Total Commander binary plugins (WCX/WFX). File drive rules are in [`file-drive.md`](./file-drive.md).
 
-Note: Local offline document reviewing (comments and Track Changes), spreadsheet charts and pivot tables, slide transitions, animations, Presenter View, and local PDF annotations, form filling, and desktop OS OCR are supported offline capabilities.
+Note: Local offline document reviewing (comments and Track Changes), spreadsheet charts and pivot tables, slide transitions, animations, Presenter View, one local mp4 per slide, and local PDF annotations, form filling, and desktop OS OCR are supported offline capabilities.
 
 ### The Reason
 Folio prioritizes local-first privacy, reliability, and offline execution without external cloud services, remote accounts, or macro security risks.
 
 ### The Check
-Codebase review verifies no WebRTC, WebSocket collaboration servers, or VBA interpreters exist in the dependencies or source tree.
+Codebase review verifies no WebRTC, WebSocket collaboration servers, VBA interpreters, FTP client, or drive plugin host exist in the dependencies or source tree.
 

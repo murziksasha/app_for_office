@@ -1,9 +1,12 @@
 import ExcelJS from 'exceljs';
 import JSZip from 'jszip';
 import { ImportReport, ImportWarning } from '../types';
-import type { ConditionalFormatRule } from './conditionalFormat';
-import type { DataValidationRule } from './dataValidation';
-import type { SheetPrintSetup } from './sheetPrint';
+import { applyConditionalFormatting, type ConditionalFormatRule } from './conditionalFormat';
+import type { DataValidationRule, ValidationErrorStyle } from './dataValidation';
+import { evaluateSheets } from './formula/eval';
+import { insertConstantNames, readDefinedNamesXml, type DefinedName } from './names';
+import { dateToSerial, formatCellValue, formatGeneral, isDateFormat, isKnownNumberFormat } from './numberFormat';
+import { normalizePrintSetup, type SheetPrintSetup } from './sheetPrint';
 import type { SheetChartModel } from './charts';
 import type { PivotConfig } from './pivot';
 import type { NamedRangeItem } from './sheetTools';
@@ -37,7 +40,7 @@ export interface FortuneMerge {
 
 export interface FortuneBorderSide {
   style: number;
-  color: string;
+  color?: string;
 }
 
 export interface FortuneBorder {
@@ -66,6 +69,7 @@ export interface FortuneSheetData {
   row: number;
   column: number;
   data: (FortuneCell | null)[][];
+  celldata?: { r: number; c: number; v: FortuneCell }[];
   color?: string;
   frozen?: {
     type: FortuneFreezeType;
@@ -74,6 +78,7 @@ export interface FortuneSheetData {
   filter_select?: { row: number[]; column: number[] };
   conditionalFormats?: ConditionalFormatRule[];
   conditionalBase?: Record<string, string | undefined>;
+  conditionalFontBase?: Record<string, string | undefined>;
   dataValidations?: DataValidationRule[];
   printSetup?: SheetPrintSetup;
   charts?: SheetChartModel[];
@@ -131,13 +136,100 @@ function columnIndex(letters: string): number {
 function parseA1Range(ref: string): { r1: number; c1: number; r2: number; c2: number } | null {
   const clean = ref.replace(/\$/g, '').split('!').pop() || '';
   const match = clean.match(/^([A-Z]+)(\d+):([A-Z]+)(\d+)$/i);
-  if (!match) return null;
-  return {
-    c1: columnIndex(match[1]),
-    r1: Number(match[2]) - 1,
-    c2: columnIndex(match[3]),
-    r2: Number(match[4]) - 1,
+  if (match) {
+    return {
+      c1: columnIndex(match[1]),
+      r1: Number(match[2]) - 1,
+      c2: columnIndex(match[3]),
+      r2: Number(match[4]) - 1,
+    };
+  }
+  const cell = clean.match(/^([A-Z]+)(\d+)$/i);
+  if (!cell) return null;
+  const c = columnIndex(cell[1]);
+  const r = Number(cell[2]) - 1;
+  return { c1: c, r1: r, c2: c, r2: r };
+}
+
+function themePalette(workbook: ExcelJS.Workbook): string[] {
+  const themes = ((workbook as unknown as { model?: { themes?: Record<string, string> } }).model?.themes) || {};
+  const xml = String(themes.theme1 || Object.values(themes)[0] || '');
+  const scheme = xml.match(/<a:clrScheme\b[\s\S]*?<\/a:clrScheme>/)?.[0] || '';
+  const found: string[] = [];
+  const re = /<a:(srgbClr|sysClr)\b([^>]*)\/?>/g;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(scheme))) {
+    const attrs = match[2];
+    const srgb = attrs.match(/\bval="([0-9A-Fa-f]{6})"/);
+    const last = attrs.match(/\blastClr="([0-9A-Fa-f]{6})"/);
+    if (match[1] === 'srgbClr' && srgb) found.push(srgb[1].toUpperCase());
+    else if (last) found.push(last[1].toUpperCase());
+    else if (/val="windowText"/.test(attrs)) found.push('000000');
+    else if (/val="window"/.test(attrs)) found.push('FFFFFF');
+  }
+  if (found.length < 4) return [];
+  const [dk1, lt1, dk2, lt2, ...rest] = found;
+  return [lt1, dk1, lt2, dk2, ...rest];
+}
+
+function applyTint(hex: string, tint: number): string {
+  const n = parseInt(hex, 16);
+  const mix = (channel: number) => {
+    const t = Math.max(-1, Math.min(1, tint));
+    const next = t < 0 ? channel * (1 + t) : channel + (255 - channel) * t;
+    return Math.max(0, Math.min(255, Math.round(next))).toString(16).padStart(2, '0');
   };
+  return `${mix((n >> 16) & 255)}${mix((n >> 8) & 255)}${mix(n & 255)}`.toUpperCase();
+}
+
+function colorToHex(
+  color: { argb?: string; theme?: number; tint?: number } | undefined,
+  palette: string[],
+): string | undefined {
+  if (!color) return undefined;
+  if (color.argb) return argbToHex(color.argb);
+  if (color.theme == null) return undefined;
+  const base = palette[color.theme];
+  if (!base) return undefined;
+  return `#${color.tint ? applyTint(base, color.tint) : base}`;
+}
+
+function cellDisplay(cell: ExcelJS.Cell): string | undefined {
+  try {
+    const text = cell.text;
+    return typeof text === 'string' && text !== '' ? text : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function shownValue(value: unknown, numFmt?: string, text?: string): { v: unknown; m: string; t?: string } {
+  const cached = typeof text === 'string' && text !== '' ? text : undefined;
+  if (value instanceof Date) {
+    const serial = dateToSerial(value);
+    const fa = numFmt || 'yyyy-mm-dd';
+    if (!isKnownNumberFormat(fa)) return { v: serial, m: cached ?? formatGeneral(serial), t: 'n' };
+    return { v: serial, m: formatCellValue(serial, fa), t: 'd' };
+  }
+  if (typeof value === 'number' && numFmt && !isKnownNumberFormat(numFmt)) {
+    return { v: value, m: cached ?? formatGeneral(value), t: 'n' };
+  }
+  if (typeof value === 'number' && isKnownNumberFormat(numFmt) && isDateFormat(numFmt)) {
+    return { v: value, m: formatCellValue(value, numFmt), t: 'd' };
+  }
+  if (typeof value === 'number') {
+    return { v: value, m: formatCellValue(value, numFmt), t: numFmt ? 'n' : undefined };
+  }
+  if (value == null) return { v: '', m: '' };
+  return { v: value, m: String(value) };
+}
+
+function validationErrorStyle(value: unknown): ValidationErrorStyle | undefined {
+  const text = String(value || '').toLowerCase();
+  if (text === 'stop' || text === 'error') return 'stop';
+  if (text === 'warning') return 'warning';
+  if (text === 'information' || text === 'info') return 'information';
+  return undefined;
 }
 
 function ensureGrid(data: (FortuneCell | null)[][], rows: number, cols: number) {
@@ -182,19 +274,22 @@ const FORTUNE_BORDER_STYLE: Record<number, ExcelJS.BorderStyle> = {
   13: 'thick',
 };
 
-function borderSide(side?: Partial<ExcelJS.Border>): FortuneBorderSide | undefined {
+function borderSide(
+  side: Partial<ExcelJS.Border> | undefined,
+  palette: string[],
+): FortuneBorderSide | undefined {
   if (!side?.style) return undefined;
-  return {
-    style: EXCEL_BORDER_STYLE[side.style] || 1,
-    color: argbToHex(side.color?.argb) || '#000000',
-  };
+  const color = colorToHex(side.color, palette);
+  const style = EXCEL_BORDER_STYLE[side.style] || 1;
+  return color ? { style, color } : { style };
 }
 
 function excelSide(side?: FortuneBorderSide): Partial<ExcelJS.Border> | undefined {
   if (!side) return undefined;
+  const argb = side.color ? hexToArgb(side.color) : undefined;
   return {
     style: FORTUNE_BORDER_STYLE[side.style] || 'thin',
-    color: { argb: hexToArgb(side.color) || 'FF000000' },
+    ...(argb ? { color: { argb } } : {}),
   };
 }
 
@@ -274,7 +369,7 @@ function noteSkipped(skippedFeatures: string[], warnings: ImportWarning[], item:
 export async function importXlsx(
   buffer: ArrayBuffer,
   fileName: string
-): Promise<{ sheets: FortuneSheetData[]; report: ImportReport }> {
+): Promise<{ sheets: FortuneSheetData[]; names?: DefinedName[]; report: ImportReport }> {
   const warnings: ImportWarning[] = [];
   const skippedFeatures: string[] = [];
   const packed = new TextDecoder('latin1').decode(buffer);
@@ -283,6 +378,8 @@ export async function importXlsx(
 
   const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.load(buffer);
+  const palette = themePalette(workbook);
+  const activeTab = workbook.views?.[0]?.activeTab ?? 0;
 
   const sheets: FortuneSheetData[] = [];
   let sheetIndex = 0;
@@ -327,24 +424,25 @@ export async function importXlsx(
         const val = cell.value;
 
         if (val !== null && val !== undefined) {
-          if (typeof val === 'object') {
+          if (typeof val === 'object' && !(val instanceof Date)) {
             if ('formula' in val) {
               fortuneCell.f = `=${val.formula}`;
-              fortuneCell.v = val.result !== undefined ? val.result : '';
-              fortuneCell.m = String(fortuneCell.v);
+              const shown = shownValue(val.result, cell.numFmt, cellDisplay(cell));
+              fortuneCell.v = shown.v;
+              fortuneCell.m = shown.m;
+              if (shown.t) fortuneCell.ct = { fa: cell.numFmt || 'General', t: shown.t };
             } else if ('richText' in val && Array.isArray((val as any).richText)) {
               fortuneCell.v = (val as any).richText.map((rt: any) => rt.text).join('');
-              fortuneCell.m = String(fortuneCell.v);
-            } else if (val instanceof Date) {
-              fortuneCell.v = val.toISOString().split('T')[0];
               fortuneCell.m = String(fortuneCell.v);
             } else {
               fortuneCell.v = String(val);
               fortuneCell.m = String(val);
             }
           } else {
-            fortuneCell.v = val;
-            fortuneCell.m = String(val);
+            const shown = shownValue(val, cell.numFmt, cellDisplay(cell));
+            fortuneCell.v = shown.v;
+            fortuneCell.m = shown.m;
+            if (shown.t && cell.numFmt) fortuneCell.ct = { fa: cell.numFmt, t: shown.t };
           }
         }
 
@@ -358,15 +456,15 @@ export async function importXlsx(
           if (cell.font.italic) fortuneCell.it = 1;
           if (cell.font.underline && cell.font.underline !== 'none') fortuneCell.un = 1;
           if (cell.font.size) fortuneCell.fs = cell.font.size;
-          if (cell.font.color && cell.font.color.argb) {
-            fortuneCell.fc = argbToHex(cell.font.color.argb);
-          }
+          const fontColor = colorToHex(cell.font.color, palette);
+          if (fontColor) fortuneCell.fc = fontColor;
           if (cell.font.name) fortuneCell.ff = cell.font.name;
         }
 
         // Fill / background styling
-        if (cell.fill && cell.fill.type === 'pattern' && (cell.fill as any).fgColor?.argb) {
-          fortuneCell.bg = argbToHex((cell.fill as any).fgColor.argb);
+        if (cell.fill && cell.fill.type === 'pattern') {
+          const fill = colorToHex((cell.fill as { fgColor?: { argb?: string; theme?: number; tint?: number } }).fgColor, palette);
+          if (fill) fortuneCell.bg = fill;
         }
 
         // Alignment
@@ -381,10 +479,10 @@ export async function importXlsx(
           if (cell.alignment.wrapText) fortuneCell.tb = '1';
         }
 
-        const left = borderSide(cell.border?.left);
-        const right = borderSide(cell.border?.right);
-        const top = borderSide(cell.border?.top);
-        const bottom = borderSide(cell.border?.bottom);
+        const left = borderSide(cell.border?.left, palette);
+        const right = borderSide(cell.border?.right, palette);
+        const top = borderSide(cell.border?.top, palette);
+        const bottom = borderSide(cell.border?.bottom, palette);
         if (left || right || top || bottom) {
           borderInfo.push({
             rangeType: 'cell',
@@ -399,8 +497,22 @@ export async function importXlsx(
           });
         }
 
-        if (cell.numFmt) {
-          fortuneCell.ct = { fa: cell.numFmt, t: typeof fortuneCell.v === 'number' ? 'n' : 's' };
+        if (cell.numFmt && !fortuneCell.ct) {
+          const known = isKnownNumberFormat(cell.numFmt);
+          fortuneCell.ct = {
+            fa: cell.numFmt,
+            t: fortuneCell.v instanceof Date
+              ? (known ? 'd' : 'n')
+              : typeof fortuneCell.v === 'number'
+                ? (known && isDateFormat(cell.numFmt) ? 'd' : 'n')
+                : 's',
+          };
+          if (typeof fortuneCell.v === 'number') {
+            const cached = cellDisplay(cell);
+            fortuneCell.m = known
+              ? formatCellValue(fortuneCell.v, cell.numFmt)
+              : (cached ?? formatGeneral(fortuneCell.v));
+          }
         }
 
         if (cell.note) {
@@ -438,6 +550,20 @@ export async function importXlsx(
       merge[`${parsed.r1}_${parsed.c1}`] = { r: parsed.r1, c: parsed.c1, rs, cs };
     }
 
+    const page = worksheet.pageSetup;
+    const draftPrint = page
+      ? normalizePrintSetup({
+        orientation: page.orientation === 'landscape' ? 'landscape' : 'portrait',
+        fitWidth: Boolean(page.fitToPage) && Number(page.fitToWidth ?? 1) !== 0,
+        fitPagesWide: page.fitToPage ? Number(page.fitToWidth ?? 0) : 0,
+        fitPagesTall: page.fitToPage ? Number(page.fitToHeight ?? 0) : 0,
+        paperSize: page.paperSize,
+      })
+      : undefined;
+    const printSetup = draftPrint && (page.orientation === 'landscape' || page.fitToPage || draftPrint.paperSize != null)
+      ? draftPrint
+      : undefined;
+
     const filterSelect = readAutoFilter(worksheet);
     if (filterSelect) {
       ensureGrid(data, filterSelect.row[1] + 1, filterSelect.column[1] + 1);
@@ -450,15 +576,23 @@ export async function importXlsx(
         if (parsed && Array.isArray(cf.rules)) {
           for (let ri = 0; ri < cf.rules.length; ri++) {
             const rule = cf.rules[ri];
-            if (rule.operator === 'greaterThan' || rule.operator === 'lessThan') {
-              const val = rule.formulae?.[0] != null ? Number(String(rule.formulae[0]).replace(/^"|"$/g, '')) : 0;
-              const fillArgb = rule.style?.fill?.bgColor?.argb || rule.style?.fill?.fgColor?.argb;
+            if (rule.operator === 'greaterThan' || rule.operator === 'lessThan' || rule.operator === 'equal') {
+              const raw = rule.formulae?.[0] != null ? String(rule.formulae[0]) : '0';
+              const quoted = raw.startsWith('"');
+              const unquoted = raw.replace(/^"|"$/g, '');
+              const numeric = quoted ? Number.NaN : Number(unquoted);
+              const fillArgb = rule.style?.fill?.bgColor || rule.style?.fill?.fgColor;
+              const fontArgb = rule.style?.font?.color;
+              const fill = colorToHex(fillArgb, palette);
+              const fontColor = colorToHex(fontArgb, palette);
               conditionalFormats.push({
-                id: `cf_${sheetIndex}_${ri}`,
+                id: `cf_${sheetIndex}_${conditionalFormats.length}`,
                 range: { row: [parsed.r1, parsed.r2], column: [parsed.c1, parsed.c2] },
-                kind: rule.operator === 'greaterThan' ? 'greater' : 'less',
-                value: val,
-                colors: [argbToHex(fillArgb) || '#f87171'],
+                kind: rule.operator === 'greaterThan' ? 'greater' : rule.operator === 'lessThan' ? 'less' : 'equal',
+                value: Number.isFinite(numeric) ? numeric : undefined,
+                matchText: quoted ? unquoted : undefined,
+                colors: fill ? [fill] : [],
+                fontColor,
               });
             }
           }
@@ -467,28 +601,73 @@ export async function importXlsx(
     }
 
     const dataValidations: DataValidationRule[] = [];
-    worksheet.eachRow((row, rowNumber) => {
-      row.eachCell((cell, colNumber) => {
-        if (cell.dataValidation && cell.dataValidation.type === 'list' && cell.dataValidation.formulae?.length) {
-          const raw = String(cell.dataValidation.formulae[0]).replace(/^"|"$/g, '');
-          const items = raw.split(',').map((s) => s.trim()).filter(Boolean);
-          if (items.length > 0) {
-            dataValidations.push({
-              range: {
-                row: [rowNumber - 1, rowNumber - 1],
-                column: [colNumber - 1, colNumber - 1],
-              },
-              list: items,
-            });
-          }
+    let warnedValidation = false;
+    const validationModel = ((worksheet as ExcelJS.Worksheet & {
+      dataValidations?: { model?: Record<string, ExcelJS.DataValidation> };
+    }).dataValidations?.model) || {};
+    const validationGroups = new Map<ExcelJS.DataValidation, string[]>();
+    const validationMeta = new Map<ExcelJS.DataValidation, {
+      list: string[];
+      source: { kind: 'list' } | { kind: 'range'; ref: string };
+      errorStyle?: ValidationErrorStyle;
+    }>();
+    for (const [address, validation] of Object.entries(validationModel)) {
+      if (!validation || validation.type !== 'list' || !validation.formulae?.length) {
+        if (validation && validation.type !== 'list' && !warnedValidation) {
+          warnedValidation = true;
+          noteSkipped(skippedFeatures, warnings, 'Data validation', 'Only list validations are kept');
         }
-      });
-    });
+        continue;
+      }
+      const raw = String(validation.formulae[0]).trim();
+      const quoted = raw.startsWith('"');
+      const list = quoted
+        ? raw.replace(/^"|"$/g, '').split(',').map((item) => item.trim()).filter(Boolean)
+        : [];
+      const source = quoted
+        ? { kind: 'list' as const }
+        : { kind: 'range' as const, ref: raw.replace(/^=/, '') };
+      if (quoted && list.length === 0) continue;
+      const seen = validationGroups.get(validation) || [];
+      seen.push(address);
+      validationGroups.set(validation, seen);
+      validationMeta.set(validation, { list, source, errorStyle: validationErrorStyle(validation.errorStyle) });
+    }
+    for (const [validation, addresses] of validationGroups) {
+      const meta = validationMeta.get(validation);
+      if (!meta) continue;
+      const cells: { r: number; c: number }[] = [];
+      for (const part of addresses.join(' ').split(/\s+/)) {
+        const parsedAddress = parseA1Range(part);
+        if (!parsedAddress) continue;
+        for (let r = parsedAddress.r1; r <= parsedAddress.r2; r += 1) {
+          for (let c = parsedAddress.c1; c <= parsedAddress.c2; c += 1) cells.push({ r, c });
+        }
+      }
+      if (cells.length === 0) continue;
+      let r1 = cells[0].r;
+      let r2 = cells[0].r;
+      let c1 = cells[0].c;
+      let c2 = cells[0].c;
+      for (const cell of cells) {
+        r1 = Math.min(r1, cell.r);
+        r2 = Math.max(r2, cell.r);
+        c1 = Math.min(c1, cell.c);
+        c2 = Math.max(c2, cell.c);
+      }
+      const rectangle = cells.length === (r2 - r1 + 1) * (c2 - c1 + 1);
+      const ranges = rectangle
+        ? [{ row: [r1, r2] as [number, number], column: [c1, c2] as [number, number] }]
+        : cells.map((cell) => ({ row: [cell.r, cell.r] as [number, number], column: [cell.c, cell.c] as [number, number] }));
+      for (const range of ranges) {
+        dataValidations.push({ range, list: meta.list, source: meta.source, errorStyle: meta.errorStyle });
+      }
+    }
 
     sheets.push({
       name: worksheet.name || `Sheet${sheetIndex + 1}`,
       id: `sheet_${id || sheetIndex + 1}`,
-      status: sheetIndex === 0 ? 1 : 0,
+      status: sheetIndex === activeTab ? 1 : 0,
       order: sheetIndex,
       row: Math.max(rowCount, data.length),
       column: Math.max(colCount, data[0]?.length || 0),
@@ -499,6 +678,7 @@ export async function importXlsx(
       conditionalFormats: conditionalFormats.length ? conditionalFormats : undefined,
       dataValidations: dataValidations.length ? dataValidations : undefined,
       protected: Boolean((worksheet as any).sheetProtection?.sheet),
+      printSetup,
       config: {
         columnlen,
         rowlen: Object.keys(rowlen).length ? rowlen : undefined,
@@ -514,6 +694,37 @@ export async function importXlsx(
     // Empty default sheet
     sheets.push(createEmptySheet('Sheet1'));
   }
+  if (!sheets.some((sheet) => sheet.status === 1) && sheets[0]) sheets[0].status = 1;
+
+  let definedNames: DefinedName[] | undefined;
+  try {
+    const zip = await JSZip.loadAsync(buffer);
+    const bookXml = await zip.file('xl/workbook.xml')?.async('string');
+    if (bookXml) {
+      const read = readDefinedNamesXml(bookXml);
+      if (read.names.length) definedNames = read.names;
+      if (read.external) {
+        noteSkipped(skippedFeatures, warnings, 'External names', 'Names that point at another workbook are not calculated');
+      }
+      if (read.sheetLocal || read.unsupported) {
+        noteSkipped(skippedFeatures, warnings, 'Defined names', 'Only a workbook name that is one range or a constant is kept');
+      }
+    }
+  } catch {
+    // A workbook without a readable name table still imports its sheets.
+  }
+
+  const calc = evaluateSheets(sheets, { names: definedNames });
+  for (const name of calc.unknown) unknownFns.add(name);
+  if (calc.threeDimensional) {
+    noteSkipped(
+      skippedFeatures,
+      warnings,
+      'Three-dimensional references',
+      'A sheet span keeps its cached value unless it is a direct argument of SUM, COUNT, COUNTA, AVERAGE, MIN, MAX, SUMIF, SUMIFS, COUNTIF, or COUNTIFS',
+    );
+  }
+  for (const sheet of sheets) applyConditionalFormatting(sheet);
 
   // Import definedNames (Named Ranges)
   const definedNamesList: NamedRangeItem[] = [];
@@ -560,6 +771,7 @@ export async function importXlsx(
 
   return {
     sheets,
+    names: definedNames,
     report: {
       fileName,
       format: 'xlsx',
@@ -626,8 +838,11 @@ function collectBorders(info: FortuneBorder[] | undefined): Map<string, ExcelSid
 /**
  * Exports FortuneSheet data to an XLSX blob.
  */
-export async function exportXlsx(sheets: FortuneSheetData[]): Promise<Blob> {
+export async function exportXlsx(sheets: FortuneSheetData[], names?: DefinedName[]): Promise<Blob> {
   const workbook = new ExcelJS.Workbook();
+  workbook.calcProperties.fullCalcOnLoad = true;
+  const active = Math.max(0, sheets.findIndex((sheet) => sheet.status === 1));
+  workbook.views = [{ activeTab: active } as ExcelJS.WorkbookView];
 
   sheets.forEach((sheet) => {
     const ws = workbook.addWorksheet(sheet.name || 'Sheet1');
@@ -672,23 +887,29 @@ export async function exportXlsx(sheets: FortuneSheetData[]): Promise<Blob> {
           excelCell.value = cell.v;
         }
 
-        // Formatting
-        if (cell?.bl || cell?.it || cell?.un || cell?.fc || cell?.fs || cell?.ff) {
+        const paintKey = `${r}_${c}`;
+        const fontBase = sheet.conditionalFontBase;
+        const fillBase = sheet.conditionalBase;
+        const fontColor = fontBase && paintKey in fontBase ? fontBase[paintKey] : cell?.fc;
+        const fillColor = fillBase && paintKey in fillBase ? fillBase[paintKey] : cell?.bg;
+
+        // Formatting. A conditional color lives on the rule; the cell keeps the color from before the rule.
+        if (cell?.bl || cell?.it || cell?.un || fontColor || cell?.fs || cell?.ff) {
           excelCell.font = {
-            bold: !!cell.bl,
-            italic: !!cell.it,
-            underline: cell.un ? true : undefined,
-            size: cell.fs || 11,
-            name: cell.ff || 'Noto Sans',
-            color: cell.fc ? { argb: hexToArgb(cell.fc) } : undefined,
+            bold: !!cell?.bl,
+            italic: !!cell?.it,
+            underline: cell?.un ? true : undefined,
+            size: cell?.fs || 11,
+            name: cell?.ff || 'Noto Sans',
+            color: fontColor ? { argb: hexToArgb(fontColor) } : undefined,
           };
         }
 
-        if (cell?.bg) {
+        if (fillColor) {
           excelCell.fill = {
             type: 'pattern',
             pattern: 'solid',
-            fgColor: { argb: hexToArgb(cell.bg) },
+            fgColor: { argb: hexToArgb(fillColor) },
           };
         }
 
@@ -752,10 +973,12 @@ export async function exportXlsx(sheets: FortuneSheetData[]): Promise<Blob> {
         const c0 = Math.min(...cf.range.column);
         const c1 = Math.max(...cf.range.column);
         const ref = `${columnName(c0)}${r0 + 1}:${columnName(c1)}${r1 + 1}`;
-        if (cf.kind === 'greater' || cf.kind === 'less') {
-          const operator = cf.kind === 'greater' ? 'greaterThan' : 'lessThan';
-          const fill = cf.colors[0] || '#f87171';
-          const argb = hexToArgb(fill) || 'FFFF0000';
+        if (cf.kind === 'greater' || cf.kind === 'less' || cf.kind === 'equal') {
+          const operator = cf.kind === 'greater' ? 'greaterThan' : cf.kind === 'less' ? 'lessThan' : 'equal';
+          const formula = cf.matchText != null ? `"${cf.matchText.replace(/"/g, '""')}"` : String(cf.value ?? 0);
+          const fill = cf.colors[0];
+          const argb = fill ? hexToArgb(fill) : undefined;
+          const fontArgb = cf.fontColor ? hexToArgb(cf.fontColor) : undefined;
           try {
             if (typeof (ws as any).addConditionalFormatting === 'function') {
               (ws as any).addConditionalFormatting({
@@ -764,13 +987,12 @@ export async function exportXlsx(sheets: FortuneSheetData[]): Promise<Blob> {
                   {
                     type: 'cellIs',
                     operator,
-                    formulae: [String(cf.value ?? 0)],
+                    formulae: [formula],
                     style: {
-                      fill: {
-                        type: 'pattern',
-                        pattern: 'solid',
-                        bgColor: { argb },
-                      },
+                      fill: argb
+                        ? { type: 'pattern', pattern: 'solid', bgColor: { argb } }
+                        : undefined,
+                      font: fontArgb ? { color: { argb: fontArgb } } : undefined,
                     },
                   },
                 ],
@@ -789,20 +1011,19 @@ export async function exportXlsx(sheets: FortuneSheetData[]): Promise<Blob> {
         const r1 = Math.max(...dv.range.row);
         const c0 = Math.min(...dv.range.column);
         const c1 = Math.max(...dv.range.column);
-        const listFormula = `"${dv.list.join(',')}"`;
-        for (let r = r0; r <= r1; r++) {
-          for (let c = c0; c <= c1; c++) {
-            try {
-              const cell = ws.getCell(`${columnName(c)}${r + 1}`);
-              cell.dataValidation = {
-                type: 'list',
-                allowBlank: true,
-                formulae: [listFormula],
-              };
-            } catch {
-              // fallback
-            }
-          }
+        const listFormula = dv.source?.kind === 'range' ? dv.source.ref : `"${dv.list.join(',')}"`;
+        const ref = `${columnName(c0)}${r0 + 1}:${columnName(c1)}${r1 + 1}`;
+        try {
+          (ws as ExcelJS.Worksheet & {
+            dataValidations: { add: (address: string, rule: ExcelJS.DataValidation) => void };
+          }).dataValidations.add(ref, {
+            type: 'list',
+            allowBlank: true,
+            formulae: [listFormula],
+            errorStyle: dv.errorStyle,
+          });
+        } catch {
+          // fallback
         }
       }
     }
@@ -823,9 +1044,40 @@ export async function exportXlsx(sheets: FortuneSheetData[]): Promise<Blob> {
         }
       }
     }
+
+    if (sheet.printSetup) {
+      const setup = normalizePrintSetup(sheet.printSetup);
+      const fit = setup.fitWidth || setup.fitPagesWide > 0 || setup.fitPagesTall > 0;
+      ws.pageSetup = {
+        orientation: setup.orientation,
+        fitToPage: fit,
+        fitToWidth: setup.fitPagesWide || (setup.fitWidth ? 1 : 0),
+        fitToHeight: setup.fitPagesTall,
+        ...(setup.paperSize != null ? { paperSize: setup.paperSize } : {}),
+      };
+    }
   });
 
-  const buffer = await workbook.xlsx.writeBuffer();
+  for (const defined of names || []) {
+    if (defined.kind !== 'range' || !defined.ref) continue;
+    try {
+      workbook.definedNames.add(defined.ref, defined.name);
+    } catch {
+      // A name ExcelJS cannot place is still kept on the sheet model.
+    }
+  }
+
+  let buffer = await workbook.xlsx.writeBuffer();
+  const constants = (names || []).filter((defined) => defined.kind === 'const');
+  if (constants.length) {
+    const zip = await JSZip.loadAsync(buffer);
+    const bookFile = zip.file('xl/workbook.xml');
+    if (bookFile) {
+      const xml = insertConstantNames(await bookFile.async('string'), constants);
+      zip.file('xl/workbook.xml', xml);
+      buffer = await zip.generateAsync({ type: 'arraybuffer' });
+    }
+  }
   const baseBlob = new Blob([buffer], {
     type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   });

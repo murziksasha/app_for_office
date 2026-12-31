@@ -1,9 +1,9 @@
 import type { WorkbookInstance } from '@fortune-sheet/react';
+import type { FortuneSheetData } from './adapters';
 import type { CellStyle } from '@fortune-sheet/core';
 import { SheetPrintSetup, normalizePrintSetup } from './sheetPrint';
 import { applyConditionalFormatting, clearConditionalFormatting, type ConditionalFormatKind } from './conditionalFormat';
 import { removeDuplicateRowsInData, splitColumnValues } from './sheetTools';
-import type { FortuneSheetData } from './adapters';
 
 type StyleAttr = keyof CellStyle;
 
@@ -781,4 +781,27 @@ export function runRemoveDuplicates(api: WorkbookInstance): number {
     commitSheet(api, { ...(sheet as any), data: cloned });
   }
   return removed;
+}
+
+/** Copies the active sheet after itself. Formulas that name the old sheet stay as written. */
+export function duplicateActiveSheet(sheets: FortuneSheetData[]): FortuneSheetData[] | null {
+  if (!sheets.length) return null;
+  const found = sheets.findIndex((sheet) => sheet.status === 1);
+  const index = found >= 0 ? found : 0;
+  const source = sheets[index];
+  const used = new Set(sheets.map((sheet) => sheet.name));
+  const base = source.name || 'Sheet';
+  let n = 2;
+  let name = `${base} (2)`;
+  while (used.has(name)) {
+    n += 1;
+    name = `${base} (${n})`;
+  }
+  const copy = structuredClone(source);
+  copy.name = name;
+  copy.id = `sheet_copy_${Date.now()}_${n}`;
+  copy.status = 1;
+  const next = sheets.map((sheet) => ({ ...sheet, status: 0 }));
+  next.splice(index + 1, 0, copy);
+  return next.map((sheet, order) => ({ ...sheet, order, status: sheet.id === copy.id ? 1 : 0 }));
 }

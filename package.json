@@ -7,6 +7,8 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "lint": "oxlint",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
@@ -15,7 +17,8 @@
     "typecheck": "tsc --noEmit",
     "desktop": "tauri dev",
     "desktop:build": "tauri build --bundles nsis",
-    "portable": "node scripts/build-portable.mjs"
+    "portable": "node scripts/build-portable.mjs",
+    "desktop:portable": "tauri build --bundles nsis && node scripts/package-portable.mjs"
   },
   "keywords": [
     "office",
@@ -80,7 +83,7 @@
     "@types/turndown": "^5.0.6",
     "@vitejs/plugin-react": "^6.1.2",
     "jsdom": "^29.1.1",
-    "oxlint": "^1.96.0",
+    "oxlint": "^1.97.0",
     "typescript": "^7.0.2",
     "vite": "^8.3.4",
     "vitest": "^4.1.12"

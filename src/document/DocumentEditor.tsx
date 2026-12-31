@@ -336,7 +336,7 @@ export const DocumentEditor: React.FC<DocumentEditorProps> = ({
             width: 260,
             flexShrink: 0,
             borderRight: '1px solid var(--folio-border)',
-            backgroundColor: '#ffffff',
+            backgroundColor: 'var(--folio-panel)',
             display: 'flex',
             flexDirection: 'column',
             height: '100%',
@@ -503,7 +503,7 @@ export const DocumentEditor: React.FC<DocumentEditorProps> = ({
                       style={{
                         width: 24,
                         height: 32,
-                        backgroundColor: '#ffffff',
+                        backgroundColor: 'var(--folio-panel)',
                         border: '1px solid var(--folio-border, #d0d7de)',
                         borderRadius: 2,
                         display: 'flex',
@@ -532,7 +532,7 @@ export const DocumentEditor: React.FC<DocumentEditorProps> = ({
                     padding: '4px 8px',
                     borderRadius: 4,
                     border: '1px solid var(--folio-border, #d0d7de)',
-                    backgroundColor: '#ffffff',
+                    backgroundColor: 'var(--folio-panel)',
                   }}
                 >
                   <Search size={14} color="var(--folio-ink-muted, #57606a)" />
@@ -596,7 +596,7 @@ export const DocumentEditor: React.FC<DocumentEditorProps> = ({
                                 textAlign: 'left',
                                 border: '1px solid var(--folio-border-light, #e1e4e8)',
                                 borderRadius: 4,
-                                backgroundColor: '#ffffff',
+                                backgroundColor: 'var(--folio-panel)',
                                 padding: '6px 8px',
                                 cursor: 'pointer',
                                 fontSize: 11.5,
@@ -826,11 +826,12 @@ export const DocumentEditor: React.FC<DocumentEditorProps> = ({
                     borderTop: '1px solid #d8d3c8',
                     marginTop: 16,
                     background: '#ffffff',
+                    color: '#1f2328',
                     boxShadow: 'var(--folio-shadow-paper)',
                     boxSizing: 'border-box',
                   }}
                 >
-                  <div style={{ fontSize: '11px', fontWeight: 600, color: 'var(--folio-ink-muted)', marginBottom: 8 }}>
+                  <div style={{ fontSize: '11px', fontWeight: 600, color: '#57606a', marginBottom: 8 }}>
                     {t('document.footnote')}
                   </div>
                   {footnotes.map((fn) => (

@@ -15,7 +15,12 @@ import {
   type SheetSelectionStats,
 } from './sheetCommands';
 import { SheetTabBar } from './SheetTabBar';
-import { findValidationForCell, isValidationValueValid } from './dataValidation';
+import { findValidationForCell, isValidationValueValid, resolveValidationList } from './dataValidation';
+import { applyConditionalFormatting } from './conditionalFormat';
+import { evaluateSheets } from './formula/eval';
+import type { DefinedName } from './names';
+import { duplicateActiveSheet } from './sheetCommands';
+import { captureInputs, changedRoots, type InputSnap } from './formula/inputs';
 import { installSheetDefaultFont } from './defaultFont';
 import { SheetDialogs, type ActiveSheetDialog } from './SheetDialogs';
 import { SheetChartOverlay } from './SheetChartOverlay';
@@ -24,9 +29,13 @@ import { extractFormulaPrecedents, sheetSelectionToHtmlAndTsv } from './sheetToo
 // FortuneSheet rebuilds its imperative API on every internal change, and the
 // getters close over that render's context. A handle captured once keeps
 // reading the sheet from when the editor opened.
-function liveWorkbook(ref: React.RefObject<WorkbookInstance | null>): WorkbookInstance {
+function liveWorkbook(
+  ref: React.RefObject<WorkbookInstance | null>,
+  duplicateSheet: () => void,
+): WorkbookInstance {
   return new Proxy({} as WorkbookInstance, {
     get(_target, prop) {
+      if (prop === 'duplicateSheet') return duplicateSheet;
       const api = ref.current;
       if (!api) return undefined;
       const value = api[prop as keyof WorkbookInstance];
@@ -35,8 +44,62 @@ function liveWorkbook(ref: React.RefObject<WorkbookInstance | null>): WorkbookIn
   });
 }
 
+/** FortuneSheet builds its grid from `celldata` and drops a `data` matrix that arrives without it. */
+function sheetsForGrid(sheets: FortuneSheetData[]): FortuneSheetData[] {
+  return sheets.map((sheet) => {
+    if (!sheet.data) return sheet;
+    const celldata: { r: number; c: number; v: NonNullable<(typeof sheet.data)[number][number]> }[] = [];
+    sheet.data.forEach((row, r) => {
+      row?.forEach((cell, c) => {
+        if (!cell) return;
+        celldata.push({ r, c, v: cell });
+      });
+    });
+    return celldata.length ? { ...sheet, celldata } as FortuneSheetData : sheet;
+  });
+}
+
+function writeCalculatedCells(
+  before: FortuneSheetData[],
+  after: FortuneSheetData[],
+  api: WorkbookInstance | null,
+) {
+  if (!api?.setCellValue || !api.setCellFormat) return;
+  after.forEach((sheet, sheetIndex) => {
+    const prev = before[sheetIndex];
+    sheet.data?.forEach((row, r) => {
+      row?.forEach((cell, c) => {
+        if (!cell) return;
+        const old = prev?.data?.[r]?.[c];
+        if (cell.f && (cell.v !== old?.v || cell.m !== old?.m)) {
+          try {
+            api.setCellValue(r, c, { v: cell.v, m: cell.m, f: cell.f }, { id: sheet.id });
+          } catch {
+            // The sheet API rejects a cell it cannot address.
+          }
+        }
+        if (cell.fc && cell.fc !== old?.fc) {
+          try {
+            api.setCellFormat(r, c, 'fc', cell.fc, { id: sheet.id });
+          } catch {
+            // The sheet API rejects a cell it cannot address.
+          }
+        }
+        if (cell.bg && cell.bg !== old?.bg) {
+          try {
+            api.setCellFormat(r, c, 'bg', cell.bg, { id: sheet.id });
+          } catch {
+            // The sheet API rejects a cell it cannot address.
+          }
+        }
+      });
+    });
+  });
+}
+
 interface SpreadsheetEditorProps {
   sheets: FortuneSheetData[];
+  names?: DefinedName[];
   onChange: (sheets: FortuneSheetData[]) => void;
   onSaveShortcut?: () => void;
   onWorkbookReady?: (api: WorkbookInstance | null) => void;
@@ -48,6 +111,7 @@ interface SpreadsheetEditorProps {
 
 export const SpreadsheetEditor: React.FC<SpreadsheetEditorProps> = memo(({
   sheets,
+  names,
   onChange,
   onSaveShortcut,
   onWorkbookReady,
@@ -58,8 +122,11 @@ export const SpreadsheetEditor: React.FC<SpreadsheetEditorProps> = memo(({
 }) => {
   const workbookRef = useRef<WorkbookInstance>(null);
   const liveRef = useRef<WorkbookInstance | null>(null);
-  if (!liveRef.current) liveRef.current = liveWorkbook(workbookRef);
+  const duplicateRef = useRef<() => void>(() => {});
+  if (!liveRef.current) liveRef.current = liveWorkbook(workbookRef, () => duplicateRef.current());
   const cellKeyRef = useRef<string | null>(null);
+  const inputsRef = useRef<InputSnap | null>(null);
+  if (inputsRef.current === null) inputsRef.current = captureInputs(sheets);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
   const onSelectionChangeRef = useRef(onSelectionChange);
@@ -76,6 +143,12 @@ export const SpreadsheetEditor: React.FC<SpreadsheetEditorProps> = memo(({
   const seenFindRequest = useRef(0);
   const sheetsRef = useRef(sheets);
   sheetsRef.current = sheets;
+  const namesRef = useRef(names);
+  namesRef.current = names;
+  duplicateRef.current = () => {
+    const next = duplicateActiveSheet(sheetsRef.current);
+    if (next) onChangeRef.current(next);
+  };
   const onFindRequestHandledRef = useRef(onFindRequestHandled);
   onFindRequestHandledRef.current = onFindRequestHandled;
   const [focusedCell, setFocusedCell] = useState<{ row: number; col: number } | null>(null);
@@ -97,15 +170,17 @@ export const SpreadsheetEditor: React.FC<SpreadsheetEditorProps> = memo(({
     return () => document.fonts?.removeEventListener?.('loadingdone', redraw);
   }, []);
 
+  const gridSheets = useMemo(() => sheetsForGrid(sheets), [sheets]);
   const activeSheet = sheets.find((s) => s.status === 1) || sheets[0];
   const activeValidation = focusedCell && activeSheet?.dataValidations
     ? findValidationForCell(focusedCell.row, focusedCell.col, activeSheet.dataValidations)
     : undefined;
+  const validationList = activeValidation ? resolveValidationList(activeValidation, sheets) : [];
   const currentCellVal = focusedCell
     ? (activeSheet?.data?.[focusedCell.row]?.[focusedCell.col]?.v ?? '')
     : '';
   const isCellInvalid = activeValidation && currentCellVal !== ''
-    ? !isValidationValueValid(currentCellVal, activeValidation.list)
+    ? !isValidationValueValid(currentCellVal, validationList)
     : false;
 
   useEffect(() => {
@@ -222,8 +297,8 @@ export const SpreadsheetEditor: React.FC<SpreadsheetEditorProps> = memo(({
   }, [findSignal]);
 
   useEffect(() => {
-    const api = workbookRef.current;
-    onWorkbookReady?.(liveRef.current);
+    const api = liveRef.current;
+    onWorkbookReady?.(api);
     const uncached = sheetsRef.current.some((sheet) =>
       (sheet.data || []).some((row) =>
         (row || []).some((cell) => Boolean(cell?.f) && (cell?.v == null || cell?.v === '')),
@@ -236,9 +311,37 @@ export const SpreadsheetEditor: React.FC<SpreadsheetEditorProps> = memo(({
   const handleChange = useCallback((data: any[]) => {
     // FortuneSheet echoes the workbook when the selection or its internal
     // cache changes. Publish only when cell values change, so opening a
-    // sheet does not mark it dirty.
+    // sheet does not mark it dirty. Recalc runs here so cross-sheet formulas
+    // stay current after FortuneSheet's own parser is left off.
+    // In development Immer freezes that echo. A frozen book is cloned before
+    // calculation, then changed formula results are written back through the
+    // sheet API, which is the mutable path.
+    const incoming = data as FortuneSheetData[];
+    const snap = inputsRef.current;
+    const diff = snap ? changedRoots(incoming, snap) : { full: true, roots: [] };
+    const frozen = incoming.some((sheet) => sheet && Object.isFrozen(sheet));
+    const mustCalc = diff.full || diff.roots.length > 0;
+    let book = incoming;
+    if (mustCalc && frozen) {
+      try {
+        book = structuredClone(incoming);
+      } catch {
+        book = incoming;
+      }
+    }
+    const canWrite = book === incoming ? !frozen : true;
+    if (canWrite && mustCalc) {
+      if (diff.full) evaluateSheets(book, { names: namesRef.current });
+      else evaluateSheets(book, { roots: diff.roots, names: namesRef.current });
+    }
+    if (canWrite) {
+      for (const sheet of book) applyConditionalFormatting(sheet);
+    }
+    inputsRef.current = captureInputs(canWrite ? book : incoming);
+    if (book !== incoming) writeCalculatedCells(incoming, book, liveRef.current);
+    const published = canWrite ? book : incoming;
     const key = JSON.stringify(
-      (data || []).map((sheet) => [
+      (published || []).map((sheet) => [
         sheet?.name,
         sheet?.id,
         sheet?.data,
@@ -261,7 +364,7 @@ export const SpreadsheetEditor: React.FC<SpreadsheetEditorProps> = memo(({
       return;
     }
     cellKeyRef.current = key;
-    onChangeRef.current(data as FortuneSheetData[]);
+    onChangeRef.current(published);
   }, []);
 
   const getActiveSheetData = () => {
@@ -368,6 +471,15 @@ export const SpreadsheetEditor: React.FC<SpreadsheetEditorProps> = memo(({
 
   const hooks = useMemo(
     () => ({
+      beforeUpdateCell: (r: number, c: number, value: unknown) => {
+        const book = sheetsRef.current;
+        const sheet = book.find((item) => item.status === 1) || book[0];
+        const rule = sheet ? findValidationForCell(r, c, sheet.dataValidations) : undefined;
+        if (!rule || rule.errorStyle !== 'stop') return true;
+        const text = String(value ?? '').trim();
+        if (text === '' || text.startsWith('=')) return true;
+        return isValidationValueValid(text, resolveValidationList(rule, book));
+      },
       afterSelectionChange: () => {
         if (liveRef.current) {
           const sel = liveRef.current.getSelection()?.[0];
@@ -478,12 +590,12 @@ export const SpreadsheetEditor: React.FC<SpreadsheetEditorProps> = memo(({
       />
       <Workbook
         ref={workbookRef}
-        data={sheets}
+        data={gridSheets}
         onChange={handleChange}
         showToolbar={false}
         showFormulaBar={true}
         showSheetTabs={false}
-        forceCalculation={true}
+        forceCalculation={false}
         cellContextMenu={[]}
         headerContextMenu={[]}
         hooks={hooks}
@@ -507,7 +619,7 @@ export const SpreadsheetEditor: React.FC<SpreadsheetEditorProps> = memo(({
           }}
         >
           <span style={{ fontSize: 11, color: isCellInvalid ? '#d97706' : 'var(--folio-ink-muted)' }}>
-            {isCellInvalid ? 'Invalid Value' : (t('ribbon.dropdownList') || 'List')}:
+            {isCellInvalid ? t('ribbon.invalidValue') : (t('ribbon.dropdownList') || 'List')}:
           </span>
           <select
             data-testid="folio-validation-dropdown"
@@ -524,7 +636,7 @@ export const SpreadsheetEditor: React.FC<SpreadsheetEditorProps> = memo(({
             style={{ fontSize: 12, padding: '2px 6px', borderRadius: 3, border: '1px solid #d1d5db' }}
           >
             <option value="">-- Select --</option>
-            {activeValidation.list.map((item) => (
+            {validationList.map((item) => (
               <option key={item} value={item}>
                 {item}
               </option>

@@ -20,6 +20,7 @@ import { Backstage } from './Backstage';
 import { LinkDialog } from './LinkDialog';
 import { CommandSearch } from './CommandSearch';
 import { QuickAccess } from './QuickAccess';
+import { FileDriveButton } from '../drive/FileDriveButton';
 import { handleKeyTipKey, TAB_KEY_TIPS, type KeyTipMode } from './keyTips';
 import {
   Save,
@@ -48,6 +49,9 @@ interface RibbonProps {
   onSavePdf?: () => void;
   onEditAsDocument?: () => void;
   onOpenPdfTools?: (mode: PdfToolMode) => void;
+  onCompareDocument?: () => void;
+  onMailMerge?: () => void;
+  onExportHandout?: () => void;
   onOpenReport?: () => void;
   onFind?: () => void;
   onOpenTabSearch?: () => void;
@@ -69,6 +73,7 @@ interface RibbonProps {
   templates?: any[];
   showOutline?: boolean;
   onToggleOutline?: () => void;
+  onOpenDrive?: () => void;
 }
 
 export function getContextualTabs(isTable?: boolean, isPicture?: boolean): string[] {
@@ -487,6 +492,7 @@ function TitleBar(props: RibbonProps & { onInsertLink: () => void }) {
           <FileText size={12} />
         </div>
         <span>Folio</span>
+        {props.onOpenDrive && <FileDriveButton onClick={props.onOpenDrive} />}
       </div>
       <QuickAccess
         editorState={editorState}
@@ -563,6 +569,9 @@ function TitleBar(props: RibbonProps & { onInsertLink: () => void }) {
           toggleViewMode: props.slideCommands?.current?.toggleViewMode,
           toggleOutline: props.onToggleOutline,
           openPdfTools: props.onOpenPdfTools,
+          openCompareDocument: props.onCompareDocument,
+          openMailMerge: props.onMailMerge,
+          openHandoutExport: props.onExportHandout,
           openTabSearch: props.onOpenTabSearch,
         }}
       />

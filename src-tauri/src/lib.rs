@@ -2,13 +2,61 @@ mod portable;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
+
+mod archive;
+mod drive;
+mod network;
+mod win_shell;
 use tauri::{Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 #[cfg(not(feature = "portable"))]
 use tauri_plugin_single_instance::init as single_instance_init;
 
+#[cfg(windows)]
+mod win_drop;
+
 static WINDOW_SEQ: AtomicU64 = AtomicU64::new(1);
+
+const PORTABLE_MARKER: &str = "portable.txt";
+const PORTABLE_IDENTIFIER: &str = "app.folio.portable";
+
+#[derive(Debug)]
+struct FolioSetupError(String);
+
+impl std::fmt::Display for FolioSetupError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for FolioSetupError {}
+
+fn exe_directory() -> Option<PathBuf> {
+    std::env::current_exe()
+        .ok()
+        .and_then(|path| path.parent().map(|dir| dir.to_path_buf()))
+}
+
+fn portable_marker_present(dir: &Path) -> bool {
+    dir.join(PORTABLE_MARKER).is_file()
+}
+
+/// Installed Folio uses the per-user app data folder. A folder with `portable.txt` beside the
+/// executable uses `data` in that same folder, so the copy can move to another machine.
+fn resolve_data_dir(exe_directory: Option<&Path>, installed: PathBuf) -> PathBuf {
+    if let Some(dir) = exe_directory {
+        if portable_marker_present(dir) {
+            return dir.join("data");
+        }
+    }
+    installed
+}
+
+fn folio_data_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    let installed = app.path().app_data_dir().map_err(|err| err.to_string())?;
+    Ok(resolve_data_dir(exe_directory().as_deref(), installed))
+}
 
 fn normalize_path_key(path: &str) -> String {
     let normalized = path.replace('\\', "/");
@@ -29,6 +77,13 @@ pub struct AppState {
     launch_paths: Mutex<Vec<String>>,
     window_open_paths: Mutex<HashMap<String, Vec<String>>>,
     pending_windows: Mutex<HashMap<String, String>>,
+    pub drive_roots: Mutex<HashSet<PathBuf>>,
+    pub drive_busy: AtomicBool,
+    pub drive_cancel: AtomicBool,
+    pub remote: network::RemoteState,
+    pub last_dropped_paths: Mutex<HashSet<PathBuf>>,
+    #[cfg(not(windows))]
+    pub clipboard_fallback: Mutex<(Vec<PathBuf>, bool)>,
 }
 
 #[derive(serde::Serialize)]
@@ -47,7 +102,7 @@ fn resolve_app_data_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     }
     #[cfg(not(feature = "portable"))]
     {
-        app.path().app_data_dir().map_err(|e| e.to_string())
+        folio_data_dir(app)
     }
 }
 
@@ -174,8 +229,13 @@ fn folio_pick_open(app: tauri::AppHandle, state: tauri::State<AppState>) -> Resu
             &[
                 "docx", "odt", "rtf", "txt", "md", "html", "htm", "xlsx", "csv", "tsv", "pptx",
                 "pdf", "png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "tmdx", "pmdx", "prdx",
-                "tmd", "pmd", "prd",
+                "tmd", "pmd", "prd", "zip", "7z", "rar", "tar", "gz", "bz2", "xz", "zst", "tgz",
+                "tbz2", "txz",
             ],
+        )
+        .add_filter(
+            "Archives",
+            &["zip", "7z", "rar", "tar", "gz", "bz2", "xz", "zst", "tgz", "tbz2", "txz"],
         )
         .add_filter("Document (*.tmdx)", &["tmdx"])
         .add_filter("Spreadsheet (*.pmdx)", &["pmdx"])
@@ -206,7 +266,11 @@ fn folio_pick_open(app: tauri::AppHandle, state: tauri::State<AppState>) -> Resu
                 .unwrap_or_default()
                 .to_string_lossy()
                 .to_string();
-            let bytes = std::fs::read(&path).map_err(|e| format!("Failed to read file: {}", e))?;
+            let bytes = if archive::is_archive_name(&name) {
+                Vec::new()
+            } else {
+                std::fs::read(&path).map_err(|e| format!("Failed to read file: {}", e))?
+            };
             state.trust_path(&app, &path);
             opened.push(FilePayload {
                 path: path_str,
@@ -780,6 +844,35 @@ fn folio_open_data_dir(app: tauri::AppHandle) -> Result<(), String> {
     portable::open_folder_in_explorer(&dir)
 }
 
+#[tauri::command]
+fn folio_drive_settings_read(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    let path = resolve_app_data_dir(&app)?.join("drive_settings.json");
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let content = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+    Ok(Some(content))
+}
+
+#[tauri::command]
+fn folio_drive_settings_write(app: tauri::AppHandle, json: String) -> Result<(), String> {
+    let parsed: serde_json::Value =
+        serde_json::from_str(&json).map_err(|e| format!("Invalid settings JSON: {e}"))?;
+    if !parsed.is_object() {
+        return Err("Settings JSON must be an object.".into());
+    }
+    let root = resolve_app_data_dir(&app)?;
+    std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+    let target = root.join("drive_settings.json");
+    let tmp = root.join("drive_settings.json.tmp");
+    std::fs::write(&tmp, json.as_bytes()).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &target).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        e.to_string()
+    })?;
+    Ok(())
+}
+
 pub fn run() {
     #[cfg(all(feature = "portable", windows))]
     let _portable_mutex_guard = {
@@ -817,6 +910,21 @@ pub fn run() {
     }
     *app_state.launch_paths.lock().unwrap() = launch_paths;
 
+    let mut context = tauri::generate_context!();
+    #[cfg(not(feature = "portable"))]
+    {
+        let portable = exe_directory()
+            .as_deref()
+            .map(portable_marker_present)
+            .unwrap_or(false);
+        if portable {
+            context.config_mut().identifier = PORTABLE_IDENTIFIER.to_string();
+            for window in &mut context.config_mut().app.windows {
+                window.create = false;
+            }
+        }
+    }
+
     let builder = tauri::Builder::default()
         .manage(app_state)
         .setup(|app| {
@@ -840,7 +948,6 @@ pub fn run() {
                 state.trust_path(app.handle(), path);
             }
             if let Some(window_config) = app.config().app.windows.first() {
-                #[cfg_attr(not(feature = "portable"), allow(unused_mut))]
                 let mut win_builder = WebviewWindowBuilder::from_config(app.handle(), window_config)?;
                 #[cfg(feature = "portable")]
                 {
@@ -848,8 +955,18 @@ pub fn run() {
                         .map_err(std::io::Error::other)?;
                     win_builder = win_builder.data_directory(wv_dir);
                 }
+                #[cfg(not(feature = "portable"))]
+                if app.config().identifier == PORTABLE_IDENTIFIER {
+                    let webview_data = folio_data_dir(app.handle())
+                        .map_err(FolioSetupError)?
+                        .join("webview");
+                    std::fs::create_dir_all(&webview_data)?;
+                    win_builder = win_builder.data_directory(webview_data);
+                }
                 win_builder.build()?;
             }
+            #[cfg(windows)]
+            win_drop::install(app.handle());
             Ok(())
         });
 
@@ -925,9 +1042,99 @@ pub fn run() {
             folio_portable_info,
             folio_portable_apply_associations,
             folio_portable_remove_associations,
-            folio_open_data_dir
+            folio_open_data_dir,
+            win_shell::folio_drive_clipboard_copy,
+            win_shell::folio_drive_clipboard_read,
+            win_shell::folio_drive_clipboard_paste,
+            win_shell::folio_drive_open_external,
+            win_shell::folio_drive_open_with,
+            win_shell::folio_drive_create_shortcut,
+            win_shell::folio_drive_shell_context_menu,
+            win_shell::folio_drive_recycle_list,
+            win_shell::folio_drive_recycle_restore,
+            win_shell::folio_drive_recycle_empty,
+            win_shell::folio_drive_recycle_open,
+            win_shell::folio_drive_set_drop_active,
+            win_shell::folio_drive_copy_dropped,
+            win_shell::folio_drive_start_drag_out,
+            folio_drive_settings_read,
+            folio_drive_settings_write,
+            drive::folio_drive_volumes,
+            drive::folio_drive_pick_folder,
+            drive::folio_drive_prepare,
+            drive::folio_drive_grant,
+            drive::folio_drive_allow_file,
+            drive::folio_drive_list,
+            drive::folio_drive_mkdir,
+            drive::folio_drive_create_file,
+            drive::folio_drive_rename,
+            drive::folio_drive_copy,
+            drive::folio_drive_move,
+            drive::folio_drive_cancel,
+            drive::folio_drive_delete,
+            drive::folio_drive_search,
+            drive::folio_drive_size,
+            drive::folio_drive_read,
+            drive::folio_drive_zip_list,
+            drive::folio_drive_zip_read,
+            drive::folio_drive_zip_extract,
+            drive::folio_drive_zip_add,
+            drive::folio_drive_zip_remove,
+            drive::folio_drive_archive_list,
+            drive::folio_drive_archive_read,
+            drive::folio_drive_archive_extract,
+            drive::folio_drive_archive_pack,
+            drive::folio_drive_archive_pack_ex,
+            drive::folio_drive_archive_test,
+            drive::folio_drive_archive_info,
+            drive::folio_drive_checksum,
+            drive::folio_drive_batch_rename,
+            drive::folio_drive_content_search,
+            drive::folio_drive_run_command,
+            drive::folio_drive_write_file,
+            drive::folio_drive_branch_list,
+            drive::folio_drive_set_attributes,
+            drive::folio_drive_split_file,
+            drive::folio_drive_combine_files,
+            network::folio_drive_remote_save_secret,
+            network::folio_drive_remote_delete_secret,
+            network::folio_drive_remote_connect,
+            network::folio_drive_remote_disconnect,
+            network::folio_drive_remote_list,
+            network::folio_drive_remote_mkdir,
+            network::folio_drive_remote_delete,
+            network::folio_drive_remote_rename,
+            network::folio_drive_remote_download,
+            network::folio_drive_remote_upload,
+            network::folio_drive_net_list_shares,
+            network::folio_drive_net_map_drive,
+            network::folio_drive_net_unmap_drive
         ])
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("error while running folio tauri application");
+}
+
+#[cfg(test)]
+mod portable_tests {
+    use super::*;
+
+    #[test]
+    fn installed_copy_keeps_the_user_data_folder() {
+        let installed = PathBuf::from("C:/Users/installed/AppData/folio");
+        let exe = PathBuf::from("C:/Program Files/Folio");
+        assert_eq!(resolve_data_dir(Some(&exe), installed.clone()), installed);
+        assert_eq!(resolve_data_dir(None, installed.clone()), installed);
+    }
+
+    #[test]
+    fn portable_marker_keeps_data_beside_the_executable() {
+        let root = std::env::temp_dir().join(format!("folio-portable-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join(PORTABLE_MARKER), b"Folio portable\n").unwrap();
+        let installed = PathBuf::from("C:/Users/installed/AppData/folio");
+        assert_eq!(resolve_data_dir(Some(&root), installed), root.join("data"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
 

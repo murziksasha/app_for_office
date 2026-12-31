@@ -1,5 +1,26 @@
 import { get, set } from 'idb-keyval';
-import { FormatFilter, PathStatus, PlatformAdapter, PlatformFileResult, PlatformSaveResult, PortableInfo, SaveTarget } from './types';
+import { browserDrive } from '../drive/browserDrive';
+import {
+  PortableInfo,
+  DriveCollision,
+  DriveChecksum,
+  DriveEntry,
+  DriveProgress,
+  DriveSearchResult,
+  ContentSearchMatch,
+  DriveCommandOutput,
+  DriveVolume,
+  FormatFilter,
+  PathStatus,
+  PlatformAdapter,
+  PlatformFileResult,
+  PlatformSaveResult,
+  SaveTarget,
+  ArchiveInfo,
+  ArchivePackExOptions,
+  ArchiveTestResult,
+  ZipEntryInfo,
+} from './types';
 
 export const FORMAT_MIME_TYPES: Record<string, { description: string; mime: string; extensions: string[] }> = {
   docx: {
@@ -410,6 +431,181 @@ export class BrowserPlatformAdapter implements PlatformAdapter {
     const bytes = stored?.files?.[fileName];
     if (!bytes) throw new Error('The stored font is missing.');
     return bytes;
+  }
+
+  async driveVolumes(): Promise<DriveVolume[] | null> {
+    return null;
+  }
+
+  async drivePickFolder(): Promise<string | null> {
+    return browserDrive.pickFolder();
+  }
+
+  drivePrepare(path: string): Promise<string> {
+    return Promise.resolve(path);
+  }
+
+  driveGrant(path: string): Promise<string> {
+    return Promise.resolve(path);
+  }
+
+  driveAllowFile(path: string): Promise<string> {
+    return Promise.resolve(path);
+  }
+
+  driveList(path: string): Promise<DriveEntry[]> {
+    return browserDrive.list(path);
+  }
+
+  driveMkdir(path: string, name: string): Promise<void> {
+    return browserDrive.mkdir(path, name);
+  }
+
+  driveCreateFile(path: string, name: string): Promise<void> {
+    return browserDrive.createFile(path, name);
+  }
+
+  driveRename(path: string, name: string): Promise<void> {
+    return browserDrive.rename(path, name);
+  }
+
+  driveCopy(sources: string[], destDir: string, collision: DriveCollision, onProgress?: (progress: DriveProgress) => void): Promise<void> {
+    return browserDrive.copy(sources, destDir, collision, onProgress);
+  }
+
+  driveMove(sources: string[], destDir: string, collision: DriveCollision, onProgress?: (progress: DriveProgress) => void): Promise<void> {
+    return browserDrive.move(sources, destDir, collision, onProgress);
+  }
+
+  driveCancel(): Promise<void> {
+    browserDrive.cancelJob();
+    return Promise.resolve();
+  }
+
+  driveDelete(paths: string[], permanent: boolean): Promise<void> {
+    if (!permanent) return Promise.reject(new Error('This action is available in the desktop app.'));
+    return browserDrive.remove(paths);
+  }
+
+  driveSearch(root: string, pattern: string): Promise<DriveSearchResult> {
+    return browserDrive.search(root, pattern);
+  }
+
+  driveSize(path: string): Promise<number> {
+    return browserDrive.size(path);
+  }
+
+  driveWriteFile(path: string, bytes: Uint8Array): Promise<void> {
+    return browserDrive.writeFile(path, bytes);
+  }
+
+  driveRead(path: string, maxBytes: number): Promise<Uint8Array> {
+    return browserDrive.read(path, maxBytes);
+  }
+
+  driveZipList(path: string): Promise<ZipEntryInfo[]> {
+    return browserDrive.zipList(path);
+  }
+
+  driveZipRead(path: string, name: string, maxBytes: number): Promise<Uint8Array> {
+    return browserDrive.zipRead(path, name, maxBytes);
+  }
+
+  driveZipExtract(path: string, names: string[], destDir: string, collision: DriveCollision): Promise<void> {
+    return browserDrive.zipExtract(path, names, destDir, collision);
+  }
+
+  driveZipAdd(path: string, prefix: string, sources: string[]): Promise<void> {
+    return browserDrive.zipAdd(path, prefix, sources);
+  }
+
+  driveZipRemove(path: string, names: string[]): Promise<void> {
+    return browserDrive.zipRemove(path, names);
+  }
+
+  driveArchiveList(path: string, _password?: string): Promise<ZipEntryInfo[]> {
+    return browserDrive.archiveList(path);
+  }
+
+  driveArchiveRead(path: string, name: string, maxBytes: number, _password?: string): Promise<Uint8Array> {
+    return browserDrive.archiveRead(path, name, maxBytes);
+  }
+
+  driveArchiveExtract(path: string, names: string[], destDir: string, collision: DriveCollision, intoStem: boolean, _password?: string): Promise<void> {
+    return browserDrive.archiveExtract(path, names, destDir, collision, intoStem);
+  }
+
+  driveArchivePackEx(destPath: string, sources: string[], options?: ArchivePackExOptions): Promise<void> {
+    if (options?.password?.trim() || options?.volumeBytes || options?.encryptNames) {
+      return Promise.reject(new Error('This archive format is available in the Folio desktop app.'));
+    }
+    return browserDrive.archivePack(destPath, sources);
+  }
+
+  driveArchiveTest(): Promise<ArchiveTestResult> {
+    return Promise.reject(new Error('This action is available in the desktop app.'));
+  }
+
+  driveArchiveInfo(): Promise<ArchiveInfo> {
+    return Promise.reject(new Error('This action is available in the desktop app.'));
+  }
+
+  driveArchivePack(destPath: string, sources: string[], password?: string): Promise<void> {
+    if (password?.trim()) {
+      return Promise.reject(new Error('Password-protected archives are available in the Folio desktop app.'));
+    }
+    return browserDrive.archivePack(destPath, sources);
+  }
+
+  driveChecksum(path: string): Promise<DriveChecksum> {
+    return browserDrive.checksum(path);
+  }
+
+  driveBatchRename(items: Array<[string, string]>): Promise<void> {
+    return browserDrive.batchRename(items);
+  }
+
+  driveContentSearch(root: string, query: string): Promise<ContentSearchMatch[]> {
+    return browserDrive.contentSearch(root, query);
+  }
+
+  driveRunCommand(_cwd: string, _command: string): Promise<DriveCommandOutput> {
+    return Promise.reject(new Error('This action is available in the desktop app.'));
+  }
+
+  async driveBranchList(root: string): Promise<DriveEntry[]> {
+    const out: DriveEntry[] = [];
+    const walk = async (dir: string, prefix: string) => {
+      if (out.length >= 5000) return;
+      const entries = await browserDrive.list(dir);
+      for (const e of entries) {
+        if (out.length >= 5000) break;
+        const rel = prefix ? `${prefix}/${e.name}` : e.name;
+        if (e.directory) {
+          await walk(`${dir}/${e.name}`, rel);
+        } else {
+          out.push({ ...e, name: rel });
+        }
+      }
+    };
+    await walk(root, '');
+    return out;
+  }
+
+  driveSetAttributes(): Promise<void> {
+    return Promise.reject(new Error('This action is available in the desktop app.'));
+  }
+
+  driveSplitFile(): Promise<string[]> {
+    return Promise.reject(new Error('This action is available in the desktop app.'));
+  }
+
+  driveCombineFiles(): Promise<void> {
+    return Promise.reject(new Error('This action is available in the desktop app.'));
+  }
+
+  listenDriveProgress(): Promise<() => void> {
+    return Promise.resolve(() => {});
   }
 
   async fontRemove(family: string): Promise<void> {

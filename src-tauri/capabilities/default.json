@@ -1,10 +1,14 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Default capabilities for all Folio desktop windows",
-  "windows": ["*"],
+  "description": "Default capabilities for all Folio desktop windows (file drops, window title, close)",
+  "windows": [
+    "*"
+  ],
   "permissions": [
     "core:default",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
     "core:window:allow-set-title",
     "core:window:allow-destroy"
   ]

@@ -827,19 +827,23 @@ async function exportSpreadsheet(
       for (let i = group.startCol; i <= group.endCol; i++) {
         const w = colWidths[i] * scale;
         const cell = row[minC + i];
-        if (setup.gridlines || cell?.bd) {
+        const fill = typeof cell?.bg === 'string' && cell.bg.trim() ? parseColor(cell.bg) : undefined;
+        const showBorder = Boolean(setup.gridlines || cell?.bd);
+        if (fill || showBorder) {
           page.drawRectangle({
             x: cellX,
             y: cursorY - rowHeight,
             width: w,
             height: rowHeight,
-            borderColor: rgb(0.85, 0.85, 0.85),
-            borderWidth: 0.5,
+            color: fill,
+            borderColor: showBorder ? rgb(0.85, 0.85, 0.85) : undefined,
+            borderWidth: showBorder ? 0.5 : 0,
           });
         }
         // Displayed text (m, otherwise v; formula strings f are NOT written)
         const rawText = cell?.m != null ? String(cell.m) : cell?.v != null ? String(cell.v) : '';
         if (rawText.length > 0) {
+          const fontColor = typeof cell?.fc === 'string' && cell.fc.trim() ? parseColor(cell.fc) : rgb(0, 0, 0);
           fonts.draw(
             page,
             rawText,
@@ -850,7 +854,7 @@ async function exportSpreadsheet(
               bold: Boolean(cell?.bl === 1),
               italic: Boolean(cell?.it === 1),
               family: typeof cell?.ff === 'string' ? cell.ff : undefined,
-              color: rgb(0, 0, 0),
+              color: fontColor,
             },
             recordOmission,
           );
